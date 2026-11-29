@@ -1,0 +1,85 @@
+# Builds the Windows installer and the portable exe from this repository, and sends them to
+# SignPath for code signing once the project is set up there. A release tag (v*) builds a
+# release; any build can also be started by hand from the Actions tab.
+#
+# Signing turns on when the repository has the variable SIGNPATH_ORGANIZATION_ID and the secret
+# SIGNPATH_API_TOKEN. Every signing request waits for manual approval in SignPath.
+# Actions are pinned to full commit SHAs, with the tag they were taken from in a comment.
+name: Windows build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install the interface dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      # Local dictation builds whisper.cpp from source, which needs libclang (LLVM is on the runner).
+      - name: Build the installer and the app
+        working-directory: apps/desktop/ui
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: npm run desktop:build -- --bundles nsis
+
+      - name: Name the builds as the releases do
+        id: names
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force out | Out-Null
+          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $installer.FullName "out/Henia_${version}_windows-x86_64.exe"
+          Copy-Item target/release/henia.exe "out/henia_${version}_windows-x86_64_portable.exe"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Get-ChildItem out | Format-Table Name, Length
+
+      - name: Keep the unsigned builds
+        id: unsigned
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henia-${{ steps.names.outputs.version }}-windows-unsigned
+          path: out/*.exe
+          if-no-files-found: error
+
+      - name: Send the builds to SignPath for signing
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e # v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: henia
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Keep the signed builds
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henia-${{ steps.names.outputs.version }}-windows-signed
+          path: signed
+          if-no-files-found: error
