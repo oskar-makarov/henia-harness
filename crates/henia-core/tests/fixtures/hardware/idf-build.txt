@@ -1,0 +1,13 @@
+Executing action: all (aliases: build)
+Running ninja in directory C:\esp\hello_world\build
+Executing "ninja all"...
+[1/4] cd /d C:\esp\hello_world\build\esp-idf\esptool_py && python C:/Espressif/frameworks/esp-idf-v5.2.1/components/partition_table/check_sizes.py
+hello_world.bin binary size 0x2c3a0 bytes. Smallest app partition is 0x100000 bytes. 0xd3c60 bytes (83%) free.
+[2/4] Performing build step for 'bootloader'
+Bootloader binary size 0x6860 bytes. 0x7a0 bytes (7%) free.
+[4/4] Completed 'bootloader'
+
+Project build complete. To flash, run:
+ idf.py flash
+or
+ idf.py -p PORT flash

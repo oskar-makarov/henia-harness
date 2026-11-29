@@ -1,0 +1,16 @@
+# Build settings for whisper.cpp, the local speech recognition of the desktop app
+# (whisper-rs-sys reads GGML_* and CMAKE_* from the environment).
+[env]
+# Debug builds of the larger async tests need more than the 2 MB a test thread gets by default
+# (the core's server tests overflowed the stack). Only a reservation of address space.
+RUST_MIN_STACK = "16777216"
+# One generic build: AVX2 and FMA, as every x86-64 processor since 2013 has; the code
+# never tunes itself to the build machine. ARM builds ignore the x86 options.
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+# Windows: the C++ runtime is linked in, so the app needs no extra DLL. Other compilers ignore it.
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"

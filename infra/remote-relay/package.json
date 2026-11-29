@@ -1,0 +1,16 @@
+{
+  "name": "henia-remote-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "build": "npm --prefix ../../apps/desktop/ui run build:remote",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.8.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.162.0"
+  }
+}

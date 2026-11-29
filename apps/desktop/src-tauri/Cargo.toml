@@ -1,0 +1,43 @@
+[package]
+name = "henia-desktop"
+description = "Henia desktop app: the core and the UI in one window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "henia"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["voice-local"]
+# Speech recognition on this computer with whisper.cpp. Building it needs CMake and
+# libclang (LLVM); without the feature dictation uses the provider's Whisper API only.
+voice-local = ["dep:whisper-rs"]
+
+[dependencies]
+henia-core = { path = "../../../crates/henia-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+reqwest = { version = "0.13", features = ["stream"] }
+futures-util.workspace = true
+tokio.workspace = true
+sha2 = "0.10"
+base64 = "0.22"
+semver = "1"
+minisign-verify = "0.3"
+url = "2"
+serde.workspace = true
+serde_json.workspace = true
+tauri-plugin-global-shortcut = "2"
+whisper-rs = { version = "0.16", default-features = false, optional = true }
+portable-pty = "0.9"
+
+[lints]
+workspace = true

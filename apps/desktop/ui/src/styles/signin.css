@@ -1,0 +1,19 @@
+/* The sign-in dialog of a CLI agent. */
+.signin{display:flex;flex-direction:column;gap:var(--space-3);min-width:min(calc(100vw - var(--space-8)),26rem);color:var(--color-text-secondary)}
+.signin b{color:var(--color-text-primary);font-weight:var(--weight-semibold)}
+.signin-step{display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-3);border-radius:var(--radius-card);background:var(--color-fill)}
+.signin-step p{margin-top:var(--space-0-5)}
+.signin-n{display:grid;place-items:center;flex:none;width:var(--size-control-sm);height:var(--size-control-sm);border-radius:50%;background:var(--color-accent-subtle);color:var(--color-accent-text);font-size:var(--text-xs);font-weight:var(--weight-semibold);line-height:1}
+.signin-acts{margin-top:var(--space-2);align-items:center}
+.signin-code{padding:var(--space-1) var(--space-3);border-radius:var(--radius-control);background:var(--color-bg-sunken);color:var(--color-text-primary);font-family:var(--font-mono);font-size:var(--text-lg);font-weight:var(--weight-semibold);letter-spacing:0.12em;line-height:var(--leading-snug)}
+.signin-wait{align-items:center}
+.signin-end{display:flex;flex-direction:column;align-items:center;gap:var(--space-1-5);padding:var(--space-4) var(--space-2);text-align:center}
+.signin-mark{display:grid;place-items:center;width:calc(var(--size-control-sm) * 1.6);height:calc(var(--size-control-sm) * 1.6);margin-bottom:var(--space-1);border-radius:50%}
+.signin-end.ok .signin-mark{background:var(--color-success-subtle);color:var(--color-success)}
+.signin-end.bad .signin-mark{background:var(--color-danger-subtle);color:var(--color-danger)}
+.signin-why{max-width:100%;overflow-wrap:anywhere;color:var(--color-text-tertiary)}
+.signin-out .live{display:inline-flex;align-items:center;gap:var(--space-1)}
+.signin-out pre{margin-top:var(--space-1-5);max-height:calc(var(--size-row) * 5);overflow:auto;padding:var(--space-2);border-radius:var(--radius-control);background:var(--color-bg-sunken);font-size:var(--text-2xs);white-space:pre-wrap;overflow-wrap:anywhere}
+[dir="rtl"] .signin-code{direction:ltr;unicode-bidi:isolate}
+.onb-gate{margin-top:var(--space-3);gap:var(--space-2)}
+.onb-gate .btn{justify-content:center}

@@ -1,0 +1,11 @@
+Wokwi CLI v0.14.2 (3b6a8c1)
+Connected to Wokwi Simulation API 1.0.0-20240915-g5ce8c5a2
+Starting simulation...
+ets Jul 29 2019 12:21:46
+
+rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+Hello from the simulated ESP32!
+temp:21.5,hum:40
+temp:21.7,hum:41
+Expected text found: "temp:"
+TEST PASSED.

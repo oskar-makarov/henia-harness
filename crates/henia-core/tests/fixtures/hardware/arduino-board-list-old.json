@@ -1,0 +1,6 @@
+[
+  {
+    "port": { "address": "/dev/ttyACM0", "label": "/dev/ttyACM0", "protocol": "serial", "protocol_label": "Serial Port (USB)" },
+    "matching_boards": [ { "name": "Arduino Mega or Mega 2560", "fqbn": "arduino:avr:mega" } ]
+  }
+]

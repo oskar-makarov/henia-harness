@@ -1,0 +1,11 @@
+{"window":{"x":40,"y":60,"w":800,"h":600,"title":"notes.txt - gedit","scale":2},"cut":false,
+ "nodes":[
+  {"parent":-1,"role":"frame","name":"notes.txt - gedit","description":"","id":"","actions":[],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":false,"sensitive":true,"text":"","x":0,"y":0,"w":800,"h":600},
+  {"parent":0,"role":"tool bar","name":"","description":"","id":"","actions":[],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":false,"sensitive":true,"text":"","x":0,"y":0,"w":800,"h":40},
+  {"parent":1,"role":"push button","name":"Open","description":"","id":"open-button","actions":["click"],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":true,"sensitive":true,"text":"","x":4,"y":4,"w":60,"h":32},
+  {"parent":1,"role":"push button","name":"Hidden","description":"","id":"","actions":["click"],"visible":true,"showing":false,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":true,"sensitive":true,"text":"","x":70,"y":4,"w":60,"h":32},
+  {"parent":0,"role":"scroll pane","name":"","description":"","id":"","actions":[],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":false,"sensitive":true,"text":"","x":0,"y":40,"w":800,"h":520},
+  {"parent":4,"role":"text","name":"","description":"","id":"","actions":[],"visible":true,"showing":true,"enabled":true,"focused":true,"selected":false,"checked":false,"editable":true,"focusable":true,"sensitive":true,"text":"hello from gedit","x":0,"y":40,"w":800,"h":520},
+  {"parent":0,"role":"password text","name":"Passphrase","description":"","id":"","actions":["activate"],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":true,"focusable":true,"sensitive":true,"x":10,"y":565,"w":200,"h":30},
+  {"parent":0,"role":"check box","name":"Spell check","description":"","id":"","actions":["click"],"visible":true,"showing":true,"enabled":true,"focused":false,"selected":false,"checked":false,"editable":false,"focusable":true,"sensitive":true,"text":"","x":220,"y":565,"w":140,"h":30}
+ ]}

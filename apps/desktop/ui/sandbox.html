@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The artifact runs here, in a frame with an opaque origin: no network, no app. The
+         desktop shell sends the same policy as a header; this tag covers the browser. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: http://henia-artifact.localhost henia-artifact:; style-src 'self' 'unsafe-inline' http://henia-artifact.localhost henia-artifact:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Artifact</title>
+    <style>
+      html, body { margin: 0; background: transparent; }
+      body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      #root { padding: 16px; }
+      .err { color: #b3261e; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/sandbox/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,206 @@
+{
+  "schema": 1,
+  "about": "Everything Henia may send to its server: usage data when the user agreed to share it, a message to support only when the user sends one, and the summary of past usage only when the user ticked it. Nothing outside this file is ever sent. The app, the update server and the text shown to the user are all built from this one file.",
+  "never_about": "Usage data never holds these, whatever the user chose. A name, an email and a message go only in a message to support, and only when the user sends it.",
+  "never": [
+    "prompts, answers, reasoning or any other text of a conversation",
+    "file names, paths or file contents",
+    "commands, their arguments or their output",
+    "project names or folder names",
+    "addresses of custom providers and of MCP servers",
+    "API keys, tokens or account names",
+    "names or email addresses (these go only in a message to support, when the user sends it)",
+    "the IP address (the server reads the country from it and does not store it)"
+  ],
+  "endpoint": "/v1/telemetry",
+  "limits": { "max_events": 200, "max_bytes": 65536 },
+  "envelope": {
+    "schema": { "type": "int", "about": "Version of this file." },
+    "install_id": { "type": "uuid", "about": "A random id made when the user agrees. It names this copy of Henia, not a person, and can be reset in Settings." },
+    "sent_at": { "type": "ms", "about": "When the batch was sent." },
+    "app": {
+      "version": { "type": "version", "about": "Henia version." },
+      "channel": { "type": "enum", "values": ["stable", "beta"], "about": "Update channel." },
+      "os": { "type": "enum", "values": ["windows", "linux", "macos"], "about": "Operating system." },
+      "arch": { "type": "enum", "values": ["x86_64", "aarch64"], "about": "Processor type." },
+      "portable": { "type": "bool", "about": "Portable or installed build." },
+      "locale": { "type": "locale", "about": "Interface language, such as en." }
+    },
+    "events": { "type": "list", "about": "The events below, each with a name, a time and its values." }
+  },
+  "event": {
+    "name": { "type": "name", "about": "One of the events below." },
+    "at": { "type": "ms", "about": "When it happened." },
+    "props": { "type": "object", "about": "Its values, by the names listed for the event. A value Henia does not know at that moment is left out, never guessed." }
+  },
+  "enums": {
+    "engine": ["native", "acp"],
+    "agent": ["claude-code", "codex", "gemini", "opencode", "qwen-code", "copilot", "cursor", "goose", "other", "none"],
+    "provider": ["venice", "openrouter", "openai", "anthropic", "custom", "none"],
+    "mode": ["ask", "auto", "accept_edits", "plan", "full_access"],
+    "tool": ["read", "write", "edit", "shell", "search", "plan", "mcp", "browser", "image", "computer", "delegate", "skill", "memory", "schedule", "other"],
+    "area": ["provider", "agent", "mcp", "update", "browser", "import", "memory", "core", "ui"]
+  },
+  "events": {
+    "app_start": {
+      "about": "Henia was started.",
+      "props": { "cold_start_ms": { "type": "int", "about": "Time until the window was ready." } }
+    },
+    "app_session": {
+      "about": "How long Henia was open. Sent when it closes.",
+      "props": {
+        "minutes": { "type": "int", "about": "Minutes open." },
+        "sessions_open": { "type": "int", "about": "How many agent sessions existed." }
+      }
+    },
+    "onboarding_step": {
+      "about": "A step of the first-run setup was shown or left.",
+      "props": {
+        "step": { "type": "enum", "values": ["welcome", "privacy", "how", "agents", "provider", "defaults", "memory", "import", "project", "ready"], "about": "Which step." },
+        "action": { "type": "enum", "values": ["shown", "next", "back", "skip"], "about": "What happened." }
+      }
+    },
+    "onboarding_done": {
+      "about": "The first-run setup was finished.",
+      "props": {
+        "seconds": { "type": "int", "about": "How long it took." },
+        "path_cli": { "type": "bool", "about": "A CLI agent was chosen." },
+        "path_api": { "type": "bool", "about": "An API provider was chosen." },
+        "imported_mcp": { "type": "int", "about": "How many MCP servers were imported." },
+        "imported_skills": { "type": "int", "about": "How many skills were imported." },
+        "memory": { "type": "bool", "about": "Long-term memory was connected." }
+      }
+    },
+    "session_new": {
+      "about": "An agent session was created.",
+      "props": {
+        "engine": { "type": "enum", "ref": "engine", "about": "Henia's own agent or a CLI agent." },
+        "agent": { "type": "enum", "ref": "agent", "about": "Which CLI agent, from a fixed list." },
+        "provider": { "type": "enum", "ref": "provider", "about": "Which kind of API provider. A custom address is only ever reported as custom." },
+        "kind": { "type": "enum", "values": ["session", "subsession", "subagent"], "about": "A session, a subsession or a subagent." }
+      }
+    },
+    "turn_done": {
+      "about": "One turn of an agent ended.",
+      "props": {
+        "engine": { "type": "enum", "ref": "engine", "about": "Which engine ran it." },
+        "provider": { "type": "enum", "ref": "provider", "about": "Which kind of provider." },
+        "model": { "type": "model", "about": "The model id as the provider's public catalog names it. A model of a custom provider is reported as custom." },
+        "seconds": { "type": "int", "about": "How long the turn took." },
+        "tool_calls": { "type": "int", "about": "How many tool calls it made." },
+        "tokens_in": { "type": "int", "about": "Input tokens." },
+        "tokens_out": { "type": "int", "about": "Output tokens." },
+        "outcome": { "type": "enum", "values": ["ok", "stopped", "error", "limit"], "about": "How it ended." },
+        "queued": { "type": "int", "about": "Messages queued during the turn." },
+        "send_now": { "type": "int", "about": "Messages sent with Send now." }
+      }
+    },
+    "tool_use": {
+      "about": "How often a kind of tool was used in a turn. Only the kind, never what it did.",
+      "props": {
+        "tool": { "type": "enum", "ref": "tool", "about": "The kind of tool." },
+        "count": { "type": "int", "about": "How many calls." },
+        "failed": { "type": "int", "about": "How many of them failed." }
+      }
+    },
+    "permission": {
+      "about": "A permission question was answered, or auto mode decided.",
+      "props": {
+        "mode": { "type": "enum", "ref": "mode", "about": "The permission mode." },
+        "tool": { "type": "enum", "ref": "tool", "about": "The kind of tool asked about." },
+        "decision": { "type": "enum", "values": ["once", "always", "deny", "edited", "auto_allowed", "auto_asked"], "about": "The answer." }
+      }
+    },
+    "feature": {
+      "about": "A feature was used.",
+      "props": {
+        "name": { "type": "enum", "values": ["send_now", "queue", "subagent", "subsession", "promote_subagent", "schedule", "limit_wait", "limit_resume_now", "switch_model", "browser", "browser_take_over", "image_generation", "computer_use", "remote_access", "pair_device", "mcp_add", "mcp_sign_in", "skill_toggle", "import", "memory_connect", "memory_disconnect", "prompt_edit", "raw_request_view", "rules_edit", "theme_switch", "tray_open", "setup_again"], "about": "Which feature." }
+      }
+    },
+    "error": {
+      "about": "Something failed. Only where and a code, never the message.",
+      "props": {
+        "area": { "type": "enum", "ref": "area", "about": "Which part of Henia." },
+        "code": { "type": "code", "about": "A short code such as http_429 or spawn_failed." }
+      }
+    },
+    "update": {
+      "about": "A step of an update.",
+      "props": {
+        "step": { "type": "enum", "values": ["found", "downloaded", "installed", "failed", "declined"], "about": "Which step." },
+        "from": { "type": "version", "about": "The version before." },
+        "to": { "type": "version", "about": "The version after." }
+      }
+    },
+    "settings_daily": {
+      "about": "A daily summary of how Henia is set up. Counts and switches only.",
+      "props": {
+        "theme": { "type": "enum", "values": ["dark", "light", "system"], "about": "Theme." },
+        "default_mode": { "type": "enum", "ref": "mode", "about": "Default permission mode." },
+        "close_to_tray": { "type": "bool", "about": "Closing the window keeps Henia in the tray." },
+        "auto_update": { "type": "bool", "about": "Automatic update checks." },
+        "providers": { "type": "int", "about": "How many API providers are set up." },
+        "agents": { "type": "int", "about": "How many CLI agents are ready." },
+        "mcp_servers": { "type": "int", "about": "How many MCP servers are connected." },
+        "skills": { "type": "int", "about": "How many skills are on." },
+        "memory": { "type": "bool", "about": "Long-term memory is connected." },
+        "remote_access": { "type": "bool", "about": "Access from a phone is on." }
+      }
+    }
+  },
+  "support": {
+    "about": "A message to support: a separate channel, open to everyone whatever they chose about usage data. It sends the name, email, message and images only when the user presses Send in Support.",
+    "endpoint": "/v1/support",
+    "challenge_endpoint": "/v1/support/challenge",
+    "limits": { "max_images": 5, "max_image_bytes": 5242880, "max_name": 100, "max_email": 254, "max_message": 10000 },
+    "fields": {
+      "install_id": { "type": "uuid", "optional": true, "about": "The install id of the batches, only while usage data is on." },
+      "name": { "type": "text", "about": "The name the user typed." },
+      "email": { "type": "email", "about": "The email the user typed, to answer them." },
+      "message": { "type": "text", "about": "The message the user typed." },
+      "image": { "type": "image", "about": "The images the user attached, up to 5." },
+      "app_version": { "type": "version", "about": "Henia version." },
+      "os": { "type": "enum", "values": ["windows", "linux", "macos"], "about": "Operating system." },
+      "terms_version": { "type": "date", "about": "The version of the Terms of Use the user accepted." },
+      "privacy_version": { "type": "date", "about": "The version of the Privacy Policy the user accepted." },
+      "challenge": { "type": "challenge", "about": "A one-time task from the server against spam." },
+      "nonce": { "type": "text", "about": "The answer to the task, found by this computer in about a second." }
+    }
+  },
+  "summary": {
+    "about": "A summary of past usage, sent once and only when the user ticked it with their yes. Counted from what Henia already keeps to work, for the days before the yes; nothing is recorded for it while usage data is off.",
+    "endpoint": "/v1/telemetry/summary",
+    "limits": { "max_days": 90 },
+    "fields": {
+      "install_id": { "type": "uuid", "about": "The install id of the batches." },
+      "days": { "type": "list", "about": "One entry per day that has something to count, with the values below." }
+    },
+    "day": {
+      "date": { "type": "date", "about": "A local day before the day of the yes, at most 90 days back." },
+      "sessions": { "type": "int", "about": "Sessions started that day." },
+      "turns": { "type": "int", "about": "Turns finished that day." },
+      "minutes_open": { "type": "int", "about": "Minutes the app was open that day. Henia does not keep this, so it is not sent today." },
+      "engines": { "type": "counts", "ref": "engine", "about": "Turns of that day by engine." },
+      "models": { "type": "counts", "about": "Turns of that day by model: the catalog name of a known provider, custom for any other." }
+    }
+  },
+  "types": {
+    "int": "A whole number from 0 to 1000000000.",
+    "bool": "true or false.",
+    "ms": "A time in milliseconds.",
+    "uuid": "A random id in the usual 36 character form.",
+    "version": "A version such as 0.2.0 or 0.2.0-beta.1, at most 32 characters.",
+    "locale": "A language tag such as en or pt-BR, at most 12 characters.",
+    "model": "Lower case letters, digits and . _ - / : only, at most 80 characters.",
+    "code": "Lower case letters, digits and _ only, at most 40 characters.",
+    "enum": "One of the listed values. Anything else is dropped.",
+    "name": "The name of one of the events in this file.",
+    "object": "Names and values, only those listed for the event.",
+    "text": "Text the user typed, sent as typed.",
+    "email": "An email address.",
+    "image": "A PNG, JPEG or WebP image of at most 5 MB.",
+    "date": "A day such as 2026-11-14.",
+    "counts": "Names and counts, each name one of the listed values or of the given type.",
+    "challenge": "A task the server made, about 100 characters of letters, digits and dots."
+  }
+}

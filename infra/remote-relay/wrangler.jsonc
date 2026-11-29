@@ -1,0 +1,28 @@
+{
+  "name": "henia-remote-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  // The phone app and the relay. Change the pattern to run your own relay (docs/remote.md).
+  "routes": [{ "pattern": "app.henia.site", "custom_domain": true }],
+  // The phone app, built by `npm run build` (apps/desktop/ui, mode remote). Only /v1/ runs the Worker.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/v1/*"]
+  },
+  // One object per computer: its socket, its phones' sockets and its routing data.
+  "durable_objects": { "bindings": [{ "name": "HOSTS", "class_name": "Host" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Host"] }],
+  // Connection attempts per IP address a minute. Phones are counted per IP, not per device:
+  // a phone says which device it is only after the upgrade, and mobile carriers share one
+  // address among many people, so the phone limit is generous and phones back off on their own.
+  "ratelimits": [
+    { "name": "CONNECT_LIMIT", "namespace_id": "4701", "simple": { "limit": 60, "period": 60 } },
+    { "name": "HOST_LIMIT", "namespace_id": "4702", "simple": { "limit": 10, "period": 60 } }
+  ],
+  // Invocation logs record request headers, which carry the visitor's address, so they are off.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+  // No secrets: the relay holds no keys.
+}

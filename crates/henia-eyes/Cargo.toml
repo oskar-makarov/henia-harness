@@ -1,0 +1,24 @@
+[package]
+name = "henia-eyes"
+description = "Henia's app eyes: one driver interface over web, Android, iOS, macOS, Windows, Linux and Flutter apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Only pure Rust dependencies: the macOS, iOS and Linux drivers type-check from any host with
+# `cargo check -p henia-eyes --target <triple>`, without a C cross compiler.
+[dependencies]
+henia-protocol.workspace = true
+async-trait = "0.1"
+base64 = "0.22"
+futures-util.workspace = true
+png = "0.18"
+quick-xml = "0.42"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+[lints]
+workspace = true

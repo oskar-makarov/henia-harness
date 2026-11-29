@@ -1,0 +1,7 @@
+node_modules
+dist
+*.tsbuildinfo
+shots
+
+# Screenshots in another language or folder (SHOT_OUT)
+shots-*/

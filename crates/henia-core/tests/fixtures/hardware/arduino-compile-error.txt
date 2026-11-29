@@ -1,0 +1,9 @@
+C:\Users\me\Blink\Blink.ino: In function 'void loop()':
+C:\Users\me\Blink\Blink.ino:9:3: error: 'digitalWrit' was not declared in this scope
+   digitalWrit(LED_BUILTIN, HIGH);
+   ^~~~~~~~~~~
+C:\Users\me\Blink\Blink.ino:9:3: note: suggested alternative: 'digitalWrite'
+
+Used platform Version Path
+arduino:avr   1.8.6   C:\Users\me\AppData\Local\Arduino15\packages\arduino\hardware\avr\1.8.6
+Error during build: exit status 1

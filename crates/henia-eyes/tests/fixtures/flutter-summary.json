@@ -1,0 +1,7 @@
+{"description":"MyApp","type":"_ElementDiagnosticableTreeNode","widgetRuntimeType":"MyApp","valueId":"inspector-0","createdByLocalProject":true,"children":[
+ {"description":"Scaffold","widgetRuntimeType":"Scaffold","valueId":"inspector-1","createdByLocalProject":true,"children":[
+  {"description":"AppBar","widgetRuntimeType":"AppBar","valueId":"inspector-2","createdByLocalProject":true,"children":[
+   {"description":"Text","widgetRuntimeType":"Text","valueId":"inspector-3","createdByLocalProject":true,"textPreview":"A title far too long for its box","children":[]}]},
+  {"description":"Column","widgetRuntimeType":"Column","valueId":"inspector-4","createdByLocalProject":true,"children":[
+   {"description":"ElevatedButton","widgetRuntimeType":"ElevatedButton","valueId":"inspector-5","createdByLocalProject":true,"children":[
+    {"description":"Text","widgetRuntimeType":"Text","valueId":"inspector-6","createdByLocalProject":true,"textPreview":"Sign in","children":[]}]}]}]}]}

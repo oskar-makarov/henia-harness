@@ -1,0 +1,25 @@
+[package]
+name = "henia-provider"
+description = "Client for OpenAI-compatible chat APIs (Venice first)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# A scripted OpenAI-compatible server for tests.
+mock = ["dep:axum"]
+
+[dependencies]
+henia-protocol.workspace = true
+axum = { workspace = true, optional = true }
+futures-util.workspace = true
+reqwest = { version = "0.13", features = ["json", "stream"] }
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+henia-provider = { path = ".", features = ["mock"] }
+
+[lints]
+workspace = true

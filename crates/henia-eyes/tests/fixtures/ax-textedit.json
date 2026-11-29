@@ -1,0 +1,11 @@
+{"window":{"x":100,"y":80,"w":600,"h":400,"title":"Letter.rtf","number":4242,"scale":2},"cut":false,
+ "nodes":[
+  {"parent":-1,"role":"AXWindow","subrole":"AXStandardWindow","title":"Letter.rtf","description":"","help":"","identifier":"","value":"","x":0,"y":0,"w":600,"h":400,"enabled":true,"focused":true,"selected":false,"actions":["AXRaise"]},
+  {"parent":0,"role":"AXToolbar","subrole":"","title":"","description":"","help":"","identifier":"","value":"","x":0,"y":0,"w":600,"h":40,"enabled":true,"focused":false,"selected":false,"actions":[]},
+  {"parent":1,"role":"AXButton","subrole":"","title":"","description":"Back","help":"","identifier":"","value":"","x":0,"y":8,"w":16,"h":24,"enabled":true,"focused":false,"selected":false,"actions":["AXPress"]},
+  {"parent":1,"role":"AXButton","subrole":"","title":"Save","description":"","help":"","identifier":"saveButton","value":"","x":20,"y":8,"w":60,"h":24,"enabled":true,"focused":false,"selected":false,"actions":["AXPress"]},
+  {"parent":0,"role":"AXScrollArea","subrole":"","title":"","description":"","help":"","identifier":"","value":"","x":0,"y":40,"w":600,"h":300,"enabled":true,"focused":false,"selected":false,"actions":[]},
+  {"parent":4,"role":"AXTextArea","subrole":"","title":"","description":"","help":"","identifier":"_NS:12","value":"Dear Ada,","x":0,"y":40,"w":600,"h":300,"enabled":true,"focused":true,"selected":false,"actions":[]},
+  {"parent":0,"role":"AXTextField","subrole":"AXSecureTextField","title":"Password","description":"","help":"","identifier":"","x":20,"y":350,"w":200,"h":22,"enabled":true,"focused":false,"selected":false,"actions":["AXConfirm"]},
+  {"parent":0,"role":"AXCheckBox","subrole":"","title":"Wrap lines","description":"","help":"","identifier":"","value":"1","x":240,"y":350,"w":120,"h":22,"enabled":true,"focused":false,"selected":false,"actions":["AXPress"]}
+ ]}

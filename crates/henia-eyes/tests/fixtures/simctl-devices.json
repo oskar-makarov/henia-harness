@@ -1,0 +1,36 @@
+{
+  "devices" : {
+    "com.apple.CoreSimulator.SimRuntime.iOS-17-5" : [
+      {
+        "lastBootedAt" : "2026-09-02T10:11:12Z",
+        "dataPath" : "/Users/dev/Library/Developer/CoreSimulator/Devices/7A1B2C3D-0000-4000-8000-000000000001/data",
+        "logPath" : "/Users/dev/Library/Logs/CoreSimulator/7A1B2C3D-0000-4000-8000-000000000001",
+        "udid" : "7A1B2C3D-0000-4000-8000-000000000001",
+        "isAvailable" : true,
+        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2",
+        "state" : "Shutdown",
+        "name" : "iPad Air 11-inch (M2)"
+      }
+    ],
+    "com.apple.CoreSimulator.SimRuntime.iOS-18-2" : [
+      {
+        "dataPath" : "/Users/dev/Library/Developer/CoreSimulator/Devices/9F8E7D6C-0000-4000-8000-000000000002/data",
+        "logPath" : "/Users/dev/Library/Logs/CoreSimulator/9F8E7D6C-0000-4000-8000-000000000002",
+        "udid" : "9F8E7D6C-0000-4000-8000-000000000002",
+        "isAvailable" : true,
+        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro",
+        "state" : "Shutdown",
+        "name" : "iPhone 16 Pro"
+      },
+      {
+        "dataPath" : "/Users/dev/Library/Developer/CoreSimulator/Devices/1C2D3E4F-0000-4000-8000-000000000003/data",
+        "logPath" : "/Users/dev/Library/Logs/CoreSimulator/1C2D3E4F-0000-4000-8000-000000000003",
+        "udid" : "1C2D3E4F-0000-4000-8000-000000000003",
+        "isAvailable" : true,
+        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+        "state" : "Booted",
+        "name" : "iPhone 16"
+      }
+    ]
+  }
+}

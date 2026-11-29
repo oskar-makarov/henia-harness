@@ -1,0 +1,396 @@
+/* Segoe UI sits its letters low in the line box: its ascent is taller than its descent, so
+   text next to an icon or in a pill looks a pixel low. "Henia UI" is the same font with the
+   ascent and descent set around the capital letters, so text is centered wherever a box
+   centers it. Only the variable Segoe UI of Windows 11; elsewhere the next font is used. */
+@font-face {
+  font-family: "Henia UI";
+  src: local("Segoe UI Variable Text");
+  font-weight: 100 900;
+  ascent-override: 101.65%;
+  descent-override: 31.35%;
+  line-gap-override: 0%;
+}
+
+/* Source: design/tokens.css. Keep this copy identical to the source file. */
+/* Henia design tokens
+   Dark theme is the default. Light theme is applied with data-theme="light"
+   on <html> or on any container. Both themes share the same token names. */
+
+:root {
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Henia UI", system-ui, "Segoe UI Variable Text", "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace;
+
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 32px;
+  --text-4xl: 44px;
+  --text-5xl: 72px;
+
+  --leading-tight: 1.25;
+  --leading-snug: 1.4;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --tracking-tight: -0.01em;
+  --tracking-caps: 0.06em;
+
+  /* Spacing, 4px grid */
+  --space-0: 0px;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Radii: primitives */
+  --radius-xs: 4px;
+  --radius-control: 8px;
+  --radius-full: 999px;
+
+  /* Islands: the window is a canvas that fills it edge to edge with square corners
+     (the operating system rounds the window itself). Zones are islands laid on it
+     with an equal gap, the same from the window edge and between islands. */
+  --gap-island: 8px;
+  --pad-island: 8px;
+  --pad-card: 8px;
+  --radius-island: 24px;
+  --radius-card: calc(var(--radius-island) - var(--pad-island));
+
+  /* Nested radius defaults, see the .nest rule at the end of this file */
+  --r: var(--radius-island);
+  --pad: var(--pad-island);
+  --rin: var(--radius-control);
+
+  /* Sizes */
+  --size-icon: 16px;
+  --size-icon-sm: 14px;
+  --size-icon-xs: 12px;
+  --size-dot: 8px;
+  --size-dot-sm: 6px;
+  --size-control-sm: 24px;
+  --size-control-md: 32px;
+  --size-control-lg: 40px;
+  --size-touch: 44px;
+  --size-row: 36px;
+  --size-row-sm: 28px;
+  --size-head: 48px;
+  --size-titlebar: 36px;
+  --size-sidebar: 256px;
+  --size-panel: 368px;
+  --size-feed: 744px;
+  --size-panel-wide: 720px;
+  --size-thumb: 72px;
+  --size-view: 360px;
+  --size-plate: 24px;
+  --size-scrollbar: 10px;
+  --size-swatch: 184px;
+  --size-scene: 232px;
+  --size-col-icon: 16px;
+  --size-col-label: 56px;
+  --size-col-num: 40px;
+  --size-col-key: 72px;
+  --size-switch: 32px;
+  --size-phone: 390px;
+  --size-phone-height: 800px;
+  --border-width: 1px;
+  --border-width-strong: 1.5px;
+  --border-hairline: 0.5px;
+  --ring-width: 3px;
+
+  /* Motion */
+  --duration-instant: 80ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  /* A QR code stays dark on light in both themes, so cameras read it. */
+  --color-qr-bg: #F6F3EE;
+  --color-qr-fg: #1B1E18;
+  --duration-slow: 280ms;
+  --duration-spin: 800ms;
+  --duration-pulse: 1200ms;
+  --duration-sweep: 2200ms;
+  --duration-drift: 48s;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-linear: linear;
+  --press-scale: 0.97;
+  --duration-press: 160ms;
+  --ease-spring: cubic-bezier(0.3, 1.5, 0.5, 1);
+  --backdrop-material: blur(28px) saturate(170%);
+  --opacity-disabled: 0.45;
+
+  /* Layers */
+  --z-sticky: 100;
+  --z-dropdown: 200;
+  --z-modal: 300;
+  --z-toast: 400;
+  --z-tooltip: 500;
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Backgrounds and surfaces */
+  --color-canvas: #090B08;
+  --color-bg-app: #151813;
+  --color-bg-base: #1A1D18;
+  --color-bg-sunken: #121410;
+  --color-surface-1: #22261F;
+  --color-surface-2: #2A2F27;
+  --color-surface-3: #343A30;
+  --color-surface-overlay: #2A2F27;
+  --color-field-bg: #141712;
+  --color-scrim: rgba(9, 11, 8, 0.64);
+
+  /* Interaction washes, laid over any surface */
+  --color-hover: rgba(236, 233, 226, 0.06);
+  --color-pressed: rgba(236, 233, 226, 0.11);
+  --color-selected: rgba(236, 233, 226, 0.09);
+
+  /* Text */
+  --color-text-primary: #ECE9E2;
+  --color-text-secondary: #B6B7AB;
+  --color-text-tertiary: #ACAF9F;
+  --color-text-disabled: #666A5C;
+  --color-text-inverse: #1B1E18;
+
+  /* Borders */
+  --color-border-subtle: #2C3129;
+  --color-border-default: #3A4036;
+  --color-border-strong: #535A4C;
+
+  /* Accent: ochre */
+  --color-accent: #D4A44E;
+  --color-accent-hover: #E0B363;
+  --color-accent-active: #C39340;
+  --color-accent-text: #DDB05F;
+  --color-accent-subtle: rgba(212, 164, 78, 0.13);
+  --color-accent-border: rgba(212, 164, 78, 0.42);
+  --color-on-accent: #1B1E18;
+  --color-on-accent-wash: rgba(27, 30, 24, 0.16);
+  --color-focus-ring: rgba(212, 164, 78, 0.45);
+
+  /* Status */
+  --color-success: #86B37E;
+  --color-success-text: #86B37E;
+  --color-success-subtle: rgba(134, 179, 126, 0.13);
+  --color-success-border: rgba(134, 179, 126, 0.38);
+  --color-warning: #E0903F;
+  --color-warning-subtle: rgba(224, 144, 63, 0.13);
+  --color-warning-border: rgba(224, 144, 63, 0.40);
+  --color-danger: #E8697A;
+  --color-danger-text: #F07F8E;
+  --color-danger-hover: #F07F8E;
+  --color-danger-active: #D45668;
+  --color-danger-subtle: rgba(232, 105, 122, 0.13);
+  --color-danger-border: rgba(232, 105, 122, 0.42);
+  --color-on-danger: #1B1E18;
+  --color-info: #7FAACB;
+  --color-info-text: #8BB7D8;
+  --color-info-subtle: rgba(127, 170, 203, 0.13);
+  --color-info-border: rgba(127, 170, 203, 0.38);
+
+  /* Diff */
+  --color-diff-add-bg: rgba(134, 179, 126, 0.14);
+  --color-diff-add-text: #A5CC9D;
+  --color-diff-del-bg: rgba(232, 105, 122, 0.13);
+  --color-diff-del-text: #F0949F;
+
+  /* Code syntax */
+  --color-code-keyword: #D9A77A;
+  --color-code-string: #9DBF8A;
+  --color-code-number: #D6B56A;
+  --color-code-function: #8FB7CF;
+  --color-code-type: #BCC6A5;
+  --color-code-comment: #7F8375;
+
+  /* Canvas: a slow, muted gradient lives under the islands */
+  --color-canvas-glow-1: rgba(212, 164, 78, 0.46);
+  --color-canvas-glow-2: rgba(95, 179, 168, 0.36);
+  --color-canvas-glow-3: rgba(168, 146, 214, 0.30);
+
+  /* Secondary hues: tool types, categories, big accents. Ochre stays the main accent */
+  --color-cat-sea: #5FB8AB;
+  --color-cat-sea-subtle: rgba(95, 184, 171, 0.15);
+  --color-cat-sky: #7FAACB;
+  --color-cat-sky-subtle: rgba(127, 170, 203, 0.15);
+  --color-cat-clay: #DB8C6A;
+  --color-cat-clay-subtle: rgba(219, 140, 106, 0.15);
+  --color-cat-plum: #AE99DB;
+  --color-cat-plum-subtle: rgba(174, 153, 219, 0.16);
+  --color-cat-moss: #A9BD72;
+  --color-cat-moss-subtle: rgba(169, 189, 114, 0.14);
+  --color-cat-rose: #DC93AA;
+  --color-cat-rose-subtle: rgba(220, 147, 170, 0.15);
+
+  /* Materials: translucent layers that blur the canvas behind them.
+     Where backdrop-filter is missing, use bg-base and surface-overlay instead */
+  --material-island: rgba(26, 29, 24, 0.90);
+  --material-bar: rgba(26, 29, 24, 0.72);
+  --material-popover: rgba(42, 47, 39, 0.80);
+  --color-separator: rgba(236, 233, 226, 0.12);
+  --color-fill: rgba(236, 233, 226, 0.09);
+  --color-fill-hover: rgba(236, 233, 226, 0.14);
+  --color-fill-active: rgba(236, 233, 226, 0.19);
+  --color-knob: #F4F2EC;
+  --color-on-cat: #1B1E18;
+  --shadow-float: 0 10px 30px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24);
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-focus: 0 0 0 var(--ring-width) var(--color-focus-ring);
+  --shadow-focus-danger: 0 0 0 var(--ring-width) var(--color-danger-subtle);
+  --shadow-attention: 0 0 0 var(--ring-width) var(--color-accent-subtle);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Backgrounds and surfaces */
+  --color-canvas: #D9D3C7;
+  --color-bg-app: #EDE9E2;
+  --color-bg-base: #F6F3EE;
+  --color-bg-sunken: #EFEBE4;
+  --color-surface-1: #FCFAF7;
+  --color-surface-2: #F0ECE5;
+  --color-surface-3: #E5E0D7;
+  --color-surface-overlay: #FFFFFF;
+  --color-field-bg: #FFFFFF;
+  --color-scrim: rgba(34, 38, 31, 0.36);
+
+  /* Interaction washes */
+  --color-hover: rgba(34, 38, 31, 0.05);
+  --color-pressed: rgba(34, 38, 31, 0.10);
+  --color-selected: rgba(34, 38, 31, 0.08);
+
+  /* Text */
+  --color-text-primary: #22261F;
+  --color-text-secondary: #53574D;
+  --color-text-tertiary: #5E6256;
+  --color-text-disabled: #A39E92;
+  --color-text-inverse: #F6F3EE;
+
+  /* Borders */
+  --color-border-subtle: #E4DFD6;
+  --color-border-default: #D3CDC2;
+  --color-border-strong: #B4AD9F;
+
+  /* Accent: ochre */
+  --color-accent: #C08A2B;
+  --color-accent-hover: #B37E22;
+  --color-accent-active: #A3721C;
+  --color-accent-text: #7A5810;
+  --color-accent-subtle: rgba(192, 138, 43, 0.15);
+  --color-accent-border: rgba(160, 112, 28, 0.50);
+  --color-on-accent: #22261F;
+  --color-on-accent-wash: rgba(34, 38, 31, 0.16);
+  --color-focus-ring: rgba(192, 138, 43, 0.45);
+
+  /* Status */
+  --color-success: #3D7538;
+  --color-success-text: #30682C;
+  --color-success-subtle: rgba(61, 117, 56, 0.11);
+  --color-success-border: rgba(61, 117, 56, 0.36);
+  --color-warning: #A3530D;
+  --color-warning-subtle: rgba(163, 83, 13, 0.11);
+  --color-warning-border: rgba(163, 83, 13, 0.38);
+  --color-danger: #B4324A;
+  --color-danger-text: #B4324A;
+  --color-danger-hover: #A22940;
+  --color-danger-active: #8F2237;
+  --color-danger-subtle: rgba(180, 50, 74, 0.09);
+  --color-danger-border: rgba(180, 50, 74, 0.38);
+  --color-on-danger: #FFFFFF;
+  --color-info: #2F6690;
+  --color-info-text: #2F6690;
+  --color-info-subtle: rgba(47, 102, 144, 0.10);
+  --color-info-border: rgba(47, 102, 144, 0.34);
+
+  /* Diff */
+  --color-diff-add-bg: rgba(61, 117, 56, 0.13);
+  --color-diff-add-text: #2C5C28;
+  --color-diff-del-bg: rgba(180, 50, 74, 0.10);
+  --color-diff-del-text: #952238;
+
+  /* Code syntax */
+  --color-code-keyword: #96501C;
+  --color-code-string: #3B6B31;
+  --color-code-number: #7A5810;
+  --color-code-function: #2F6690;
+  --color-code-type: #55604A;
+  --color-code-comment: #62665A;
+
+  /* Canvas: a slow, muted gradient lives under the islands */
+  --color-canvas-glow-1: rgba(192, 138, 43, 0.34);
+  --color-canvas-glow-2: rgba(31, 122, 112, 0.20);
+  --color-canvas-glow-3: rgba(106, 79, 176, 0.14);
+
+  /* Secondary hues: tool types, categories, big accents. Ochre stays the main accent */
+  --color-cat-sea: #1E766C;
+  --color-cat-sea-subtle: rgba(30, 118, 108, 0.12);
+  --color-cat-sky: #2F6690;
+  --color-cat-sky-subtle: rgba(47, 102, 144, 0.12);
+  --color-cat-clay: #A4512A;
+  --color-cat-clay-subtle: rgba(164, 81, 42, 0.12);
+  --color-cat-plum: #684DAE;
+  --color-cat-plum-subtle: rgba(104, 77, 174, 0.11);
+  --color-cat-moss: #5B7020;
+  --color-cat-moss-subtle: rgba(91, 112, 32, 0.13);
+  --color-cat-rose: #A54368;
+  --color-cat-rose-subtle: rgba(165, 67, 104, 0.11);
+
+  /* Materials: translucent layers that blur the canvas behind them.
+     Where backdrop-filter is missing, use bg-base and surface-overlay instead */
+  --material-island: rgba(246, 243, 238, 0.92);
+  --material-bar: rgba(246, 243, 238, 0.80);
+  --material-popover: rgba(255, 255, 255, 0.86);
+  --color-separator: rgba(34, 38, 31, 0.14);
+  --color-fill: rgba(34, 38, 31, 0.06);
+  --color-fill-hover: rgba(34, 38, 31, 0.10);
+  --color-fill-active: rgba(34, 38, 31, 0.14);
+  --color-knob: #FFFFFF;
+  --color-on-cat: #FFFFFF;
+  --shadow-float: 0 10px 30px rgba(34, 38, 31, 0.14), 0 1px 3px rgba(34, 38, 31, 0.08);
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(34, 38, 31, 0.08);
+  --shadow-md: 0 4px 14px rgba(34, 38, 31, 0.10), 0 1px 2px rgba(34, 38, 31, 0.08);
+  --shadow-lg: 0 16px 44px rgba(34, 38, 31, 0.16), 0 2px 6px rgba(34, 38, 31, 0.08);
+  --shadow-focus: 0 0 0 var(--ring-width) var(--color-focus-ring);
+  --shadow-focus-danger: 0 0 0 var(--ring-width) var(--color-danger-subtle);
+  --shadow-attention: 0 0 0 var(--ring-width) var(--color-accent-subtle);
+}
+
+/* Nested radius mechanism.
+   A container sets --r (its own radius) and --pad (the gap to what lies inside)
+   and carries the class "nest". Anything placed inside takes var(--rin).
+   --rin is --r minus --pad while that difference is at least --radius-control (8px).
+   Below that the nested element keeps the control radius, never larger than --r.
+   Capsules use min(var(--radius-full), var(--r)) so they are never rounder than the container. */
+.nest {
+  --rin: max(calc(var(--r) - var(--pad)), min(var(--radius-control), var(--r)));
+}
+
+/* Writing direction for movement along the line, such as a switch knob:
+   1 left to right, -1 right to left (dir="rtl" on <html>). */
+:root { --dir: 1; }
+[dir="rtl"] { --dir: -1; }

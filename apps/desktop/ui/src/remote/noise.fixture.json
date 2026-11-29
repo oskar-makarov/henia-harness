@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "computer_to_phone": [
+        "87048af1b3069adce626457eca7ec9e16a71c4ce5e",
+        "7021dc136a3c7a298b8bf6e0eb3552c006b6e8a640"
+      ],
+      "msg1": "bb50ff9e82a574cfbf820e97f60fb9c143ec7415cf514f8cfd98eff59e0596143ca6335c8eb9df48d6bbac763d6f265931ea3a9e349ace37fb5a4b4ce918b5bbff0a51a55409a77bb04b28e23f8001b830bbd42575ae0eb5c2136312a19dbc8aafef90bb67",
+      "msg2": "f74e5bb7515d565274967af75d88497dc6fc7fcd607da9dd91a617db86ad0110cb04751dc9b2385ca1ff8a3f85a80430acb771f2c0",
+      "pattern": "Noise_IK_25519_AESGCM_SHA256",
+      "phone_to_computer": "483ee5a34c95cbd501d96489c9de6e88060461fd53",
+      "psk": ""
+    },
+    {
+      "computer_to_phone": [
+        "a92425afd30f5c2fb8d68f6a559d7d1266ab4a7a80",
+        "6f9e7b5261aeff232542832d4f8db4039cfea473b4"
+      ],
+      "msg1": "bb50ff9e82a574cfbf820e97f60fb9c143ec7415cf514f8cfd98eff59e059614dc1057a9d9437aa94b063d768b4fd4fc32cc266bd31921e51f2cc59d57252c18d8cb38b79d88ebe4c3bd1cb4eef7154b5a8811433d52ff65b5db9cfc6c325561c6abad1126",
+      "msg2": "f74e5bb7515d565274967af75d88497dc6fc7fcd607da9dd91a617db86ad011003478d747c0d99ef9a07dcc42b7a9460619f9d4373",
+      "pattern": "Noise_IKpsk2_25519_AESGCM_SHA256",
+      "phone_to_computer": "f3d6fa281a25d4add77ea27a9450005bcda7991680",
+      "psk": "0909090909090909090909090909090909090909090909090909090909090909"
+    }
+  ],
+  "computer": {
+    "private": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+    "public": "73e79971c9110029723632a80b707bf4f62c125763346e1e8718d6c0dcc3aa3a"
+  },
+  "phone": {
+    "private": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+    "public": "c8feca81be196cdf2cadeabf13c4903d7632dce4955aa68b6e5d9adef54e2616"
+  },
+  "phone_ephemeral": {
+    "private": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+    "public": "bb50ff9e82a574cfbf820e97f60fb9c143ec7415cf514f8cfd98eff59e059614"
+  },
+  "prologue": "68656e69612d72656d6f74652f31"
+}

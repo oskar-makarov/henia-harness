@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick",
+  "description": "What the Quick Entry window may call: events to the main window, its zoom and size",
+  "windows": [
+    "quick"
+  ],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-set-webview-zoom",
+    "core:window:allow-set-size",
+    "core:window:allow-center"
+  ]
+}

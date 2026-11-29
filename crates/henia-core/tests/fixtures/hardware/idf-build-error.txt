@@ -1,0 +1,11 @@
+Executing action: all (aliases: build)
+Running ninja in directory C:\esp\hello_world\build
+Executing "ninja all"...
+[1/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/hello_world_main.c.obj
+FAILED: esp-idf/main/CMakeFiles/__idf_main.dir/hello_world_main.c.obj
+C:/esp/hello_world/main/hello_world_main.c:20:5: error: implicit declaration of function 'prinf'; did you mean 'printf'? [-Werror=implicit-function-declaration]
+   20 |     prinf("Hello world!\n");
+      |     ^~~~~
+cc1.exe: some warnings being treated as errors
+ninja: build stopped: subcommand failed.
+ninja failed with exit code 1, output of the command is in the C:\esp\hello_world\build\log\idf_py_stderr_output_1234 and C:\esp\hello_world\build\log\idf_py_stdout_output_1234

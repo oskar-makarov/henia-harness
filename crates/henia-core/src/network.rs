@@ -1,0 +1,599 @@
+//! Access from a phone over the local network: off by default, paired devices only, and a
+//! network client may only look, send messages and answer permissions.
+//!
+//! The connection is plain HTTP and WebSocket: anyone on the same network can read the
+//! traffic, the device token included. Turn it on only on a network you trust.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Query, State};
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use henia_protocol::{Command, Device, NetworkSettings, Pairing, PermissionDecision};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+use crate::app::Shared;
+use crate::server::{self, Rights};
+use crate::store::Store;
+use crate::{lock, new_id, App};
+
+const SETTINGS: &str = "network_settings";
+const DEVICES: &str = "network_devices";
+const CODE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const CODE_TRIES: u32 = 5;
+
+#[derive(Default)]
+pub struct Network {
+    listening: Mutex<Option<Listening>>,
+    code: Mutex<Option<Code>>,
+    /// Held across every read and write of the paired devices.
+    devices: Mutex<()>,
+    /// Ends the connections of a device when it is unpaired.
+    device_stops: Mutex<std::collections::HashMap<String, CancellationToken>>,
+}
+
+struct Listening {
+    addr: SocketAddr,
+    /// Ends the listener and every connection it accepted.
+    stop: CancellationToken,
+}
+
+struct Code {
+    code: String,
+    expires_at: u64,
+    wrong_tries: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredDevice {
+    id: String,
+    name: String,
+    token_sha256: String,
+    paired_at: u64,
+    last_seen: Option<u64>,
+}
+
+pub fn settings(store: &Store) -> NetworkSettings {
+    store
+        .json_setting(SETTINGS)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+fn stored_devices(store: &Store) -> Vec<StoredDevice> {
+    store
+        .json_setting(DEVICES)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub fn devices(store: &Store) -> Vec<Device> {
+    stored_devices(store)
+        .into_iter()
+        .map(|d| Device {
+            id: d.id,
+            name: d.name,
+            paired_at: d.paired_at,
+            last_seen: d.last_seen,
+        })
+        .collect()
+}
+
+pub(crate) fn revoke(shared: &Shared, device_id: &str) -> Result<(), String> {
+    let _guard = lock(&shared.network.devices);
+    let mut devices = stored_devices(&shared.store);
+    devices.retain(|d| d.id != device_id);
+    shared.store.set_json_setting(DEVICES, &devices)?;
+    // Its open connections end now.
+    if let Some(stop) = lock(&shared.network.device_stops).remove(device_id) {
+        stop.cancel();
+    }
+    Ok(())
+}
+
+/// What ends a paired device's connections, or `None` when it is not paired (any more).
+pub(crate) fn device_stop(shared: &Shared, device_id: &str) -> Option<CancellationToken> {
+    let _guard = lock(&shared.network.devices);
+    if !is_paired(shared, device_id) {
+        return None;
+    }
+    Some(
+        lock(&shared.network.device_stops)
+            .entry(device_id.to_string())
+            .or_default()
+            .clone(),
+    )
+}
+
+pub(crate) fn is_paired(shared: &Shared, device_id: &str) -> bool {
+    stored_devices(&shared.store)
+        .iter()
+        .any(|d| d.id == device_id)
+}
+
+fn sha256(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Compares in time that does not depend on where the values differ.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// The device a token belongs to, noting that it was seen.
+pub(crate) fn device_of(shared: &Shared, token: &str) -> Option<String> {
+    let hash = sha256(token);
+    let _guard = lock(&shared.network.devices);
+    let mut devices = stored_devices(&shared.store);
+    let device = devices.iter_mut().find(|d| same(&d.token_sha256, &hash))?;
+    device.last_seen = Some(shared.clock.now_ms());
+    let id = device.id.clone();
+    let _ = shared.store.set_json_setting(DEVICES, &devices);
+    Some(id)
+}
+
+/// Whether a network client may run the command: looking, sending messages, answering
+/// permissions once and archiving. Deleting stays with the user at the computer. Everything
+/// else, every command added later included, is refused.
+pub fn phone_session_may(command: &Command) -> bool {
+    match command {
+        Command::ListSessions
+        | Command::ListProjectGroups
+        | Command::GetSession { .. }
+        | Command::GetSessionPage { .. }
+        | Command::GetSessionContent { .. }
+        | Command::ReadImage { .. }
+        | Command::ReadMedia { .. }
+        | Command::SaveAttachment { .. }
+        | Command::GetLimitsPanel
+        | Command::GetSystemPrompt { .. }
+        | Command::GetLastRequest { .. }
+        | Command::GetUsage { .. }
+        | Command::GetLimits
+        | Command::GetUsageSummary
+        | Command::SendMessage { .. }
+        | Command::SendNow { .. }
+        | Command::CancelQueued { .. }
+        | Command::Stop { .. }
+        | Command::ContinueNow { .. }
+        | Command::CancelWait { .. }
+        | Command::ArchiveSession { .. }
+        | Command::UnarchiveSession { .. }
+        // A phone may watch the boards and stop everything; opening a port and writing to
+        // a board stay with the user at the computer.
+        | Command::GetHardware
+        | Command::ListSerialPorts
+        | Command::SerialHistory { .. }
+        | Command::StopAllHardware => true,
+        // "Always" writes a rule and a changed command rewrites what runs: both stay with
+        // the user at the computer.
+        Command::ResolvePermission { decision, .. } => matches!(
+            decision,
+            PermissionDecision::AllowOnce | PermissionDecision::Deny
+        ),
+        _ => false,
+    }
+}
+
+pub fn network_may(command: &Command) -> bool {
+    match command {
+        Command::ListSpaces
+        | Command::SpaceFiles { .. }
+        | Command::OpenSpace { .. }
+        | Command::RefreshSpace { .. }
+        | Command::RefreshSpaceProjects { .. }
+        | Command::ListSpaceSessions { .. }
+        | Command::OpenSpaceRuntime { .. }
+        | Command::CloseSpaceRuntime { .. } => true,
+        Command::SpaceCoreSend { data, .. } => {
+            data.len() <= 48 << 20
+                && serde_json::from_str::<henia_protocol::ClientMessage>(data)
+                    .is_ok_and(|message| phone_session_may(&message.command))
+        }
+        _ => phone_session_may(command),
+    }
+}
+
+/// The address phones use: the computer's address on the local network.
+fn lan_ip(bound: IpAddr) -> IpAddr {
+    if !bound.is_unspecified() {
+        return bound;
+    }
+    // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").map(|_| s))
+        .and_then(|s| s.local_addr())
+        .map(|a| a.ip())
+        .unwrap_or(bound)
+}
+
+impl Network {
+    pub fn address(&self) -> Option<String> {
+        lock(&self.listening)
+            .as_ref()
+            .map(|l| format!("http://{}:{}", lan_ip(l.addr.ip()), l.addr.port()))
+    }
+
+    fn stop(&self) {
+        if let Some(listening) = lock(&self.listening).take() {
+            listening.stop.cancel();
+        }
+    }
+}
+
+/// Starts or stops listening to match the settings.
+pub(crate) fn apply(shared: &Arc<Shared>, settings: &NetworkSettings) -> Result<(), String> {
+    if !settings.enabled {
+        shared.network.stop();
+        return Ok(());
+    }
+    // Already there: the old listener still holds the port until its task ends, so
+    // binding it again would fail and leave access off.
+    let same = lock(&shared.network.listening)
+        .as_ref()
+        .is_some_and(|l| settings.port != 0 && l.addr.port() == settings.port);
+    if same {
+        return Ok(());
+    }
+    let bind: IpAddr = std::env::var("HENIA_NETWORK_BIND")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(IpAddr::from([0, 0, 0, 0]));
+    let listener = std::net::TcpListener::bind((bind, settings.port))
+        .and_then(|l| l.set_nonblocking(true).map(|_| l))
+        .and_then(tokio::net::TcpListener::from_std)
+        .map_err(|e| format!("Cannot listen on port {}: {e}", settings.port))?;
+    // The old listener goes only once the new port is held.
+    shared.network.stop();
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let stop = CancellationToken::new();
+    let state = LanState {
+        app: App::from_shared(shared.clone()),
+        stop: stop.clone(),
+        ui: std::env::var_os("HENIA_UI_DIR").map(PathBuf::from),
+    };
+    let router = Router::new()
+        .route("/ws", get(lan_upgrade))
+        .route("/pair", post(pair))
+        .fallback(get(ui_file))
+        .with_state(state);
+    let until = stop.clone();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router)
+            .with_graceful_shutdown(async move { until.cancelled().await })
+            .await;
+    });
+    *lock(&shared.network.listening) = Some(Listening { addr, stop });
+    Ok(())
+}
+
+pub(crate) fn save_settings(
+    shared: &Arc<Shared>,
+    settings: &NetworkSettings,
+) -> Result<(), String> {
+    apply(shared, settings)?;
+    shared.store.set_json_setting(SETTINGS, settings)
+}
+
+pub(crate) fn start_pairing(shared: &Shared) -> Pairing {
+    let random = u128::from_be_bytes(*uuid::Uuid::new_v4().as_bytes());
+    let code = format!("{:06}", random % 1_000_000);
+    let expires_at = shared.clock.now_ms() + CODE_LIFETIME.as_millis() as u64;
+    *lock(&shared.network.code) = Some(Code {
+        code: code.clone(),
+        expires_at,
+        wrong_tries: 0,
+    });
+    Pairing {
+        url: shared
+            .network
+            .address()
+            .map(|a| format!("{a}/?pair={code}")),
+        code,
+        expires_at,
+    }
+}
+
+#[derive(Clone)]
+struct LanState {
+    app: Arc<App>,
+    stop: CancellationToken,
+    ui: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    code: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Serialize)]
+struct Paired {
+    device_id: String,
+    token: String,
+}
+
+/// Exchanges the one-time code for a device token. A code works once, for five minutes,
+/// and is dropped after five wrong tries.
+async fn pair(State(state): State<LanState>, Json(request): Json<PairRequest>) -> Response {
+    let shared = state.app.shared();
+    let accepted = {
+        let mut code = lock(&shared.network.code);
+        match code.as_mut() {
+            Some(c) if c.expires_at <= shared.clock.now_ms() => {
+                *code = None;
+                false
+            }
+            Some(c) if same(&c.code, request.code.trim()) => {
+                *code = None;
+                true
+            }
+            Some(c) => {
+                c.wrong_tries += 1;
+                if c.wrong_tries >= CODE_TRIES {
+                    *code = None;
+                }
+                false
+            }
+            None => false,
+        }
+    };
+    if !accepted {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "The code is wrong or no longer valid.",
+        )
+            .into_response();
+    }
+    let token = new_id() + &new_id();
+    let device = StoredDevice {
+        id: new_id(),
+        name: match request.name.trim() {
+            "" => "Phone".to_string(),
+            name => name.chars().take(60).collect(),
+        },
+        token_sha256: sha256(&token),
+        paired_at: shared.clock.now_ms(),
+        last_seen: None,
+    };
+    let device_id = device.id.clone();
+    let _guard = lock(&shared.network.devices);
+    let mut devices = stored_devices(&shared.store);
+    devices.push(device);
+    if shared.store.set_json_setting(DEVICES, &devices).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    Json(Paired { device_id, token }).into_response()
+}
+
+async fn lan_upgrade(
+    State(state): State<LanState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Response {
+    let shared = state.app.shared();
+    let Some(device_id) = query.get("token").and_then(|t| device_of(&shared, t)) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let rights = Rights::Network { device_id };
+    upgrade.on_upgrade(move |socket| server::connection(socket, state.app, rights, state.stop))
+}
+
+/// The built UI, read only from its folder: no `..`, no links, `index.html` for any page.
+async fn ui_file(State(state): State<LanState>, uri: Uri) -> Response {
+    let Some(root) = state.ui.as_deref().and_then(|r| r.canonicalize().ok()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let relative = Path::new(uri.path().trim_start_matches('/'));
+    if relative
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let plain = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+            && path.canonicalize().is_ok_and(|p| p.starts_with(&root))
+    };
+    let mut path = root.join(relative);
+    if !plain(&path) {
+        path = root.join("index.html");
+        if !plain(&path) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let kind = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+    {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript",
+        "css" => "text/css",
+        "json" | "webmanifest" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    ([(header::CONTENT_TYPE, kind)], bytes).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn office_transport_never_expands_the_nested_phone_allowlist() {
+        let wrap = |command| Command::SpaceCoreSend {
+            space_id: "office".into(),
+            connection_id: crate::new_id(),
+            data: serde_json::to_string(&henia_protocol::ClientMessage { id: 1, command }).unwrap(),
+        };
+        assert!(network_may(&Command::ListSpaces));
+        assert!(network_may(&Command::OpenSpaceRuntime {
+            space_id: "office".into(),
+            connection_id: crate::new_id()
+        }));
+        for command in [
+            Command::ListSessions,
+            Command::ResolvePermission {
+                session_id: "s".into(),
+                request_id: "r".into(),
+                decision: PermissionDecision::AllowOnce,
+            },
+            Command::ResolvePermission {
+                session_id: "s".into(),
+                request_id: "r".into(),
+                decision: PermissionDecision::Deny,
+            },
+        ] {
+            assert!(network_may(&wrap(command)));
+        }
+        let recovery = Command::SetRemoteRecoveryKey {
+            device_id: "own".into(),
+            public_key: "key".into(),
+        };
+        assert!(!phone_session_may(&recovery));
+        assert!(!network_may(&recovery));
+        for command in [
+            recovery,
+            Command::ListSpaces,
+            Command::ListProviders,
+            Command::SetBasePrompt { text: None },
+            Command::CreateSession {
+                project_path: ".".into(),
+                agent_id: None,
+                parent_id: None,
+                target: None,
+                group_id: None,
+            },
+            Command::ResolvePermission {
+                session_id: "s".into(),
+                request_id: "r".into(),
+                decision: PermissionDecision::AllowAlways { prefix: None },
+            },
+            wrap(Command::ListSessions),
+        ] {
+            assert!(!network_may(&wrap(command)));
+        }
+        assert!(!network_may(&Command::SpaceCoreSend {
+            space_id: "office".into(),
+            connection_id: crate::new_id(),
+            data: "invalid".into(),
+        }));
+    }
+
+    #[test]
+    fn only_looking_sending_and_answering_once() {
+        let id = || "s".to_string();
+        assert!(network_may(&Command::ListSessions));
+        assert!(network_may(&Command::SaveAttachment {
+            session_id: id(),
+            name: "photo.png".into(),
+            data: "".into()
+        }));
+        assert!(network_may(&Command::SendMessage {
+            session_id: id(),
+            text: "hi".into(),
+            delivery: None
+        }));
+        assert!(network_may(&Command::ResolvePermission {
+            session_id: id(),
+            request_id: id(),
+            decision: PermissionDecision::AllowOnce
+        }));
+        assert!(!network_may(&Command::ResolvePermission {
+            session_id: id(),
+            request_id: id(),
+            decision: PermissionDecision::AllowAlways { prefix: None }
+        }));
+        assert!(!network_may(&Command::ListProviders));
+        assert!(!network_may(&Command::StartPairing));
+        assert!(network_may(&Command::StopAllHardware));
+        assert!(network_may(&Command::SerialHistory {
+            port: "COM3".into()
+        }));
+        assert!(!network_may(&Command::OpenSerial {
+            port: "COM3".into(),
+            baud: 9600
+        }));
+        assert!(!network_may(&Command::CloseSerial {
+            port: "COM3".into()
+        }));
+        assert!(!network_may(&Command::WriteSerial {
+            port: "COM3".into(),
+            text: "on".into(),
+            ending: henia_protocol::LineEnding::Lf,
+            hex: false
+        }));
+        assert!(!network_may(&Command::SetBasePrompt { text: None }));
+        assert!(!network_may(&Command::CaptureReview { session_id: id() }));
+        assert!(!network_may(&Command::ReviewAction {
+            session_id: id(),
+            action: "click".into(),
+            args: serde_json::Value::Null,
+        }));
+        for command in [
+            Command::GetTelemetry,
+            Command::GetTelemetrySent,
+            Command::ResetTelemetryId,
+            Command::SetTelemetryConsent {
+                consent: henia_protocol::TelemetryConsent::On,
+            },
+            Command::RecordTelemetryEvent {
+                name: "feature".into(),
+                props: vec![],
+            },
+            Command::SetTelemetryPast { send: true },
+            Command::GetTelemetryPast,
+            Command::SendSupport {
+                request: henia_protocol::SupportRequest {
+                    diagnostics_id: None,
+                    name: "Ann".into(),
+                    email: "ann@example.test".into(),
+                    message: "Hi".into(),
+                    terms_version: "1".into(),
+                    privacy_version: "1".into(),
+                    images: vec![],
+                },
+            },
+            Command::GetRemote,
+            Command::SetRemote {
+                settings: henia_protocol::RemoteSettings::default(),
+            },
+            Command::StartRemotePairing,
+            Command::RevokeRemoteDevice { device_id: id() },
+            Command::ForgetRemote,
+            Command::GetMemory,
+            Command::EnableMemory,
+            Command::DisableMemory,
+            Command::SetMemoryPrompt { text: None },
+        ] {
+            assert!(!network_may(&command), "{command:?}");
+        }
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+    }
+}

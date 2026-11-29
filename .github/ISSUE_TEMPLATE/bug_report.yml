@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in Henia does not work as it should
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Henia version
+      description: Settings, About
+      placeholder: 0.1.46
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and model
+      description: The provider and model, or the agent CLI (Claude Code, Codex, Gemini CLI)
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      placeholder: 1. Open a project ...
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or diagnostics
+      description: Check them for keys, paths and other private data before attaching.

@@ -1,0 +1,7 @@
+Processing uno (platform: atmelavr; board: uno; framework: arduino)
+src\main.cpp: In function 'void setup()':
+src\main.cpp:4:3: error: 'Serail' was not declared in this scope
+   Serail.begin(9600);
+   ^~~~~~
+*** [.pio\build\uno\src\main.cpp.o] Error 1
+========================== [FAILED] Took 1.32 seconds ==========================

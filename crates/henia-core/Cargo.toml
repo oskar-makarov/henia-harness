@@ -1,0 +1,84 @@
+[package]
+name = "henia-core"
+description = "Henia core: agent loop, tools, permissions, storage and the local WebSocket server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+default-run = "henia-core"
+
+# Stand-ins for an ACP agent and an MCP server, for the integration tests. They are bin
+# targets so that tests find them with `CARGO_BIN_EXE_*`, whatever the build layout.
+[[bin]]
+name = "mock_acp"
+path = "tests/support/mock_acp.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "mock_tree"
+path = "tests/support/mock_tree.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "mock_mcp"
+path = "tests/support/mock_mcp.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+henia-protocol.workspace = true
+henia-provider.workspace = true
+henia-eyes.workspace = true
+async-trait = "0.1"
+axum.workspace = true
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+futures-util.workspace = true
+globset = "0.4"
+ignore = "0.4"
+keyring = "4"
+# The ports a dev server started by the agent listens on.
+listeners = "0.6"
+pdf-extract = "0.10"
+regex = "1"
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.13", features = ["json", "stream"] }
+sha2 = "0.10"
+similar = "3"
+toml = "1"
+png = "0.18.1"
+tokio.workspace = true
+tokio-util = "0.7"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# Remote access: Noise end to end with the phones, TLS to the relay.
+snow = "0.10"
+getrandom = "0.3"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+uuid = { version = "1", features = ["v4"] }
+# Free memory, for how many CLI agents may run at once.
+sysinfo = { version = "0.40.3", default-features = false, features = ["system", "disk"] }
+# Hardware: serial ports, the camera, MQTT and mDNS discovery of devices.
+serialport = { version = "4.10.1", default-features = false }
+nokhwa = { version = "0.10.11", features = ["input-native"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rumqttc = { version = "0.25.1", default-features = false }
+mdns-sd = "0.21.7"
+minisign-verify = "0.3"
+
+[dev-dependencies]
+henia-provider = { workspace = true, features = ["mock"] }
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+win32job = "2.1.0"

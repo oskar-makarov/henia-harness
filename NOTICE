@@ -1,0 +1,9 @@
+Henia
+Copyright 2026 The Henia Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+"Henia" and the Henia logo identify the official builds and are not licensed for use by
+other builds or products.
+
+It includes third-party software under their own licenses, listed in Cargo.lock and
+apps/desktop/ui/package-lock.json.

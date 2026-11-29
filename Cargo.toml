@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/henia-protocol", "crates/henia-provider", "crates/henia-eyes", "crates/henia-core", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.46"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/oskar-makarov/henia"
+
+[workspace.dependencies]
+henia-protocol = { path = "crates/henia-protocol" }
+henia-provider = { path = "crates/henia-provider" }
+henia-eyes = { path = "crates/henia-eyes" }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.test]
+debug = 0

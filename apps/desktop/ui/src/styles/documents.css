@@ -1,0 +1,8 @@
+.doc-pane{min-height:240px;height:100%}
+.doc-link{display:inline;padding:0;border:0;background:none;color:var(--color-accent-text);font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer;overflow-wrap:anywhere}
+.doc-link:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.doc-note{padding:var(--space-4);overflow-wrap:anywhere}
+.doc-markdown{padding:var(--space-4);min-height:0;flex:1;overflow-wrap:anywhere}
+.doc-markdown .prose{max-width:100%}
+.doc-pdf{min-height:0;flex:1;padding:var(--space-2);text-align:center}
+.doc-pdf canvas{max-width:100%;height:auto;background:white}
