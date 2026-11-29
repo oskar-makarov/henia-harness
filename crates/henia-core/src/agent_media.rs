@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn a_codex_image_id_stays_in_its_own_conversation() {
         let home = Path::new("codex-home");
-        let text = r#"{"id":"exec-123-456"} Revised prompt: falcon"#;
+        let text = r#"{"id":"exec-123-456"} Revised prompt: a hawk"#;
         assert_eq!(
             generated_paths(home, "conversation-1", text),
             vec![home.join("generated_images/conversation-1/exec-123-456.png")]

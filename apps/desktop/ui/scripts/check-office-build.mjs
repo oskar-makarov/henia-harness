@@ -22,7 +22,7 @@ const temp = mkdtempSync(join(tmpdir(), 'henia-office-build-'));
 const children = [];
 const providerRequests = [];
 let projectsUnavailable = false;
-const adapter = process.env.HENIA_TEST_SPACE_ADAPTER ?? 'falcon_work';
+const adapter = process.env.HENIA_TEST_SPACE_ADAPTER ?? 'web_platform';
 const platform = createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/v1/models') res.end(JSON.stringify({data:[{id:'office-test-model',context_length:32000}]}));
@@ -175,7 +175,7 @@ try {
   const saved = await request({ type: 'SaveSpace', space: { id: '', name: 'Office build test', url: origin, adapter, projects: [], engines: [], connected: false, error: null, policy: { demo_branch: 'demo', production_branch: 'main', notes: '' } } });
   profileId = saved.space.id;
   await request({ type: 'OpenSpace', space_id: profileId });
-  if(adapter==='falcon_work')await request({ type: 'RefreshSpace', space_id: profileId });
+  if(adapter==='web_platform')await request({ type: 'RefreshSpace', space_id: profileId });
   const connected=await request({ type: 'ConnectSpaceRuntime', space_id: profileId, url: bridgeUrl, token });
   const connection=randomUUID();
   const remoteReady=new Promise((ok)=>{remoteHello=ok;});
@@ -380,7 +380,7 @@ try {
   await evaluate(`(()=>{const d=document.querySelector('.space-runtime iframe').contentDocument;[...d.querySelectorAll('[role="menuitemradio"]')].find(e=>e.textContent.includes('beta')).click()})()`);
   await until(() => evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.proj').textContent.includes('beta')`), 'folder switch');
   console.log(JSON.stringify({ officeFolderSwitch: true }));
-  if(adapter==='falcon_work'){
+  if(adapter==='web_platform'){
     await evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.proj').click()`);
     await evaluate(`(()=>{const d=document.querySelector('.space-runtime iframe').contentDocument;[...d.querySelectorAll('[role="menuitemradio"]')].find(e=>e.textContent.includes('alpha')).click()})()`);
     await until(()=>evaluate(`[...document.querySelector('.space-runtime iframe').contentDocument.querySelectorAll('.ses')].some(e=>e.textContent.includes('Existing office conversation'))`),'existing platform history');

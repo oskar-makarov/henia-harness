@@ -67,7 +67,7 @@ import { reconnectSpace, SpaceRuntime } from './SpaceRuntime';
 
 type Element = ReactElement<Record<string, unknown>>;
 type Listener = (event: MessageEvent | Event) => void;
-const space: Space = { id: '0123456789abcdef0123456789abcdef', name: 'Fixture', adapter: 'falconwork', url: 'https://fixture.test', runtime_url: 'https://runtime.test', projects: [{ id: 'project', name: 'Fixture', repo: null, path: '/fixture' }], engines: [], connected: true, error: null, policy: {} as Space['policy'] };
+const space: Space = { id: '0123456789abcdef0123456789abcdef', name: 'Fixture', adapter: 'web_platform', url: 'https://fixture.test', runtime_url: 'https://runtime.test', projects: [{ id: 'project', name: 'Fixture', repo: null, path: '/fixture' }], engines: [], connected: true, error: null, policy: {} as Space['policy'] };
 const roots: WsTransport[] = [];
 let destroyHost = () => {};
 function elements(node: ReactNode): Element[] {

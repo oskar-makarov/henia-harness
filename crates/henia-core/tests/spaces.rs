@@ -142,7 +142,7 @@ async fn browser_connection_loads_projects_history_and_attaches_the_same_termina
                 id: String::new(),
                 name: "Office".into(),
                 url,
-                adapter: "falcon_work".into(),
+                adapter: "web_platform".into(),
                 projects: vec![],
                 engines: vec![],
                 connected: true,

@@ -170,13 +170,7 @@ pub(super) fn site_url(value: &str) -> Result<String, String> {
 }
 
 pub(super) fn profiles(store: &Store) -> Result<Vec<Space>, String> {
-    let mut spaces: Vec<Space> = store.json_setting(PROFILES)?.unwrap_or_default();
-    for space in &mut spaces {
-        if space.adapter == "falcon_work" {
-            space.adapter = "web_platform".into();
-        }
-    }
-    Ok(spaces)
+    Ok(store.json_setting(PROFILES)?.unwrap_or_default())
 }
 
 pub(super) fn profile(store: &Store, id: &str) -> Result<Space, String> {
@@ -222,9 +216,6 @@ fn listed_projects(data: &Value, status: Option<&Value>) -> Result<Vec<SpaceProj
 }
 
 fn save(store: &Store, mut space: Space) -> Result<Space, String> {
-    if space.adapter == "falcon_work" {
-        space.adapter = "web_platform".into();
-    }
     if space.id.is_empty() {
         space.id = crate::new_id();
     }
