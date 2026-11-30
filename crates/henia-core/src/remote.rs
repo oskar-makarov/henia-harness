@@ -363,6 +363,60 @@ pub(crate) fn start_pairing(shared: &Shared) -> Result<RemotePairing, String> {
     })
 }
 
+/// Gives a phone that came in with a passkey recovery key a device of its own, with the key it
+/// just made. Restoring copies the saving phone's identity, so both would share one device id
+/// and removing either in settings would end both. The original device stays as it is.
+pub(crate) fn fork_device(
+    shared: &Shared,
+    from: &str,
+    public_key: &str,
+    name: &str,
+) -> Result<(String, String), String> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(public_key)
+        .map_err(|_| "Invalid device key.")?;
+    if bytes.len() != 32 || bytes.iter().all(|byte| *byte == 0) || b64(&bytes) != public_key {
+        return Err("Invalid device key.".into());
+    }
+    let token = b64(&random::<32>());
+    let id = {
+        let _guard = lock(&shared.remote.devices);
+        let mut devices = stored_devices(&shared.store);
+        let original = devices
+            .iter()
+            .find(|device| device.id == from)
+            .ok_or("The device is no longer paired.")?;
+        if devices.iter().any(|device| {
+            same(&device.public_key, public_key)
+                || device
+                    .recovery_public_key
+                    .as_deref()
+                    .is_some_and(|recovery| same(recovery, public_key))
+        }) {
+            return Err("Invalid device key.".into());
+        }
+        let name = Some(name.trim().chars().take(60).collect::<String>())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| original.name.clone());
+        let device = StoredDevice {
+            id: b64(&random::<16>()),
+            name,
+            public_key: public_key.into(),
+            recovery_public_key: None,
+            relay_token_sha256: sha256_hex(token.as_bytes()),
+            paired_at: shared.clock.now_ms(),
+            last_seen: None,
+        };
+        let id = device.id.clone();
+        devices.push(device);
+        shared.store.set_json_setting(DEVICES, &devices)?;
+        id
+    };
+    send_relay(shared, device_list(shared));
+    changed(shared);
+    Ok((id, token))
+}
+
 pub(crate) fn revoke(shared: &Shared, device_id: &str) -> Result<RemoteStatus, String> {
     {
         let _guard = lock(&shared.remote.devices);
@@ -608,8 +662,8 @@ async fn run_channel(mut channel: Channel) {
             Kind::Pairing => pair(&channel, &first),
             Kind::Device(ref device_id) => {
                 let device_id = device_id.clone();
-                if let Some(transport) = handshake(&channel, &device_id, &first) {
-                    session(&mut channel, device_id, transport).await;
+                if let Some((transport, recovered)) = handshake(&channel, &device_id, &first) {
+                    session(&mut channel, device_id, recovered, transport).await;
                 }
             }
         }
@@ -696,8 +750,13 @@ fn pair(channel: &Channel, first: &[u8]) {
     changed(shared);
 }
 
-/// The session handshake of a paired phone: its static key must be the one it paired with.
-fn handshake(channel: &Channel, device_id: &str, first: &[u8]) -> Option<snow::TransportState> {
+/// The session handshake of a paired phone: its static key must be the one it paired with,
+/// or its passkey recovery key; the flag says it was the recovery key.
+fn handshake(
+    channel: &Channel,
+    device_id: &str,
+    first: &[u8],
+) -> Option<(snow::TransportState, bool)> {
     let expected = stored_devices(&channel.shared.store)
         .into_iter()
         .find(|d| d.id == device_id)?;
@@ -711,7 +770,8 @@ fn handshake(channel: &Channel, device_id: &str, first: &[u8]) -> Option<snow::T
     let mut payload = vec![0u8; 65535];
     noise.read_message(first, &mut payload).ok()?;
     let key = noise.get_remote_static().map(b64)?;
-    if !same(&key, &expected.public_key)
+    let recovered = !same(&key, &expected.public_key);
+    if recovered
         && !expected
             .recovery_public_key
             .as_deref()
@@ -722,7 +782,7 @@ fn handshake(channel: &Channel, device_id: &str, first: &[u8]) -> Option<snow::T
     let mut message = vec![0u8; 256];
     let n = noise.write_message(&[], &mut message).ok()?;
     channel.send(&message[..n]);
-    noise.into_transport_mode().ok()
+    Some((noise.into_transport_mode().ok()?, recovered))
 }
 
 /// Splits a message into Noise payloads: a leading 0 means more follows, 1 the last part.
@@ -745,7 +805,12 @@ pub fn chunks(text: &[u8]) -> Vec<Vec<u8>> {
     parts
 }
 
-async fn session(channel: &mut Channel, device_id: String, mut noise: snow::TransportState) {
+async fn session(
+    channel: &mut Channel,
+    device_id: String,
+    recovered: bool,
+    mut noise: snow::TransportState,
+) {
     let shared = channel.shared.clone();
     let Some(stop) = device_stop(&shared, &device_id) else {
         return;
@@ -786,6 +851,7 @@ async fn session(channel: &mut Channel, device_id: String, mut noise: snow::Tran
         channel.app.clone(),
         Rights::Remote {
             device_id: device_id.clone(),
+            recovered,
         },
         done.clone(),
     ));

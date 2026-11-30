@@ -39,6 +39,8 @@ async function run<T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDB
 
 export const kvGet = <T>(key: string) => run<T | undefined>('readonly', (s) => s.get(key));
 export const kvSet = (key: string, value: unknown) => run<void>('readwrite', (s) => s.put(value, key));
+/** Writes several keys in one transaction, keeping the others. */
+export const kvPut = (entries: [string, unknown][]) => run<unknown[]>('readwrite', (s) => entries.map(([key, value]) => s.put(value, key))).then(() => undefined);
 export const kvClear = () => run<void>('readwrite', (s) => s.clear());
 export const kvRead = (keys: string[]) => run<unknown[]>('readonly', (s) => keys.map((key) => s.get(key)));
 /** A reload must see either the old identity or the complete replacement, never half a pair. */

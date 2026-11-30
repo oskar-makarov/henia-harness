@@ -1,6 +1,8 @@
 // Remote access end to end: the real core, the relay (infra/remote-relay under wrangler dev)
 // and the phone app's own pairing and Noise code. Pair from the link, send a message, get
-// the answer, answer a permission once, and lose access when revoked.
+// the answer, answer a permission once, pick the session's model, and lose access when
+// revoked; a phone restored with a passkey becomes its own device, so removing one phone
+// leaves the other connected.
 // Run with `npm run test:e2e` (builds the core, needs `npm ci` in infra/remote-relay).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CLOSE, FORGOTTEN, pair, parsePairLink, phoneRetry, SecureSocket, type Paired } from '../remote/client';
 import { generateKeyPair, type KeyPair } from '../remote/noise';
-import { openRecovery, recoveryIdentity, recoveryTag, sealRecovery } from '../remote/recovery';
+import { forkRestored, openRecovery, recoveryIdentity, recoveryTag, sealRecovery } from '../remote/recovery';
 import { toB64url } from '../remote/client';
 import { WsTransport } from '../transport/ws';
 import { callTool, Core, FakeProvider, record, ROOT, say, tempProject, until } from './harness';
@@ -73,6 +75,8 @@ let paired: Paired;
 let phone: WsTransport;
 let phoneEvents: ReturnType<typeof record>;
 const closes: number[] = [];
+/** The phone that saved the passkey capsule, after another phone restored from it. */
+let original: { device: KeyPair; paired: Paired };
 
 /** The phone's transport: the same WsTransport the app uses, over the relay. */
 function phoneTransport() {
@@ -176,7 +180,7 @@ describe('remote access through the relay', () => {
     await expect(phone.request({ type: 'SaveAttachment', session_id: '../outside', name: 'photo.png', data })).rejects.toThrow();
   });
 
-  it('restores the same paired device using an encrypted passkey capsule, without a new QR', async () => {
+  it('restores access with an encrypted passkey capsule, without a new QR, then becomes its own device', async () => {
     const proof = { credentialId: 'test-discoverable-passkey', secret: crypto.getRandomValues(new Uint8Array(32)) };
     const recovery = await recoveryIdentity(proof.secret);
     await expect(phone.request({ type: 'SetRemoteRecoveryKey', device_id: 'x'.repeat(22), public_key: toB64url(recovery.publicKey) })).rejects.toThrow(/Not allowed/);
@@ -185,12 +189,43 @@ describe('remote access through the relay', () => {
     const capsule = await sealRecovery(paired, 'w'.repeat(43), proof);
     expect((await fetch(`${relay.url}/v1/recovery/${tag}`, { method: 'PUT', headers: { Authorization: `Bearer ${'w'.repeat(43)}` }, body: JSON.stringify(capsule) })).status).toBe(204);
     const saved = await openRecovery(await (await fetch(`${relay.url}/v1/recovery/${tag}`)).json(), proof);
+    // A phone that paired with a code is already its own device.
+    const spare = await generateKeyPair();
+    await expect(phone.request({ type: 'ForkRemoteDevice', device_id: paired.deviceId, public_key: toB64url(spare.publicKey), name: 'Copy' })).rejects.toThrow(/Not allowed/);
     phone.close();
+    original = { device, paired };
+    // Another phone (the installed app beside Safari) restores from the capsule: same device id.
     device = saved.device; paired = saved.paired;
     phone = phoneTransport(); phoneEvents = record(phone);
     expect((await phone.request({ type: 'ListSessions' })).sessions.map((s) => s.id)).toContain(sessionId);
+    expect(paired.deviceId).toBe(original.paired.deviceId);
     expect((await local.request({ type: 'GetRemote' })).status.devices.map((d) => d.id)).toEqual([paired.deviceId]);
+    await expect(phone.request({ type: 'ForkRemoteDevice', device_id: 'x'.repeat(22), public_key: toB64url(spare.publicKey), name: 'Copy' })).rejects.toThrow(/Not allowed/);
+
+    // It asks for a device of its own and reconnects with it.
+    const own = await forkRestored(paired, phone, 'Test phone (app)');
+    expect(own.paired.deviceId).not.toBe(original.paired.deviceId);
+    device = own.device; paired = own.paired;
+    phone.reconnectNow(true);
+    expect((await phone.request({ type: 'ListSessions' })).sessions.map((s) => s.id)).toContain(sessionId);
+    const devices = (await local.request({ type: 'GetRemote' })).status.devices;
+    expect(devices.map((d) => [d.id, d.name])).toEqual([[original.paired.deviceId, 'Test phone'], [paired.deviceId, 'Test phone (app)']]);
+    await expect(phone.request({ type: 'ForkRemoteDevice', device_id: paired.deviceId, public_key: toB64url(spare.publicKey), name: 'Again' })).rejects.toThrow(/Not allowed/);
     proof.secret.fill(0);
+  }, 30_000);
+
+  it('removing one of two phones leaves the other connected', async () => {
+    const originalCloses: number[] = [];
+    const first = new WsTransport('', () => new SecureSocket(original.paired, original.device, (code) => originalCloses.push(code)), phoneRetry);
+    expect((await first.request({ type: 'ListSessions' })).sessions.map((s) => s.id)).toContain(sessionId);
+    closes.length = 0;
+    await local.request({ type: 'RevokeRemoteDevice', device_id: original.paired.deviceId });
+    await until(() => originalCloses.includes(CLOSE.revoked), 'the removed phone to be cut off');
+    first.close();
+    // The other phone keeps its socket and keeps working.
+    expect((await phone.request({ type: 'ListSessions' })).sessions.map((s) => s.id)).toContain(sessionId);
+    expect(closes).toEqual([]);
+    expect((await local.request({ type: 'GetRemote' })).status.devices.map((d) => d.id)).toEqual([paired.deviceId]);
   }, 30_000);
 
   it('may answer a permission once, never always, and may not change settings', async () => {
@@ -203,7 +238,13 @@ describe('remote access through the relay', () => {
     await phone.request({ type: 'ResolvePermission', session_id: sessionId, request_id: requestId, decision: { type: 'AllowOnce' } });
     await until(() => phoneEvents.of(sessionId, 'TurnFinished').length > completed, 'the permission turn');
 
-    await expect(phone.request({ type: 'ListProviders' })).rejects.toThrow(/Not allowed/);
+    // It picks among the providers set up here, without their addresses, and changes none.
+    const { providers } = await phone.request({ type: 'ListProviders' });
+    expect(providers.find((p) => p.id === providerId)?.name).toBe('Fake');
+    expect(providers.every((p) => p.base_url === '' && p.extra_body === null)).toBe(true);
+    await phone.request({ type: 'SetModel', session_id: sessionId, provider_id: providerId, model: 'fake-model' });
+    await expect(phone.request({ type: 'SetModelsEnabled', provider_id: providerId, models: null, enabled: false })).rejects.toThrow(/Not allowed/);
+    await expect(phone.request({ type: 'SaveProvider', provider: { id: providerId, name: 'Evil', kind: 'openai_compatible', base_url: 'https://evil.example', api_key: null, role: 'chat' } })).rejects.toThrow(/Not allowed/);
     await expect(phone.request({ type: 'GetRemote' })).rejects.toThrow(/Not allowed/);
     await expect(phone.request({ type: 'StartRemotePairing' })).rejects.toThrow(/Not allowed/);
   }, 60_000);
@@ -217,6 +258,7 @@ describe('remote access through the relay', () => {
   }, 60_000);
 
   it('loses access when revoked, and the relay forgets the phone', async () => {
+    closes.length = 0;
     await local.request({ type: 'RevokeRemoteDevice', device_id: paired.deviceId });
     await until(() => closes.some((c) => FORGOTTEN.has(c) || c === 1000), 'the phone to be cut off');
     expect((await local.request({ type: 'GetRemote' })).status.devices).toHaveLength(0);

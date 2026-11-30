@@ -125,10 +125,16 @@ function OfflineBar({ onResize }: { onResize(height: number): void }) {
   useEffect(() => {
     const element = bar.current;
     if (!element) { onResize(0); return; }
-    const measure = () => onResize(element.offsetHeight);
+    // The bar sits under the session header, which wraps to more rows on a phone.
+    const head = element.parentElement?.querySelector<HTMLElement>('.main-h');
+    const measure = () => {
+      if (head) element.style.top = `${head.offsetHeight}px`;
+      onResize(element.offsetHeight);
+    };
     const observer = new ResizeObserver(measure);
     measure();
     observer.observe(element);
+    if (head) observer.observe(head);
     return () => { observer.disconnect(); onResize(0); };
   }, [visible, onResize]);
   if (!engines.length) return null;
@@ -251,7 +257,7 @@ function Main() {
         <span className="m-only"><IconButton label={t('mobile.sessions')} icon="left" onClick={() => useApp.getState().showList()} /></span>
         {summary ? <SessionMenu title={summary.title} id={summary.id} onReview={() => setReviewOpen(true)} /> : <h3 className="trunc" />}
         {summary && <StatusBadge state={summary.state} wait={summary.limit_wait} />}
-        {!remoteClient && summary && (summary.engine.kind === 'agent' || hasEngines()) && (
+        {summary && (summary.engine.kind === 'agent' || hasEngines()) && (
           <EngineMenu
             trigger={(p) => {
               const name = summary.engine.kind === 'agent' ? (summary.engine.agent_name ?? '') : (providerName ?? summary.provider_id ?? '');

@@ -108,6 +108,7 @@ export const ANSWER = {
   StartRemotePairing: 'RemotePairing',
   RevokeRemoteDevice: 'Remote',
   SetRemoteRecoveryKey: 'Ok',
+  ForkRemoteDevice: 'RemoteDeviceForked',
   ForgetRemote: 'Remote',
   SetBrowserViewport: 'Browser',
   CaptureBrowserReview: 'ReviewCapture',

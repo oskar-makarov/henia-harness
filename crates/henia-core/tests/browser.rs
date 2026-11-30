@@ -231,6 +231,51 @@ async fn the_agent_browses_with_site_permission_and_never_types_a_password() {
         panic!()
     };
     assert!(browser.running && browser.url.unwrap().ends_with("/next"));
+
+    // Full access opens a site never allowed before without asking, like every other tool.
+    ok(
+        &app,
+        Command::SetBrowserControl {
+            control: BrowserControl::Agent,
+        },
+    )
+    .await;
+    ok(
+        &app,
+        Command::SetPermissionMode {
+            session_id: id.clone(),
+            mode: henia_protocol::PermissionMode::FullAccess,
+        },
+    )
+    .await;
+    let other = base.replace("127.0.0.1", "localhost");
+    agent.push(call(
+        "b9",
+        "browser_navigate",
+        json!({ "url": format!("{other}/next") }),
+    ));
+    agent.push(Reply::text("Opened."));
+    ok(
+        &app,
+        Command::SendMessage {
+            session_id: id.clone(),
+            text: "Open the other address".into(),
+            delivery: None,
+        },
+    )
+    .await;
+    loop {
+        let (sid, event) = tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event {
+            Event::PermissionRequested { .. } if sid == id => panic!("full access asked"),
+            Event::ToolCallFinished { is_error, .. } if sid == id => assert!(!is_error),
+            Event::TurnFinished { .. } if sid == id => break,
+            _ => {}
+        }
+    }
     // Listed under Processes while it runs, though Edge hands its work to a new process,
     // and gone with every process of its profile once stopped.
     let browsers = |r: ResponseData| match r {

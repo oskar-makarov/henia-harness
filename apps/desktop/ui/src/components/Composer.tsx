@@ -100,9 +100,9 @@ export function ModelMenu({ onPick, trigger }: { onPick?: (providerId: string, m
                 <Icon name="refresh" size="sm" /><span className="trunc">{t('model.loadOf', { name: p.name })}</span>
               </button>
             ))}
-          <button type="button" role="menuitem" className="mi" onClick={() => { setView('providers'); close(); }}>
+          {!remoteClient && <button type="button" role="menuitem" className="mi" onClick={() => { setView('providers'); close(); }}>
             <Icon name="sliders" size="sm" /><span className="trunc">{t('model.manage')}</span>
-          </button>
+          </button>}
         </>
       )}
     />
@@ -117,7 +117,9 @@ function AgentOptions() {
   const engine = useActive((s) => s.summary.engine);
   if (!engine || !sessionId) return null;
   const name = engine.agent_name ?? engine.agent_id ?? '';
-  const options = engine.options.filter((o) => o.category !== 'mode');
+  // A phone may set only the model and reasoning options; the core refuses the rest.
+  const phoneMay = (o: { category: string | null }) => ['model', 'thought_level', 'model_config'].includes(o.category ?? '');
+  const options = engine.options.filter((o) => o.category !== 'mode' && (!remoteClient || phoneMay(o)));
   return (
     <>
       {engine.agent_picks_model && !engine.options.some((o) => o.category === 'model') && (
@@ -645,8 +647,8 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
           <AddMenu onFiles={attach} text={text} onScheduled={() => setText('')} onInsert={(add) => { setText((x) => (x.trim() ? `${x}
 
 ${add}` : add)); area.current?.focus(); }} />
-          {!remoteClient && <>
           {isAgent ? <AgentOptions /> : <ModelMenu />}
+          {!remoteClient && <>
           <ModeMenu />
           <ScopeChip />
           <MicButton />

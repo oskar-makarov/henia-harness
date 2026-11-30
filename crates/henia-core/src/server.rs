@@ -26,7 +26,8 @@ pub(crate) enum Rights {
     /// A paired device on the local network: looking, sending, answering permissions.
     Network { device_id: String },
     /// A phone paired for remote access, through the relay: the same rights as `Network`.
-    Remote { device_id: String },
+    /// `recovered` is true when it came in with its passkey recovery key.
+    Remote { device_id: String, recovered: bool },
 }
 
 impl Rights {
@@ -39,7 +40,7 @@ impl Rights {
         match self {
             Rights::Local => Some(tokio_util::sync::CancellationToken::new()),
             Rights::Network { device_id } => device_stop(shared, device_id),
-            Rights::Remote { device_id } => crate::remote::device_stop(shared, device_id),
+            Rights::Remote { device_id, .. } => crate::remote::device_stop(shared, device_id),
         }
     }
 
@@ -48,10 +49,20 @@ impl Rights {
         match (self, command) {
             (Rights::Local, _) => true,
             (
-                Rights::Remote { device_id: own },
+                Rights::Remote { device_id: own, .. },
                 Command::SetRemoteRecoveryKey { device_id, .. },
             ) => own == device_id,
             (_, Command::SetRemoteRecoveryKey { .. }) => false,
+            // Only a phone that restored access forks its own device; a paired phone already
+            // has one, and the computer itself pairs phones with a code instead.
+            (
+                Rights::Remote {
+                    device_id: own,
+                    recovered: true,
+                },
+                Command::ForkRemoteDevice { device_id, .. },
+            ) => own == device_id,
+            (_, Command::ForkRemoteDevice { .. }) => false,
             _ => network_may(command),
         }
     }
@@ -60,7 +71,7 @@ impl Rights {
         match self {
             Rights::Local => true,
             Rights::Network { device_id } => is_paired(shared, device_id),
-            Rights::Remote { device_id } => crate::remote::is_paired(shared, device_id),
+            Rights::Remote { device_id, .. } => crate::remote::is_paired(shared, device_id),
         }
     }
 }
@@ -779,7 +790,22 @@ async fn serve_with_handler_traced<F, Fut>(
             if !rights.still_paired(&shared) {
                 break;
             }
-            if !rights.command_may(&command) {
+            let allowed = rights.command_may(&command)
+                && match &command {
+                    Command::SetAgentOption {
+                        session_id,
+                        option_id,
+                        value,
+                    } => shared.session(session_id).is_ok_and(|session| {
+                        crate::network::phone_option_may(
+                            &session.info().engine.options,
+                            option_id,
+                            value,
+                        )
+                    }),
+                    _ => true,
+                };
+            if !allowed {
                 let _ = out.send(ServerMessage::Response {
                     id,
                     result: None,
@@ -875,7 +901,8 @@ async fn serve_with_handler_traced<F, Fut>(
                 }
             }
             let (result, error) = match handled {
-                Ok(result) => (Some(result), None),
+                Ok(result) if local => (Some(result), None),
+                Ok(result) => (Some(crate::network::phone_view(result)), None),
                 Err(error) => (None, Some(error)),
             };
             let _ = out.send(ServerMessage::Response { id, result, error });
@@ -1855,6 +1882,7 @@ mod tests {
         };
         let remote = Rights::Remote {
             device_id: "own".into(),
+            recovered: false,
         };
         assert!(remote.command_may(&own));
         assert!(!remote.command_may(&other));

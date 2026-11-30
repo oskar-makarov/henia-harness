@@ -14,7 +14,6 @@ import type { Decision, FeedItem, SessionState, ToolCall } from '../state/reduce
 import { isLive, type Subagent, type SubagentStatus } from '../state/view';
 import { useActive, useApp } from '../state/store';
 import { remoteClient, transport } from '../transport';
-import { localControlsAvailable } from '../lib/availability';
 import type { EngineTarget } from '@protocol/EngineTarget';
 import { hasEngines, targetKey } from '../lib/engines';
 import { targetLabel } from '../lib/appTarget';
@@ -182,7 +181,7 @@ function Pause({ item }: { item: Item<'pause'> }) {
         <button type="button" className="btn btn-primary btn-sm" onClick={() => continueNow()}>
           <Icon name="refresh" size="sm" />{balance ? t('pause.continue') : offline ? t('pause.sendNow') : t('pause.resume')}
         </button>
-        {!remoteClient && (hasEngines() ? (
+        {(hasEngines() ? (
           <ContinueOn />
         ) : (
           <ModelMenu
@@ -259,7 +258,6 @@ export function EngineMenu({ trigger, others }: { trigger: MenuTrigger; others?:
     if (id) transport.request({ type: 'ListEngineTargets', session_id: id }).then((r) => setTargets(r.targets), () => setTargets([]));
   };
   const rows = engineRows(targets ?? [], { provider_id, model }, def).filter((r) => !others || !r.current);
-  if (!localControlsAvailable()) return null;
   return (
     <PickMenu
       side="bottom"
@@ -935,7 +933,7 @@ function Permission({ item }: { item: Item<'permission'> }) {
             {r.secret.outside_scope && <p className="xs warnc">{t('perm.secretOutside')}</p>}
           </>
         )}
-        <p className="xs">{r.kind === 'secret' ? t('perm.secretNote') : r.kind === 'hardware' ? t('perm.wantsHardware') : isCommand ? t('perm.wantsRun', { tool: r.tool }) : merge ? t('perm.wantsMerge') : r.kind === 'budget' ? t('perm.wantsBudget') : r.kind === 'tool' ? t('perm.wantsTool', { tool: r.tool }) : r.kind === 'internet' ? t(r.tool === 'web_search' ? 'perm.wantsSearch' : 'perm.wantsFetch') : t('perm.wantsEdit', { tool: r.tool })}</p>
+        <p className="xs">{r.kind === 'secret' ? t('perm.secretNote') : r.kind === 'hardware' ? t('perm.wantsHardware') : isCommand ? t('perm.wantsRun', { tool: r.tool }) : merge ? t('perm.wantsMerge') : r.kind === 'budget' ? t('perm.wantsBudget') : r.kind === 'tool' ? t('perm.wantsTool', { tool: r.tool }) : r.kind === 'site' ? t('perm.wantsSite'): r.kind === 'internet' ? t(r.tool === 'web_search' ? 'perm.wantsSearch' : 'perm.wantsFetch') : t('perm.wantsEdit', { tool: r.tool })}</p>
       </div>
       <div className="perm-f">
         <button
@@ -948,7 +946,7 @@ function Permission({ item }: { item: Item<'permission'> }) {
         </button>
         {text.always && !remoteClient && (
           <button type="button" className="btn btn-secondary btn-sm" disabled={answering} onClick={() => resolve(id, 'allow_always')}>
-            {text.always.prefix ? t('perm.alwaysCommand', { prefix: text.always.prefix }) : r.kind === 'secret' || r.kind === 'hardware' ? t('perm.secretSession') : r.kind === 'scope' ? t('perm.widen') : r.kind === 'tool' || r.kind === 'internet' ? t('perm.alwaysTool', { tool: r.tool }) : t('perm.alwaysEdits')}
+            {text.always.prefix ? t('perm.alwaysCommand', { prefix: text.always.prefix }) : r.kind === 'secret' || r.kind === 'hardware' ? t('perm.secretSession') : r.kind === 'scope' ? t('perm.widen') : r.kind === 'site' ? t('perm.alwaysSite'): r.kind === 'tool' || r.kind === 'internet' ? t('perm.alwaysTool', { tool: r.tool }) : t('perm.alwaysEdits')}
           </button>
         )}
         <button type="button" className="btn btn-ghost btn-sm" disabled={answering} onClick={() => resolve(id, 'deny')}>{r.kind === 'scope' ? t('perm.keepScope') : t('perm.deny')}<kbd>{t('key.esc')}</kbd></button>

@@ -7,9 +7,9 @@ import { Icon, Mark } from '../components/ui';
 import { setRemoteTransport } from '../transport';
 import { WsTransport } from '../transport/ws';
 import { CLOSE, pair, parsePairLink, phoneRetry, reusePaired, SecureSocket, type PairLink, type Paired } from './client';
-import { kvClear, kvGet, kvRead, kvReplace, kvSet } from './kv';
+import { kvClear, kvGet, kvPut, kvRead, kvReplace, kvSet } from './kv';
 import { checkPin, createPasskey, discoverRecovery, IDLE_MS, makePin, MAX_PIN_TRIES, platformAvailable, validPin, verifyPasskey, type LockConfig, type RecoveryProof } from './lock';
-import { restoreRecovery, saveRecovery } from './recovery';
+import { forkRestored, restoreRecovery, saveRecovery } from './recovery';
 import { generateKeyPair, type KeyPair } from './noise';
 import { setConfirmer } from './presence';
 
@@ -36,6 +36,8 @@ export function iosBrowser(ua = globalThis.navigator?.userAgent ?? '', standalon
 }
 const installed = () =>
   !!globalThis.matchMedia?.('(display-mode: standalone)').matches || (globalThis.navigator as { standalone?: boolean } | undefined)?.standalone === true;
+/** The installed app and Safari pair as separate devices: say which one this is. */
+const ownName = () => (installed() ? t('phone.appDevice', { name: deviceName() }) : deviceName());
 const showInstallHint = params.has('ios') || iosBrowser(undefined, installed());
 
 function InstallHint() {
@@ -177,7 +179,7 @@ function Unlock({ lock, onOpen, onForget, onWrong, title }: { lock: LockConfig; 
 export function Gate({ children }: { children: ReactNode }) {
   const [screen, setScreen] = useState<Screen>(demo ?? (supported() ? 'loading' : 'unsupported'));
   const [link, setLink] = useState<PairLink | null>(null);
-  const [name, setName] = useState(deviceName());
+  const [name, setName] = useState(ownName);
   const [pasted, setPasted] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -222,6 +224,26 @@ export function Gate({ children }: { children: ReactNode }) {
     })().catch(() => { setError(t('phone.storageFailed')); setScreen('storage_error'); });
   }, []);
 
+  // A phone restored with a passkey uses the identity of the phone that saved it; until it has
+  // a device of its own, revoking either in settings would end both. Pairing marks `own`.
+  const becomeOwnDevice = useCallback(async (transport: WsTransport) => {
+    try {
+      if (await kvGet<boolean>('own')) return;
+      if (transport.state !== 'open') await new Promise<void>((resolve) => {
+        const off = transport.onState((state) => { if (state === 'open') { off(); resolve(); } });
+      });
+      const current = keys.current;
+      if (!current) return;
+      const own = await forkRestored(current.paired, transport, ownName());
+      await kvPut([['paired', own.paired], ['device', own.device], ['own', true]]);
+      keys.current = own;
+      transport.reconnectNow(true);
+    } catch (e) {
+      // Already its own device (paired before this check existed): never ask again.
+      if (e instanceof Error && /Not allowed/.test(e.message)) await kvPut([['own', true]]).catch(() => undefined);
+    }
+  }, []);
+
   const forget = useCallback(async () => {
     connection.current?.close();
     await kvClear();
@@ -263,7 +285,12 @@ export function Gate({ children }: { children: ReactNode }) {
       if (!keys.current) return;
       started.current = true;
       const { device, paired } = keys.current;
-      const transport = new WsTransport('', () => new SecureSocket(paired, device, (code) => code === CLOSE.revoked && void forget()), phoneRetry);
+      // Built from the current keys: a restored phone swaps in a device of its own below.
+      const socket = () => {
+        const current = keys.current ?? { device, paired };
+        return new SecureSocket(current.paired, current.device, (code) => code === CLOSE.revoked && void forget());
+      };
+      const transport = new WsTransport('', socket, phoneRetry);
       connection.current = transport;
       // Back on screen or back online: try at once instead of waiting out the pause.
       const now = () => document.visibilityState === 'visible' && transport.reconnectNow(true);
@@ -272,8 +299,9 @@ export function Gate({ children }: { children: ReactNode }) {
       addEventListener('pageshow', now);
       setRemoteTransport(transport);
       persistRecovery(transport);
+      void becomeOwnDevice(transport);
     },
-    [forget],
+    [forget, becomeOwnDevice],
   );
 
   // Lock again after 15 minutes without a touch.
@@ -318,7 +346,7 @@ export function Gate({ children }: { children: ReactNode }) {
     try {
       const device = await generateKeyPair();
       const paired = await pair(link, device, name.trim() || deviceName());
-      await kvReplace([['device', device], ['paired', paired]]);
+      await kvReplace([['device', device], ['paired', paired], ['own', true]]);
       void navigator.storage?.persist?.().catch(() => false);
       // The page already handed out a transport for the old pairing: start afresh, the
       // new pairing waits in storage and the lock is set up after the reload.

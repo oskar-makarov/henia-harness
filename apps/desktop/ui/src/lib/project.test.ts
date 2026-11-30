@@ -75,6 +75,9 @@ describe('feed', () => {
     expect([tools.calls[0].labelKey, tools.calls[0].title]).toEqual(['tool.kind.decision', 'Use SQLite.']);
     const text = permissionText({ request_id: 'r', call_id: 'c', tool: 'write_file', kind: 'scope', command: null, path: 'docs/a.md', can_always: true, title: null, scope: { outside: true, lines: 2, used: 0, limit: null } });
     expect(text).toEqual({ title: 'perm.title.scope', subject: 'docs/a.md', always: { prefix: null } });
+    // A browser site shows its address and can be allowed for good, not as a file read.
+    const site = permissionText({ request_id: 'r', call_id: 'c', tool: 'browser_navigate', kind: 'site', command: 'https://www.bing.com', path: null, can_always: true, title: null });
+    expect(site).toEqual({ title: 'perm.title.site', subject: 'https://www.bing.com', always: { prefix: null } });
   });
 });
 

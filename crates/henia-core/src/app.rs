@@ -1695,6 +1695,15 @@ impl App {
                 crate::remote::set_recovery_key(shared, &device_id, &public_key)?;
                 Ok(ResponseData::Ok)
             }
+            Command::ForkRemoteDevice {
+                device_id,
+                public_key,
+                name,
+            } => {
+                let (device_id, token) =
+                    crate::remote::fork_device(shared, &device_id, &public_key, &name)?;
+                Ok(ResponseData::RemoteDeviceForked { device_id, token })
+            }
             Command::ForgetRemote => Ok(ResponseData::Remote {
                 status: crate::remote::forget(shared).await?,
             }),

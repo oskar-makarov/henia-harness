@@ -290,6 +290,13 @@ pub enum Command {
         device_id: String,
         public_key: String,
     },
+    /// A phone that restored access with a passkey gets its own device: the restored identity
+    /// is shared with the phone that saved it, so removing one would end both.
+    ForkRemoteDevice {
+        device_id: String,
+        public_key: String,
+        name: String,
+    },
     /// Turns remote access off and deletes the computer's keys, its paired phones and what
     /// the relay keeps about it.
     ForgetRemote,
@@ -1311,6 +1318,11 @@ pub enum ResponseData {
     },
     RemotePairing {
         pairing: RemotePairing,
+    },
+    /// The phone's own device after `ForkRemoteDevice`.
+    RemoteDeviceForked {
+        device_id: String,
+        token: String,
     },
     Schedule {
         schedule: Schedule,

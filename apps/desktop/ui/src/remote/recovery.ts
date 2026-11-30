@@ -1,7 +1,7 @@
 // The relay keeps only a passkey-encrypted capsule. PRF secrets and Noise private keys never leave this device.
 import type { Transport as CoreTransport } from '../protocol/types';
 import { fromB64url, toB64url, type Paired } from './client';
-import { concat, type KeyPair } from './noise';
+import { concat, generateKeyPair, type KeyPair } from './noise';
 import type { RecoveryProof } from './lock';
 import { kvGet, kvSet } from './kv';
 
@@ -60,6 +60,17 @@ export async function saveRecovery(paired: Paired, proof: RecoveryProof, transpo
     throw error;
   }
   await kvSet('recovery', { tag, writer } satisfies Meta);
+}
+
+/**
+ * A restored phone shares the identity of the phone that saved the capsule, so revoking one
+ * would cut off both. Connected with the recovery key, it asks the computer for a device of
+ * its own. The computer refuses phones that are already their own device.
+ */
+export async function forkRestored(paired: Paired, transport: CoreTransport, name: string): Promise<{ paired: Paired; device: KeyPair }> {
+  const device = await generateKeyPair();
+  const { device_id, token } = await transport.request({ type: 'ForkRemoteDevice', device_id: paired.deviceId, public_key: toB64url(device.publicKey), name });
+  return { paired: { ...paired, deviceId: device_id, token }, device };
 }
 
 export async function restoreRecovery(proof: RecoveryProof) {

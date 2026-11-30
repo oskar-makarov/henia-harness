@@ -936,8 +936,18 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
 .gate-pin{text-align:center;letter-spacing:.3em;font-size:var(--text-lg);min-height:var(--size-touch)}
 .gate-err{margin:0;color:var(--color-danger)}
 .gate .input{min-height:var(--size-touch);font-size:16px}
-/* What the phone may not do is not offered: new sessions, settings, model, mode, schedules. */
+/* What the phone may not do is not offered: new sessions, settings, mode, schedules. */
 .remote .side-foot,.remote .btn-start,.remote .btn-start+*{display:none}
+/* Model, agent option and engine pickers on a phone: a sheet along the bottom edge with
+   rows a finger can hit. The menu places itself inline, so the sheet overrides it. */
+@media(max-width:640px){
+  .remote-page .pop-menu.pick{left:8px!important;right:8px;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;max-height:min(70dvh,560px)!important}
+  .remote-page .pick-list{max-height:none;flex:1 1 auto}
+  .remote-page .pick .mi{min-height:var(--size-touch)}
+  .remote-page .pick-s{height:var(--size-touch)}
+  .remote-page .pick-q{font-size:16px}
+  .remote .comp-bar .pill-select,.remote .main-h .engine-chip{min-height:var(--size-touch)}
+}
 .relay-adv>summary{cursor:pointer;list-style:none}
 .relay-adv>summary::-webkit-details-marker{display:none}
 .relay-adv .gi-t .input{margin-top:var(--space-1-5)}

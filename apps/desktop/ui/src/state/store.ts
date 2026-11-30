@@ -605,11 +605,12 @@ export const useApp = create<AppState>((set, get) => {
       matchMedia(NARROW).addEventListener('change', (m) => m.matches && set({ panelOpen: false }));
       reach('load');
       const initialized = await call(async () => {
-        // A phone through the relay may only look at sessions: no schedules, providers or first run.
+        // A phone through the relay works in sessions: no schedules or first run. It lists the
+        // providers to pick a session's model, never to change them.
         const [{ sessions }, { schedules }] = await Promise.all([
           transport.request({ type: 'ListSessions' }),
           remoteClient ? { schedules: [] } : transport.request({ type: 'ListSchedules', session_id: null }),
-          remoteClient ? undefined : get().loadProviders(),
+          remoteClient ? get().loadProviders().catch(() => undefined) : get().loadProviders(),
         ]);
         set({ schedules: schedules.slice().sort(bySoonest) });
         const sorted = sessions.slice().sort(byUpdate);

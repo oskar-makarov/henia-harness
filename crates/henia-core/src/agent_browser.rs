@@ -61,6 +61,8 @@ impl Session {
         match browser::site_rule(&self.shared.store, &origin) {
             Some(true) => return Ok(()),
             Some(false) => return Err(format!("The user does not allow the agent on {origin}.")),
+            // Full access asks nothing, like every other tool; a site the user forbade stays shut.
+            None if self.info().permission_mode == PermissionMode::FullAccess => return Ok(()),
             None => {}
         }
         let request = PermissionRequest {

@@ -1665,6 +1665,8 @@ export class MockTransport implements Transport {
         return { type: 'Remote', status: this.remote };
       case 'SetRemoteRecoveryKey':
         return { type: 'Ok' };
+      case 'ForkRemoteDevice':
+        return { type: 'RemoteDeviceForked', device_id: 'f'.repeat(22), token: 't'.repeat(43) };
       case 'ForgetRemote':
         this.remote = { ...this.remote, settings: { ...this.remote.settings, enabled: false }, online: false, devices: [] };
         return { type: 'Remote', status: this.remote };

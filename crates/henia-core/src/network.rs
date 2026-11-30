@@ -201,12 +201,60 @@ pub fn network_may(command: &Command) -> bool {
         | Command::ListSpaceSessions { .. }
         | Command::OpenSpaceRuntime { .. }
         | Command::CloseSpaceRuntime { .. } => true,
+        // The session's model, its agent's options and the engine it goes on with, chosen
+        // among the providers and agents set up on the computer, as the composer does there.
+        // Adding, editing or enabling providers and models stays with the computer, and the
+        // provider list reaches a phone without addresses (see `phone_view`).
+        Command::ListProviders
+        | Command::GetModelCatalog { .. }
+        | Command::RefreshModels { .. }
+        | Command::ListSessionModels { .. }
+        | Command::SetModel { .. }
+        | Command::SetAgentOption { .. }
+        | Command::ListEngineTargets { .. }
+        | Command::ContinueOn { .. } => true,
         Command::SpaceCoreSend { data, .. } => {
             data.len() <= 48 << 20
                 && serde_json::from_str::<henia_protocol::ClientMessage>(data)
                     .is_ok_and(|message| phone_session_may(&message.command))
         }
         _ => phone_session_may(command),
+    }
+}
+
+/// Which agent option a phone may set: the model or reasoning level, to a value the agent
+/// listed. The agent's mode and its own options (approvals, sandboxes) stay with the computer.
+pub fn phone_option_may(
+    options: &[henia_protocol::AgentOption],
+    option_id: &str,
+    value: &str,
+) -> bool {
+    options.iter().any(|option| {
+        option.id == option_id
+            && matches!(
+                option.category.as_deref(),
+                Some("model" | "thought_level" | "model_config")
+            )
+            && option.values.iter().any(|v| v.value == value)
+    })
+}
+
+/// What a phone sees of an answer: providers without their address or extra request JSON.
+pub fn phone_view(data: henia_protocol::ResponseData) -> henia_protocol::ResponseData {
+    match data {
+        henia_protocol::ResponseData::Providers { providers } => {
+            henia_protocol::ResponseData::Providers {
+                providers: providers
+                    .into_iter()
+                    .map(|provider| henia_protocol::ProviderInfo {
+                        base_url: String::new(),
+                        extra_body: None,
+                        ..provider
+                    })
+                    .collect(),
+            }
+        }
+        other => other,
     }
 }
 
@@ -507,6 +555,58 @@ mod tests {
     }
 
     #[test]
+    fn phones_set_only_the_model_or_reasoning_option_to_a_listed_value() {
+        let option = |id: &str, category: &str| henia_protocol::AgentOption {
+            id: id.into(),
+            name: id.into(),
+            description: None,
+            category: Some(category.into()),
+            current: "a".into(),
+            values: ["a", "b"]
+                .map(|v| henia_protocol::AgentOptionValue {
+                    value: v.into(),
+                    name: v.into(),
+                    description: None,
+                })
+                .to_vec(),
+        };
+        let options = [
+            option("model", "model"),
+            option("effort", "thought_level"),
+            option("mode", "mode"),
+            option("sandbox", "sandbox"),
+        ];
+        assert!(phone_option_may(&options, "model", "b"));
+        assert!(phone_option_may(&options, "effort", "a"));
+        assert!(!phone_option_may(&options, "model", "bypassPermissions"));
+        assert!(!phone_option_may(&options, "mode", "b"));
+        assert!(!phone_option_may(&options, "sandbox", "b"));
+        assert!(!phone_option_may(&options, "missing", "a"));
+    }
+
+    #[test]
+    fn phones_see_providers_without_their_address() {
+        let provider = henia_protocol::ProviderInfo {
+            id: "p".into(),
+            name: "Local".into(),
+            kind: henia_protocol::ProviderKind::OpenaiCompatible,
+            base_url: "http://10.0.0.5:8080/v1".into(),
+            has_api_key: true,
+            extra_body: Some("{}".into()),
+            role: henia_protocol::ProviderRole::Chat,
+        };
+        let henia_protocol::ResponseData::Providers { providers } =
+            phone_view(henia_protocol::ResponseData::Providers {
+                providers: vec![provider],
+            })
+        else {
+            panic!("providers");
+        };
+        assert_eq!(providers[0].name, "Local");
+        assert!(providers[0].base_url.is_empty() && providers[0].extra_body.is_none());
+    }
+
+    #[test]
     fn only_looking_sending_and_answering_once() {
         let id = || "s".to_string();
         assert!(network_may(&Command::ListSessions));
@@ -530,7 +630,26 @@ mod tests {
             request_id: id(),
             decision: PermissionDecision::AllowAlways { prefix: None }
         }));
-        assert!(!network_may(&Command::ListProviders));
+        // Choosing among what is set up is allowed; setting it up is not.
+        assert!(network_may(&Command::ListProviders));
+        assert!(network_may(&Command::SetModel {
+            session_id: id(),
+            provider_id: id(),
+            model: id()
+        }));
+        assert!(network_may(&Command::SetAgentOption {
+            session_id: id(),
+            option_id: id(),
+            value: id()
+        }));
+        assert!(network_may(&Command::ListEngineTargets { session_id: id() }));
+        assert!(!network_may(&Command::SetModelsEnabled {
+            provider_id: id(),
+            models: None,
+            enabled: true
+        }));
+        assert!(!network_may(&Command::TestProvider { provider_id: id() }));
+        assert!(!network_may(&Command::ListProviderPresets));
         assert!(!network_may(&Command::StartPairing));
         assert!(network_may(&Command::StopAllHardware));
         assert!(network_may(&Command::SerialHistory {
@@ -586,6 +705,11 @@ mod tests {
             },
             Command::StartRemotePairing,
             Command::RevokeRemoteDevice { device_id: id() },
+            Command::ForkRemoteDevice {
+                device_id: id(),
+                public_key: id(),
+                name: "Phone".into(),
+            },
             Command::ForgetRemote,
             Command::GetMemory,
             Command::EnableMemory,

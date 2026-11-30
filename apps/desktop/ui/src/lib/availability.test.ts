@@ -101,10 +101,11 @@ it('keeps all-branches choices locally when the session actually has branches', 
   expect((await command.children!()).map((c) => c.id)).toContain('export:md-all');
 });
 
-it.each([[true, false], [true, true], [false, false], [false, true]])('shared engine menu respects phone=%s office=%s', async (phone, office) => {
+// A phone chooses the engine as the computer does; the core limits it to choosing.
+it.each([[true, false], [true, true], [false, false], [false, true]])('shared engine menu is offered with phone=%s office=%s', async (phone, office) => {
   route.phone = phone; route.office = office;
   const { EngineMenu } = await import('../components/blocks');
   const markup = renderToStaticMarkup(createElement(EngineMenu, { trigger: (props) => createElement('button', props, 'engine') }));
-  expect(markup.includes('engine')).toBe(!phone);
+  expect(markup.includes('engine')).toBe(true);
   expect(request).not.toHaveBeenCalled();
 });
