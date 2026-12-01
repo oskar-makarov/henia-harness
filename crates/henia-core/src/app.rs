@@ -1167,6 +1167,48 @@ impl App {
     }
 
     /// Executes one protocol command. `Err` is a message for the user.
+    /// Puts a session on a model. `remember` is the computer's own choice: it becomes the
+    /// model new sessions start with. A phone's choice (`remember` false) stays with its
+    /// session and must be one the computer offers.
+    pub(crate) async fn set_model(
+        &self,
+        session_id: String,
+        provider_id: String,
+        model: String,
+        remember: bool,
+    ) -> Result<ResponseData, String> {
+        let shared = &self.shared;
+        let store = &shared.store;
+        let session = self.session(&session_id)?;
+        if session.is_agent() {
+            session.set_agent_option(None, &model).await?;
+            return Ok(ResponseData::Ok);
+        }
+        // A phone's choice is checked here, where it runs: only a model the computer offers.
+        let target = henia_protocol::RunTarget::Henia {
+            provider_id: provider_id.clone(),
+            model: model.clone(),
+        };
+        if !remember && !crate::engines::phone_target_may(shared, &target) {
+            return Err(
+                "Not allowed from the network: only a model enabled on the computer.".into(),
+            );
+        }
+        shared.record(&provider_id)?;
+        let info = shared.model_info(&provider_id, &model).await;
+        // New top-level sessions start with the model chosen last.
+        if remember && session.info().parent_id.is_none() {
+            store.set_setting(DEFAULT_PROVIDER, Some(&provider_id))?;
+            store.set_setting(DEFAULT_MODEL, Some(&model))?;
+            let info_json = info
+                .as_ref()
+                .and_then(|info| serde_json::to_string(info).ok());
+            store.set_setting(DEFAULT_MODEL_INFO, info_json.as_deref())?;
+        }
+        session.set_model(provider_id, model, info);
+        Ok(ResponseData::Ok)
+    }
+
     pub async fn handle(&self, command: Command) -> Result<ResponseData, String> {
         let diagnostic = self.shared.diagnostics.command(&command);
         // Library callers may open App before entering their async runtime.
@@ -2191,24 +2233,7 @@ impl App {
                 session_id,
                 provider_id,
                 model,
-            } => {
-                let session = self.session(&session_id)?;
-                if session.is_agent() {
-                    session.set_agent_option(None, &model).await?;
-                    return Ok(ResponseData::Ok);
-                }
-                shared.record(&provider_id)?;
-                let info = shared.model_info(&provider_id, &model).await;
-                // New top-level sessions start with the model chosen last.
-                if session.info().parent_id.is_none() {
-                    store.set_setting(DEFAULT_PROVIDER, Some(&provider_id))?;
-                    store.set_setting(DEFAULT_MODEL, Some(&model))?;
-                    let info_json = info.as_ref().and_then(|info| serde_json::to_string(info).ok());
-                    store.set_setting(DEFAULT_MODEL_INFO, info_json.as_deref())?;
-                }
-                session.set_model(provider_id, model, info);
-                Ok(ResponseData::Ok)
-            }
+            } => self.set_model(session_id, provider_id, model, true).await,
             Command::GetSystemPrompt { session_id } => Ok(ResponseData::SystemPrompt {
                 prompt: self.session(&session_id)?.system_prompt()?,
             }),

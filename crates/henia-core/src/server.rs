@@ -640,7 +640,7 @@ async fn serve_with_handler_traced<F, Fut>(
                 let Some(event) = crate::lock(&event_channels).event(event) else {
                     continue;
                 };
-                event
+                crate::network::phone_event(event)
             };
             if events_out
                 .send(ServerMessage::Event {
@@ -803,6 +803,25 @@ async fn serve_with_handler_traced<F, Fut>(
                             value,
                         )
                     }),
+                    // A model or engine the computer offers: the agent checks its own values,
+                    // Henia's loop only takes a model the user left enabled.
+                    Command::SetModel {
+                        session_id,
+                        provider_id,
+                        model,
+                    } => shared.session(session_id).is_ok_and(|session| {
+                        session.is_agent()
+                            || crate::engines::phone_target_may(
+                                &shared,
+                                &henia_protocol::RunTarget::Henia {
+                                    provider_id: provider_id.clone(),
+                                    model: model.clone(),
+                                },
+                            )
+                    }),
+                    Command::ContinueOn { target, .. } => {
+                        crate::engines::phone_target_may(&shared, target)
+                    }
                     _ => true,
                 };
             if !allowed {
@@ -870,7 +889,24 @@ async fn serve_with_handler_traced<F, Fut>(
                 | Command::ListOrphanProcesses
                 | Command::StopOrphanProcesses
         );
-        let handled = handle(command);
+        // A phone's model choice stays with its session: the model new sessions start with
+        // changes only on the computer.
+        let handled: std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<henia_protocol::ResponseData, String>>
+                    + Send,
+            >,
+        > = match command {
+            Command::SetModel {
+                session_id,
+                provider_id,
+                model,
+            } if !local => {
+                let app = app.clone();
+                Box::pin(async move { app.set_model(session_id, provider_id, model, false).await })
+            }
+            command => Box::pin(handle(command)),
+        };
         let response_trace = trace.clone();
         let response_diagnostics = shared.diagnostics.clone();
         let out = out.clone();
@@ -903,7 +939,8 @@ async fn serve_with_handler_traced<F, Fut>(
             let (result, error) = match handled {
                 Ok(result) if local => (Some(result), None),
                 Ok(result) => (Some(crate::network::phone_view(result)), None),
-                Err(error) => (None, Some(error)),
+                Err(error) if local => (None, Some(error)),
+                Err(error) => (None, Some(crate::network::phone_error(&error))),
             };
             let _ = out.send(ServerMessage::Response { id, result, error });
         };

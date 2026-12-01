@@ -58,6 +58,20 @@ pub(crate) fn targets(shared: &Arc<Shared>) -> Vec<RunTarget> {
         .collect()
 }
 
+/// Whether a phone may put a session on this engine: only what `targets` offers, that is
+/// an enabled model of a provider or an agent that can start. A model the user turned off
+/// on the computer stays off for phones too.
+pub(crate) fn phone_target_may(shared: &Arc<Shared>, target: &RunTarget) -> bool {
+    targets(shared)
+        .iter()
+        .any(|offered| match (offered, target) {
+            (RunTarget::Agent { agent_id: a, .. }, RunTarget::Agent { agent_id, .. }) => {
+                a == agent_id
+            }
+            (offered, target) => offered == target,
+        })
+}
+
 pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<ResponseData, String> {
     let store = &shared.store;
     match command {

@@ -239,9 +239,50 @@ pub fn phone_option_may(
     })
 }
 
-/// What a phone sees of an answer: providers without their address or extra request JSON.
+/// An error as a phone sees it: web addresses, such as a provider's, are left out, as
+/// `phone_view` leaves them out of the provider list.
+pub fn phone_error(text: &str) -> String {
+    static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)\b(?:https?|wss?)://[^\s"'<>)\]]+"#).expect("address pattern")
+    });
+    ADDRESS.replace_all(text, "[address]").into_owned()
+}
+
+fn phone_session(mut info: henia_protocol::SessionInfo) -> henia_protocol::SessionInfo {
+    info.last_error = info.last_error.as_deref().map(phone_error);
+    if let Some(wait) = info.limit_wait.as_mut() {
+        wait.message = phone_error(&wait.message);
+    }
+    info
+}
+
+/// What a phone sees of an event: errors without addresses.
+pub fn phone_event(event: henia_protocol::Event) -> henia_protocol::Event {
+    use henia_protocol::Event;
+    match event {
+        Event::Error { message } => Event::Error {
+            message: phone_error(&message),
+        },
+        Event::SessionUpdated { session } => Event::SessionUpdated {
+            session: phone_session(session),
+        },
+        other => other,
+    }
+}
+
+/// What a phone sees of an answer: providers without their address or extra request JSON,
+/// sessions without addresses in their errors.
 pub fn phone_view(data: henia_protocol::ResponseData) -> henia_protocol::ResponseData {
     match data {
+        henia_protocol::ResponseData::Sessions { sessions } => {
+            henia_protocol::ResponseData::Sessions {
+                sessions: sessions.into_iter().map(phone_session).collect(),
+            }
+        }
+        henia_protocol::ResponseData::Session { mut session } => {
+            session.info = phone_session(session.info);
+            henia_protocol::ResponseData::Session { session }
+        }
         henia_protocol::ResponseData::Providers { providers } => {
             henia_protocol::ResponseData::Providers {
                 providers: providers
@@ -607,6 +648,21 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_sees_errors_without_addresses() {
+        assert_eq!(
+            phone_error("POST https://llm.internal:8443/v1/chat failed (401): see http://x/y."),
+            "POST [address] failed (401): see [address]"
+        );
+        assert_eq!(phone_error("The model is busy."), "The model is busy.");
+        let event = phone_event(henia_protocol::Event::Error {
+            message: "wss://10.0.0.5/ws closed".into(),
+        });
+        assert!(
+            matches!(event, henia_protocol::Event::Error { message } if message == "[address] closed")
+        );
+    }
+
+    #[test]
     fn only_looking_sending_and_answering_once() {
         let id = || "s".to_string();
         assert!(network_may(&Command::ListSessions));
@@ -642,7 +698,9 @@ mod tests {
             option_id: id(),
             value: id()
         }));
-        assert!(network_may(&Command::ListEngineTargets { session_id: id() }));
+        assert!(network_may(&Command::ListEngineTargets {
+            session_id: id()
+        }));
         assert!(!network_may(&Command::SetModelsEnabled {
             provider_id: id(),
             models: None,

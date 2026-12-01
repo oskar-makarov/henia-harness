@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use henia_core::data::DataDir;
 use henia_core::{server, App};
 use henia_protocol::{
-    ClientMessage, Command, NetworkSettings, ProviderInput, ProviderKind, ResponseData,
+    ClientMessage, Command, NetworkSettings, ProviderInput, ProviderKind, ResponseData, RunTarget,
     ServerMessage,
 };
 use serde_json::{json, Value};
@@ -202,7 +202,6 @@ async fn a_network_client_cannot_change_settings() {
             },
         ),
         (5, Command::StartPairing),
-        (6, Command::ListProviders),
         // Deleting stays with the user at the computer.
         (
             7,
@@ -221,6 +220,63 @@ async fn a_network_client_cannot_change_settings() {
             9,
             Command::UndoDeleteSession {
                 session_id: "s".into(),
+            },
+        ),
+    ] {
+        let refused = ask(&mut phone, id, command).await.unwrap_err();
+        assert!(
+            refused.contains("Not allowed from the network"),
+            "{refused}"
+        );
+    }
+    // A phone picks only among the models left enabled on the computer: a model the
+    // provider's list never offered, or one turned off, is refused, as is an engine
+    // the computer does not offer.
+    let provider = ProviderInput {
+        id: Some("p".into()),
+        name: "Mock".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: "http://127.0.0.1:9".into(),
+        api_key: None,
+        role: Default::default(),
+    };
+    ok(&app, Command::SaveProvider { provider }).await;
+    let project = tempfile::tempdir().unwrap();
+    let ResponseData::Session { session } = ok(
+        &app,
+        Command::CreateSession {
+            group_id: None,
+            project_path: project.path().to_string_lossy().into_owned(),
+            agent_id: None,
+            parent_id: None,
+            target: Some(RunTarget::Henia {
+                provider_id: "p".into(),
+                model: "m".into(),
+            }),
+        },
+    )
+    .await
+    else {
+        panic!()
+    };
+    let session_id = session.info.id.clone();
+    for (id, command) in [
+        (
+            11,
+            Command::SetModel {
+                session_id: session_id.clone(),
+                provider_id: "p".into(),
+                model: "turned-off".into(),
+            },
+        ),
+        (
+            12,
+            Command::ContinueOn {
+                session_id: session_id.clone(),
+                target: RunTarget::Henia {
+                    provider_id: "p".into(),
+                    model: "turned-off".into(),
+                },
             },
         ),
     ] {
