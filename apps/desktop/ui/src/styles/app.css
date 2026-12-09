@@ -35,6 +35,24 @@ html[data-theme-changing],html[data-theme-changing] *,html[data-theme-changing] 
   .win-body,.win-body:has(.rp.wide),.win-body[style*="--rp-w"]:not(.two){grid-template-columns:var(--size-sidebar) minmax(0,1fr)}
   .win-body .rp{position:absolute;top:0;inset-inline-end:var(--pad);bottom:var(--pad);width:var(--size-panel);z-index:var(--z-sticky);--lift:var(--shadow-float)}
 }
+/* The session list folded away completely: its column is gone and the session takes the room.
+   The pointer resting at the left edge slides it over the session until the pointer leaves. */
+.win-bar>.sb-toggle{pointer-events:auto;display:inline-flex}
+.side-edge{display:none}
+@media (min-width:641px){
+  .win-body.side-off{grid-template-columns:minmax(0,1fr) var(--size-panel)}
+  .win-body.side-off.two{grid-template-columns:minmax(0,1fr)}
+  .win-body.side-off:has(.rp.wide){grid-template-columns:minmax(0,1fr) clamp(var(--size-panel),42%,var(--size-panel-wide))}
+  .win-body.side-off[style*="--rp-w"]:not(.two){grid-template-columns:minmax(0,1fr) var(--rp-w)}
+  .side-edge{display:block;position:absolute;top:0;bottom:0;inset-inline-start:0;width:calc(var(--pad) + var(--space-1));z-index:var(--z-sticky)}
+  .win-body.side-off>.side{--side-x:calc(-100% - var(--pad));position:absolute;top:0;bottom:var(--pad);inset-inline-start:var(--pad);width:var(--size-sidebar);z-index:calc(var(--z-sticky) + 1);background:var(--material-popover);box-shadow:var(--shadow-float);transform:translateX(var(--side-x));visibility:hidden;transition:transform var(--duration-base) var(--ease-out),visibility 0s linear var(--duration-base)}
+  :root[dir="rtl"] .win-body.side-off>.side{--side-x:calc(100% + var(--pad))}
+  .win-body.side-off.side-peek>.side{transform:none;visibility:visible;transition:transform var(--duration-base) var(--ease-out),visibility 0s}
+}
+@media (min-width:641px) and (max-width:1279px){
+  .win-body.side-off,.win-body.side-off:has(.rp.wide),.win-body.side-off[style*="--rp-w"]:not(.two){grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){.win-body.side-off>.side{transition:none}}
 .cap{text-transform:capitalize}
 .m-only{display:none}
 .remote-warn{margin-top:var(--space-3)}
@@ -58,7 +76,7 @@ html[data-theme-changing],html[data-theme-changing] *,html[data-theme-changing] 
   .comp-bar .rt kbd{display:none}
   .win .comp-bar>.pop:first-child{min-width:0;flex:none}
   .win .comp-bar .comp-add,.win .main-h .m-only .btn{width:var(--size-touch);min-height:var(--size-touch)}
-  .perm .btn,.comp-bar .btn,.ses{min-height:var(--size-touch)}
+  .perm .btn,.comp-bar .btn,.comp-opts .btn,.ses{min-height:var(--size-touch)}
   .img-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 .pop{display:inline-flex;min-width:0}
@@ -515,9 +533,9 @@ button.appcard:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
 
 /* Composer bar: the model and mode pickers shrink with an ellipsis, the actions keep their size */
 .comp-bar{flex-wrap:wrap}
-.comp-bar>.pop{flex:0 1 auto;min-width:0;max-width:100%}
-.comp-bar .pill-select{min-width:calc(var(--size-icon-sm) + var(--size-icon-xs) + 2 * var(--space-1-5) + 2 * var(--space-2));max-width:100%;overflow:hidden}
-.comp-bar .btn,.code-h .btn{flex-shrink:0;min-width:var(--size-control-sm)}
+.comp-bar>.pop,.comp-opts>.pop{flex:0 1 auto;min-width:0;max-width:100%}
+.comp-bar .pill-select,.comp-opts .pill-select{min-width:calc(var(--size-icon-sm) + var(--size-icon-xs) + 2 * var(--space-1-5) + 2 * var(--space-2));max-width:100%;overflow:hidden}
+.comp-bar .btn,.comp-opts .btn,.code-h .btn{flex-shrink:0;min-width:var(--size-control-sm)}
 .pill-select>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pill-select>.i{flex:none}
 .comp-bar .rt{flex:none;flex-wrap:wrap;max-width:100%}
@@ -541,9 +559,9 @@ button.appcard:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
 .tab-option>.xbtn:not(.on){color:var(--color-text-tertiary)}
 .tab-option>.xbtn.on{color:var(--color-accent-text)}
 /* A narrow composer drops the key hints and the provider name before squeezing the model */
-.comp{container-type:inline-size}
+.comp-wrap,.comp{container-type:inline-size}
 @container (max-width: 680px){
-  .comp-bar .rt kbd,.comp-bar .pill-select>.t3{display:none}
+  .comp-bar .rt kbd,.comp-bar .pill-select>.t3,.comp-opts .pill-select>.t3{display:none}
 }
 /* Provider usage lines up with the form above it */
 .scr-b>.stats{max-width:calc(var(--size-feed) - var(--space-16) - var(--space-10))}
@@ -946,7 +964,7 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
   .remote-page .pick .mi{min-height:var(--size-touch)}
   .remote-page .pick-s{height:var(--size-touch)}
   .remote-page .pick-q{font-size:16px}
-  .remote .comp-bar .pill-select,.remote .main-h .engine-chip{min-height:var(--size-touch)}
+  .remote .comp-bar .pill-select,.remote .comp-opts .pill-select,.remote .main-h .engine-chip{min-height:var(--size-touch)}
 }
 .relay-adv>summary{cursor:pointer;list-style:none}
 .relay-adv>summary::-webkit-details-marker{display:none}
@@ -1405,7 +1423,6 @@ html.quick-win #root{height:100vh}
 .comp-chip>.i:first-child{color:var(--color-text-tertiary)}
 .comp-chip .xbtn{width:var(--size-control-sm);height:var(--size-control-sm);margin-inline-start:calc(-1 * var(--space-0-5))}
 .comp-chip.busy{opacity:.7}
-.comp.is-drop{box-shadow:0 0 0 var(--border-width-strong) var(--color-accent-border)}
 .msg-files{display:flex;flex-wrap:wrap;gap:var(--space-1);margin-top:var(--space-2)}
 .msg-files .comp-chip{background:var(--color-on-accent-wash)}
 /* Secrets the agent uses by name, and the live line of wait_for */
@@ -1599,3 +1616,30 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 
 .video-card { padding: var(--space-3); gap: var(--space-2); }
 .video-card video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius-control); }
+/* The dialog column keeps its side of the message navigator; a floating context panel is not under the drop hint */
+.main:has(.message-nav) .comp-wrap{inset-inline-end:calc(36px + var(--space-1) + var(--size-scrollbar))}
+@media (max-width:1279px){.win-body:has(.rp) .drop-hint{padding-inline-end:calc(var(--rp-w,var(--size-panel)) + var(--pad))}}
+@media (max-width:640px){.win-body:has(.rp) .drop-hint{padding-inline-end:0}}
+
+/* ---------- Appearance: background tiles ----------
+   Each tile is a small window drawn with the tokens of its own preset (data-theme and
+   data-bg on .bgt-view), so the sample is the real palette. The frame and the name use the
+   app's own tokens, so a white tile still has an edge on a white page. */
+.bg-grid{--tile:104px;display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile),1fr));gap:var(--space-3);padding:var(--space-3)}
+.bgt{display:grid;gap:var(--space-1-5);min-width:0;padding:0;border:0;background:none;color:var(--color-text-secondary);font-size:var(--text-xs);text-align:start;cursor:pointer}
+.bgt:hover,.bgt.on{color:var(--color-text-primary)}
+.bgt:focus-visible{outline:none}
+.bgt-frame{display:block;padding:var(--border-width);border-radius:calc(var(--radius-control) + var(--border-width));background:var(--color-border-default);transition:background var(--duration-fast) var(--ease-out),box-shadow var(--duration-fast) var(--ease-out)}
+.bgt:hover .bgt-frame{background:var(--color-border-strong)}
+.bgt.on .bgt-frame{background:var(--color-accent);box-shadow:0 0 0 var(--border-width) var(--color-accent)}
+.bgt:focus-visible .bgt-frame{box-shadow:var(--shadow-focus)}
+.bgt-view{display:grid;grid-template-columns:28% minmax(0,1fr);gap:var(--space-1);aspect-ratio:8/5;padding:var(--space-1-5);border-radius:var(--radius-control);background-color:var(--color-canvas);background-image:var(--canvas-image)}
+.bgt-view:not([data-bg]){--canvas-image:none}
+.bgt-side,.bgt-main{display:block;min-width:0;border-radius:var(--radius-xs);background:var(--color-bg-base);box-shadow:inset 0 0 0 var(--border-width) var(--color-border-subtle)}
+.bgt-main{display:grid;grid-template-rows:repeat(3,auto) minmax(0,1fr);align-content:start;gap:var(--space-1);padding:var(--space-1-5)}
+.bgt-main>b{display:block;height:var(--space-1);border-radius:var(--radius-full)}
+.bgt-hi{width:42%;background:var(--color-accent)}
+.bgt-ln{width:88%;background:var(--color-text-tertiary)}
+.bgt-ln.short{width:62%}
+.bgt-field{align-self:end;height:auto!important;min-height:var(--space-3);border-radius:var(--radius-xs)!important;background:var(--color-field-bg);box-shadow:inset 0 0 0 var(--border-width) var(--color-border-default)}
+.bgt-name{padding-inline:var(--space-0-5)}

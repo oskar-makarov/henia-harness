@@ -1,7 +1,7 @@
 {
   "name": "henia-ui",
   "private": true,
-  "version": "0.1.48",
+  "version": "0.1.49",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,8 @@
     "test:e2e": "vitest run --mode e2e",
     "desktop": "cd .. && tauri dev",
     "desktop:build": "cd .. && tauri build",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "gen:backgrounds": "node --experimental-strip-types --no-warnings scripts/gen-backgrounds.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

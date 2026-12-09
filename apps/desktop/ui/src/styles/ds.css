@@ -404,7 +404,10 @@ button.tool-h:active{background:var(--color-pressed)}
 .live{display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-xs);color:var(--color-text-secondary)}
 
 /* Composer: its own island floating at the bottom of the feed */
-.comp-wrap{position:absolute;inset-inline-start:var(--pad);inset-inline-end:var(--pad);bottom:var(--pad)}
+/* The field is as wide as the dialog column above it; the model settings sit in a row under it */
+.comp-wrap{position:absolute;inset-inline-start:var(--space-4);inset-inline-end:calc(var(--space-3) + var(--space-1) + var(--size-scrollbar));bottom:var(--pad);max-width:var(--size-feed);margin-inline:auto}
+.comp-opts{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-0-5);min-height:var(--size-control-sm);padding-inline:var(--space-1);margin-top:var(--space-1)}
+.drop-hint{position:absolute;inset:0;z-index:var(--z-sticky);display:flex;align-items:center;justify-content:center;gap:var(--space-2);border-radius:inherit;background:color-mix(in srgb,var(--color-bg-base) 72%,transparent);box-shadow:inset 0 0 0 var(--border-width-strong) var(--color-accent-border);color:var(--color-accent-text);font-size:var(--text-lg);font-weight:var(--weight-medium);pointer-events:none}
 .comp{--r:var(--radius-card);--pad:var(--pad-card);border:var(--border-width) solid var(--color-border-default);border-radius:var(--r);background:var(--color-surface-1);box-shadow:var(--shadow-lg);transition:border-color var(--duration-fast) var(--ease-out),box-shadow var(--duration-fast) var(--ease-out)}
 .comp:focus-within,.comp.is-focus{--edge:var(--color-accent);--lift:var(--shadow-focus),var(--shadow-lg)}
 .comp-status{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-row);padding-block:var(--pad) 0;padding-inline:var(--space-4) var(--pad);font-size:var(--text-xs);color:var(--color-text-secondary)}

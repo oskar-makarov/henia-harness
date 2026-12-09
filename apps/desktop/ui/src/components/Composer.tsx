@@ -3,6 +3,7 @@ import type { ChildReport } from '../lib/childReport';
 import { queuedChildReport } from '../lib/childReport';
 import { ChildReportCard } from './ChildReportCard';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { LimitWait, ModelInfo, PermissionMode } from '../protocol/types';
 import type { QueueState } from '../state/view';
 import { useActive, useApp } from '../state/store';
@@ -439,7 +440,7 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
       return value;
     });
   }, [sessionId]);
-  const [dropping, setDropping] = useState(false);
+  const [dropping, setDropping] = useState<HTMLElement | null>(null);
   const project = useApp((s) => s.projectPath);
   // A key pasted into the message: offered to the vault, so it does not go to the model.
   const [pastedKey, setPastedKey] = useState<{ value: string; name: string } | null>(null);
@@ -465,6 +466,33 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
     },
     [sessionId, fail, setFiles],
   );
+  // Files dropped anywhere on the dialog are attached like the ones picked with "+".
+  useEffect(() => {
+    const host = wrap.current?.closest<HTMLElement>('.main') ?? wrap.current?.parentElement;
+    if (!host) return;
+    let depth = 0;
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const enter = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); depth++; setDropping(host); };
+    const over = (e: DragEvent) => { if (files(e)) e.preventDefault(); };
+    const leave = (e: DragEvent) => { if (files(e) && --depth <= 0) { depth = 0; setDropping(null); } };
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDropping(null);
+      attach(Array.from(e.dataTransfer?.files ?? []));
+    };
+    host.addEventListener('dragenter', enter);
+    host.addEventListener('dragover', over);
+    host.addEventListener('dragleave', leave);
+    host.addEventListener('drop', drop);
+    return () => {
+      host.removeEventListener('dragenter', enter);
+      host.removeEventListener('dragover', over);
+      host.removeEventListener('dragleave', leave);
+      host.removeEventListener('drop', drop);
+    };
+  }, [attach]);
   const ready = files.filter((f) => f.path).map((f) => f.path!);
   const saving = files.some((f) => !f.path);
   const canSend = (!!text.trim() || ready.length > 0) && !saving && !submitting;
@@ -542,26 +570,10 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
   };
 
   return (
-    <div
-      className="comp-wrap"
-      ref={wrap}
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
-        e.preventDefault();
-        setDropping(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
-      }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
-        setDropping(false);
-        attach(Array.from(e.dataTransfer.files));
-      }}
-    >
+    <div className="comp-wrap" ref={wrap}>
+      {dropping && createPortal(<div className="drop-hint" role="status"><Icon name="file" /><span>{t('composer.drop')}</span></div>, dropping)}
       {slash.menu}
-      <div className={cx('comp nest', dropping && 'is-drop')}>
+      <div className="comp nest">
         {(busy || queued.length > 0 || !hasModel) && (
           <div className="comp-status">
             {busy ? (
@@ -647,12 +659,7 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
           <AddMenu onFiles={attach} text={text} onScheduled={() => setText('')} onInsert={(add) => { setText((x) => (x.trim() ? `${x}
 
 ${add}` : add)); area.current?.focus(); }} />
-          {isAgent ? <AgentOptions /> : <ModelMenu />}
-          {!remoteClient && <>
-          <ModeMenu />
-          <ScopeChip />
-          <MicButton />
-          </>}
+          {!remoteClient && <MicButton />}
           <div className="rt">
             <Estimate text={text} />
             {busy && (
@@ -676,6 +683,13 @@ ${add}` : add)); area.current?.focus(); }} />
             )}
           </div>
         </div>
+      </div>
+      <div className="comp-opts">
+        {isAgent ? <AgentOptions /> : <ModelMenu />}
+        {!remoteClient && <>
+        <ModeMenu />
+        <ScopeChip />
+        </>}
       </div>
     </div>
   );

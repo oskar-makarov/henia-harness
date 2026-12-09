@@ -93,6 +93,7 @@ export const canCompact = () => 'CompactSession' in ANSWER;
 
 const VIEWS = [
   { id: 'general', title: 'cmd.settings' },
+  { id: 'appearance', title: 'cmd.appearance' },
   { id: 'providers', title: 'cmd.providers' },
   { id: 'connectors', title: 'cmd.connectors' },
   { id: 'skills', title: 'cmd.skills' },
@@ -235,6 +236,16 @@ const BUILTINS: AppCommand[] = [
     keywords: () => t('cmd.filesKeywords'),
     when: () => explorerAvailable && !!app().projectPath,
     run: () => app().setPanel(true, 'files'),
+  },
+  {
+    id: 'sidebar.toggle',
+    title: () => (app().sidebarOff ? t('sidebar.show') : t('sidebar.hide')),
+    group: 'actions',
+    icon: 'panel-l',
+    hint: () => key(t('key.sidebar')),
+    keywords: () => t('cmd.sidebarKeywords'),
+    when: () => app().view === 'session' && !spaceClient,
+    run: () => app().setSidebarOff(!app().sidebarOff),
   },
   {
     id: 'mcp.catalog',

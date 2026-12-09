@@ -1,3 +1,5 @@
+import { paintBackground, syncWindowColor } from './appearance';
+
 const pending = new WeakMap<Document, number>();
 
 /** Paint the shared UI together, before React work or cross-frame messages. */
@@ -16,6 +18,8 @@ export function applyTheme(theme: 'dark' | 'light', embedded = false) {
     if (previous !== undefined) view.cancelAnimationFrame(previous);
     root.setAttribute('data-theme-changing', '');
     root.dataset.theme = theme;
+    // The page's own background follows the theme; a frame inside it keeps the standard palette, as does a page that is itself in a frame.
+    if (doc === host && !embedded) { paintBackground(root, theme); void syncWindowColor(theme); }
     pending.set(doc, view.requestAnimationFrame(() => {
       pending.set(doc, view.requestAnimationFrame(() => {
         root.removeAttribute('data-theme-changing');

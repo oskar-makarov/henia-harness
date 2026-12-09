@@ -7,9 +7,6 @@ import { useApp } from '../state/store';
 import { transport } from '../transport';
 import { localeSetting, t, type Key, type LocaleSetting } from '../i18n';
 import { fmtSpan } from '../lib/format';
-import { percent, SCALES, setScale, useScale } from '../lib/scale';
-import { remoteClient } from '../transport';
-import { isMac } from '../components/WindowControls';
 import { shell, type ShellSettings } from '../lib/shell';
 import { QuickKeyGroup } from '../components/QuickKeyGroup';
 import { VoiceSettingsGroup } from '../components/Voice';
@@ -45,23 +42,6 @@ function ShellRow() {
         setPreferredShell(v);
         setValue(v);
       }}
-    />
-  );
-}
-
-/** How big everything is drawn, for this computer. The phone keeps its own size. */
-function ScaleRow() {
-  const scale = useScale((s) => s.scale);
-  if (remoteClient) return null;
-  return (
-    <Choice<string>
-      icon="search"
-      cat="k-sky"
-      label={t('general.scale')}
-      note={t('general.scaleNote', { mod: isMac ? 'Cmd' : 'Ctrl' })}
-      value={String(scale)}
-      options={SCALES.map((v) => ({ id: String(v), label: percent(v) }))}
-      onChange={(v) => setScale(Number(v))}
     />
   );
 }
@@ -310,10 +290,9 @@ function ComputerUseGroup() {
   );
 }
 
-/** Language and theme, what children run on, limits, the window and experiments. */
+/** Language, what children run on, limits, the window and experiments. */
 export function General() {
-  const { setLanguage, toggleTheme } = useApp.getState();
-  const theme = useApp((s) => s.theme);
+  const { setLanguage } = useApp.getState();
 
   return (
     <Page title="settings.general" note="general.pageNote">
@@ -328,8 +307,6 @@ export function General() {
             options={languageOptions(true)}
             onChange={setLanguage}
           />
-          <Choice<'light' | 'dark'> icon={theme === 'dark' ? 'moon' : 'sun'} cat="k-acc" label={t('setup.theme')} value={theme} options={[{ id: 'light', label: t('setup.light') }, { id: 'dark', label: t('setup.dark') }]} onChange={(v) => v !== theme && toggleTheme()} />
-          <ScaleRow />
           <RestoreToggle />
           <ShellRow />
         </div>

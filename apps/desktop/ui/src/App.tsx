@@ -13,6 +13,7 @@ import { Feed } from './components/Feed';
 import { ReviewPanel } from './components/ReviewPanel';
 import { EngineMenu } from './components/blocks';
 import { Sidebar } from './components/Sidebar';
+import { SidebarEdge, SidebarToggle } from './components/SidebarEdge';
 import { SpendChip } from './components/Spend';
 import { Tray, TrayPreview } from './components/Tray';
 import { LanguageSwitch } from './components/rows';
@@ -350,6 +351,10 @@ export function App() {
   const title = useActive((s) => s.summary.title);
   const projectPath = useApp((s) => s.projectPath);
   const mobileList = useApp((s) => s.mobileList);
+  const sidebarOff = useApp((s) => s.sidebarOff);
+  const [peek, setPeek] = useState(false);
+  // The list can be folded only where it is there: in a session, outside the other spaces.
+  const folded = view === 'session' && !spaceId && sidebarOff;
   useUsageData(theme);
 
   useEffect(() => {
@@ -397,6 +402,16 @@ export function App() {
         return;
       }
       if (useSpaces.getState().activeId) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyB') {
+        const target = e.target instanceof Element ? e.target : null;
+        const state = useApp.getState();
+        // The terminal and embedded pages keep Ctrl+B for themselves.
+        if (state.view === 'session' && !target?.closest('.xterm, .bp-frame, .space-browser, [role="dialog"]')) {
+          e.preventDefault();
+          state.setSidebarOff(!state.sidebarOff);
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyE' && explorerAvailable) {
         e.preventDefault();
         useApp.getState().setPanel(true, 'files');
@@ -435,6 +450,7 @@ export function App() {
     <div className={cx('win nest', remoteClient && 'remote', spaceClient && 'space-embedded')} key={localeVersion}>
       {/* The title bar of the window: drags it, double click maximizes. */}
       <header className={cx('win-bar', isMac && isDesktop && 'mac')} data-tauri-drag-region>
+        {view === 'session' && !spaceId && <SidebarToggle />}
         <Mark />
         <span className="med t1">{t('app.name')}</span>
         {spaceId ? <><span className="t3">/</span><span>{spaceName}</span></> : <>
@@ -455,8 +471,8 @@ export function App() {
       {view === 'welcome' && !spaceId ? (
         <div className="win-body one workspace-view" hidden={!!office}><Onboarding /></div>
       ) : (
-        <div hidden={!!office && !showHostSettings} className={cx('win-body workspace-view', (view !== 'session' || !panelOpen) && 'two', mobileList && 'm-list')} style={panelWidth && view === 'session' && panelOpen ? ({ '--rp-w': `${panelWidth}px` } as React.CSSProperties) : undefined}>
-          {view === 'session' || view === 'welcome' ? <><Sidebar /><Main />{panelOpen && <ContextPanel />}</> : <Suspense fallback={null}><SettingsNav view={view} /><Settings view={view} /></Suspense>}
+        <div hidden={!!office && !showHostSettings} className={cx('win-body workspace-view', (view !== 'session' || !panelOpen) && 'two', mobileList && 'm-list', folded && 'side-off', folded && peek && 'side-peek')} style={panelWidth && view === 'session' && panelOpen ? ({ '--rp-w': `${panelWidth}px` } as React.CSSProperties) : undefined}>
+          {view === 'session' || view === 'welcome' ? <><Sidebar /><Main />{panelOpen && <ContextPanel />}{folded && <SidebarEdge peek={peek} setPeek={setPeek} />}</> : <Suspense fallback={null}><SettingsNav view={view} /><Settings view={view} /></Suspense>}
         </div>
       )}
       <Toasts />

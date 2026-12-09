@@ -6,6 +6,8 @@
 //                                 in another language, into another folder, also at phone width
 //   SHOT_SCALE=1.5 SHOT_SIZES=1100x720 npm run shots -- settings
 //                                 as the desktop app draws them at an interface scale of 150 %
+//   SHOT_BG=aurora npm run shots -- settings
+//                                 with that background preset chosen (each theme has its own presets)
 //   SHOT_CHECK=1 SHOT_SIZES=1920x1080,1100x720 npm run shots
 //                                 also run the layout check of ui_check on every shot, at these
 //                                 sizes, into ui-check.json of the output folder
@@ -25,6 +27,10 @@ const OUT = process.env.SHOT_OUT ? resolve(process.env.SHOT_OUT) : join(ROOT, 's
 /** The interface language of every shot (?locale=), English when not set. */
 const LOCALE = process.env.SHOT_LOCALE || 'en';
 /** Every shot also at phone width, for checking a language on a narrow screen. */
+/** The background preset of every shot (`aurora`); a theme that has no such preset keeps the standard look. */
+const BG = process.env.SHOT_BG || '';
+/** Only this theme (`dark` or `light`) instead of both. */
+const THEMES = process.env.SHOT_THEME ? [process.env.SHOT_THEME] : ['dark', 'light'];
 const PHONE_TOO = !!process.env.SHOT_PHONE;
 /** The layout check of the agent's `ui_check` tool, the same script, run on every shot. */
 const CHECK = process.env.SHOT_CHECK ? readFileSync(resolve(ROOT, '../../../crates/henia-core/src/ui_check.js'), 'utf8') : null;
@@ -86,6 +92,7 @@ const SHOTS = [
   { name: '21-tool-cards-expanded', session: 'demo-1', steps: [{ wait: '.perm' }, { click: 'button.tool-h', nth: 0 }, { click: 'button.tool-h', nth: 1 }, { scroll: '.tool.open' }] },
   { name: '22-permission-request', session: 'demo-1', steps: [{ wait: '.perm' }, { scroll: '.perm' }] },
   { name: '23-queue-send-now', session: 'demo-1', steps: [{ wait: '.perm' }, { type: 'also update the changelog' }, { type: 'and push when green' }] },
+  { name: '23a-drop-files', session: 'demo-1', steps: [{ wait: '.perm' }, { dragFiles: true }, { wait: '.drop-hint' }] },
   { name: '24-subagents', session: 'demo-3', steps: [{ wait: '.subs' }, { wait: '.perm' }, { sleep: 300 }] },
   { name: '25-subagent-feed-open', session: 'demo-3', steps: [{ wait: '.subs' }, { click: '.sub-main', nth: 0 }, { sleep: 2500 }] },
   { name: '26-subsessions-in-list', session: 'demo-5', steps: [{ wait: '.ses.sub' }] },
@@ -118,6 +125,10 @@ const SHOTS = [
   { name: 'f9-tool-no-output', session: 'demo-19', steps: [{ wait: '.tool' }, { scroll: '.tool' }, { sleep: 300 }], full: true },
   { name: 'f10-composer-attach-menu', session: 'demo-1', steps: [{ wait: '.comp-add' }, { click: '.comp-add' }, { wait: '.pick .mi' }, { sleep: 200 }], full: true },
   { name: 'f11-composer-attached', session: 'demo-7', steps: [{ wait: '.comp textarea' }, { paste: 2, into: '.comp textarea' }, { wait: '.attachment-card:not(.busy)' }, { fill: '.comp textarea', text: 'What is wrong on these two screens?' }, { sleep: 300 }], full: true, narrow: true },
+  { name: 'sb1-sidebar-folded', session: 'demo-7', steps: [{ wait: '.comp textarea' }, { click: '.sb-toggle button' }, { wait: '.win-body.side-off' }, { sleep: 400 }], full: true, narrow: true },
+  { name: 'sb2-sidebar-peek', session: 'demo-7', steps: [{ wait: '.comp textarea' }, { click: '.sb-toggle button' }, { wait: '.side-edge' }, { hover: '.side-edge' }, { wait: '.win-body.side-peek' }, { sleep: 500 }], full: true, narrow: true },
+  { name: 'sb3-sidebar-folded-panel', session: 'demo-7', workspace: { activeId: 'demo-7', panelOpen: true, panelTab: 'plan', panelWidth: 360, drafts: {}, scroll: {}, terminals: {} }, steps: [{ wait: '.comp textarea' }, { keyCode: 'KeyB' }, { wait: '.win-body.side-off' }, { sleep: 400 }], full: true, narrow: true },
+  { name: 'sb4-sidebar-shown-again', session: 'demo-7', steps: [{ wait: '.comp textarea' }, { keyCode: 'KeyB' }, { wait: '.win-body.side-off' }, { keyCode: 'KeyB' }, { wait: '.win-body:not(.side-off)' }, { sleep: 300 }], full: true, narrow: true },
   { name: 'f12-composer-folder-chip', session: 'demo-1', steps: [{ wait: '.comp-chip' }, { sleep: 300 }], full: true },
   { name: '49-main-default-clean', session: 'demo-4', workspace: null, steps: [{ wait: '.main-h' }, { sleep: 400 }] },
   { name: 'r1-project-card', session: 'demo-1', view: 'card', steps: [{ wait: '.card-grid' }] },
@@ -137,6 +148,7 @@ const SHOTS = [
   { name: '50-settings-providers', view: 'providers', steps: [{ wait: '.mpick, .mpick-bar' }, { sleep: 800 }] },
   { name: '51-settings-system-prompt', session: 'demo-1', view: 'prompt', steps: [{ wait: '.pe-blk' }] },
   { name: '52-settings-general', view: 'general', steps: [{ wait: '.set-page .glist' }, { sleep: 500 }] },
+  { name: '52c-settings-appearance', view: 'appearance', steps: [{ wait: '.bg-grid' }, { sleep: 300 }], full: true, narrow: true },
   { name: '52b-settings-search', view: 'general', steps: [{ wait: '.set-search .pick-q' }, { fill: '.set-search .pick-q', text: 'se' }, { sleep: 300 }] },
   { name: '53-update-ready-sidebar', session: 'demo-1', params: { update: 'ready' }, size: { width: 1920, height: 1080 }, steps: [{ wait: '.nav-update' }] },
   { name: '53d-update-downloading-sidebar', session: 'demo-8', params: { update: 'downloading' }, full: true, narrow: true, steps: [{ wait: '.nav-update .num' }] },
@@ -394,7 +406,7 @@ const setup = (theme, storage, workspace) => `(() => {
     static now() { return ${FROZEN} + (performance.now() - start); }
   }
   globalThis.Date = FrozenDate;
-  try { localStorage.setItem('henia.theme', JSON.stringify('${theme}')); localStorage.removeItem('henia.setup'); localStorage.removeItem('henia.workspace.main'); ${workspace ? `localStorage.setItem('henia.workspace.main', ${JSON.stringify(JSON.stringify(workspace))});` : ''} localStorage.removeItem('henia.support.contact'); localStorage.setItem('henia.uiScale', '${SCALE}'); ${storage ? `localStorage.setItem('henia.setup', ${JSON.stringify(JSON.stringify(storage))});` : ''} } catch {}
+  try { localStorage.setItem('henia.theme', JSON.stringify('${theme}')); ${BG ? `localStorage.setItem('henia.bg.${theme}', JSON.stringify('${BG}'));` : ''} localStorage.removeItem('henia.setup'); localStorage.removeItem('henia.workspace.main'); localStorage.removeItem('henia.sidebarOff'); ${workspace ? `localStorage.setItem('henia.workspace.main', ${JSON.stringify(JSON.stringify(workspace))});` : ''} localStorage.removeItem('henia.support.contact'); localStorage.setItem('henia.uiScale', '${SCALE}'); ${storage ? `localStorage.setItem('henia.setup', ${JSON.stringify(JSON.stringify(storage))});` : ''} } catch {}
   document.addEventListener('DOMContentLoaded', () => {
     const s = document.createElement('style');
     s.textContent = '*,*::before,*::after{animation-duration:0s!important;animation-iteration-count:1!important;transition:none!important;caret-color:transparent!important}';
@@ -471,6 +483,7 @@ async function shoot(page, shot, theme, size) {
     if (step.paste) await evaluate(`window.__shot.paste(${step.paste}, ${JSON.stringify(step.into ?? null)})`);
     if (step.pasteText) await evaluate(`window.__shot.pasteText(${JSON.stringify(step.pasteText)})`);
     if (step.fill) await evaluate(`window.__shot.fill(${JSON.stringify(step.fill)}, ${JSON.stringify(step.text)})`);
+    if (step.dragFiles) await evaluate(`(() => { const data = new DataTransfer(); data.items.add(new File(['x'], 'notes.txt')); document.querySelector('.main').dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true, cancelable: true })); })()`);
     if (step.keyCode) await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(step.keyCode)}, ctrlKey: true, bubbles: true }))`);
     if (step.termType) await evaluate(`(() => { const ta = document.querySelector('.xterm-helper-textarea'); ta.focus(); const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(step.termType)} + String.fromCharCode(13)); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true })); return true; })()`);
     if (step.key) await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(step.key)}, ctrlKey: true, bubbles: true }))`);
@@ -583,7 +596,7 @@ async function main() {
     await page.send('Page.enable');
     await page.send('Runtime.enable');
     for (const shot of list) {
-      for (const theme of ['dark', 'light']) {
+      for (const theme of THEMES) {
         for (const [suffix, size] of shot.size ? [['', shot.size]] : shot.phone ? [['', PHONE]] : SIZES ?? [['', WIDE], ...(shot.full ? [['-1920', FULL]] : []), ...(shot.narrow ? [['-narrow', NARROW]] : []), ...(PHONE_TOO ? [['-phone', PHONE]] : [])]) {
           const file = join(OUT, `${shot.name}${suffix}-${theme}.png`);
           try {

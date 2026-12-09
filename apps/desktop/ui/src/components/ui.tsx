@@ -7,7 +7,7 @@ import { cx, fmtDuration } from '../lib/format';
  * Icons that point along the line and so are mirrored right to left. Others, such as play,
  * refresh, the terminal or an external link, mean the same in both directions and stay.
  */
-const MIRRORED = new Set(['arrow', 'left', 'right', 'undo', 'panel-r']);
+const MIRRORED = new Set(['arrow', 'left', 'right', 'undo', 'panel-r', 'panel-l']);
 
 export function Icon({ name, size, className }: { name: string; size?: 'sm' | 'xs'; className?: string }) {
   return (

@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/ds.css';
 import './styles/app.css';
+import './styles/backgrounds.css';
 import { followSpaceTheme, prepareSpaceClient, spaceClient, tellSpaceHost } from './lib/spaceClient';
+import { startAppearance } from './lib/appearance';
 import { followBrowserTheme } from './lib/browserTheme';
 import { diagnosticCode, installDiagnostics, recordDiagnostic } from './lib/diagnostics';
 
@@ -53,6 +55,7 @@ async function start() {
     else tellSpaceHost('startup-stage', { stage: state.stage });
   });
   document.documentElement.dataset.theme = useApp.getState().theme;
+  startAppearance();
   await zoomWindow(readScale()).catch(() => undefined);
   // The desktop window waits hidden: it shows with the app ready, or with the splash screen
   // once the start takes long enough to notice. Shown after the next paint, so never blank.

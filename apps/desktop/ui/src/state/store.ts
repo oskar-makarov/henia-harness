@@ -21,7 +21,7 @@ import { usableAgents } from '../lib/agentPrefs';
 const restored = loadWorkspace();
 const PANEL_TABS: PanelTab[] = ['plan', 'changes', 'terminal', 'agents', 'board', 'schedules', 'browser', 'preview', 'files', 'serial'];
 
-export type View = 'session' | 'welcome' | 'general' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
+export type View = 'session' | 'welcome' | 'general' | 'appearance' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
 export type PanelTab = 'plan' | 'changes' | 'terminal' | 'agents' | 'board' | 'schedules' | 'browser' | 'preview' | 'files' | 'serial';
 
 export type Theme = 'dark' | 'light';
@@ -43,6 +43,8 @@ const HIDDEN_PROJECTS_KEY = 'henia.hiddenProjects';
 const MANAGED_PROJECTS_KEY = 'henia.projects.userManaged';
 const DEFAULT_KEY = 'henia.defaultModel';
 const MODE_KEY = 'henia.defaultMode';
+/** Whether the session list on the left is folded away; a layout choice, kept apart from the restored workspace. */
+const SIDEBAR_KEY = 'henia.sidebarOff';
 /** How long a delivered message stays on the composer as delivered. */
 const DELIVERED_MS = 1800;
 const NARROW = '(max-width: 1279px)';
@@ -108,6 +110,9 @@ interface AppState {
   /** Width of the right panel in pixels, set by dragging its edge; null for the default. */
   panelWidth: number | null;
   setPanelWidth(width: number | null): void;
+  /** The session list is folded away completely; it slides over the session while the pointer is at the left edge. */
+  sidebarOff: boolean;
+  setSidebarOff(off: boolean): void;
   /** A failed command, shown as a toast until dismissed. */
   toast: string | null;
   /** Sessions whose history is being compacted on request. */
@@ -570,6 +575,11 @@ export const useApp = create<AppState>((set, get) => {
     setPanelWidth(panelWidth) {
       set({ panelWidth });
       saveWorkspace((w) => (w.panelWidth = panelWidth));
+    },
+    sidebarOff: read<boolean>(SIDEBAR_KEY, false) === true,
+    setSidebarOff(sidebarOff) {
+      set({ sidebarOff });
+      write(SIDEBAR_KEY, sidebarOff);
     },
     changesFile: null,
     toast: null,

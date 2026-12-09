@@ -9,6 +9,7 @@ import { t, type Key } from '../i18n';
 import { cx } from '../lib/format';
 import { Icon } from '../components/ui';
 import { General, UpdatesPage } from './General';
+import { Appearance } from './Appearance';
 import { Providers } from './Providers';
 import { SystemPrompt } from './SystemPrompt';
 import { About } from './About';
@@ -38,6 +39,7 @@ const GROUPS: { title: Key; items: Item[] }[] = [
     title: 'settings.group.app',
     items: [
       { id: 'general', icon: 'sliders', label: 'settings.general' },
+      { id: 'appearance', icon: 'sun', label: 'settings.appearance' },
       { id: 'updates', icon: 'down-to', label: 'update.title' },
       { id: 'data', icon: 'db', label: 'data.title' },
       { id: 'processes', icon: 'monitor', label: 'proc.title' },
@@ -198,6 +200,7 @@ export function Settings({ view }: { view: Section }) {
   return (
     <div className="settings">
       {view === 'general' && <General />}
+      {view === 'appearance' && <Appearance />}
       {view === 'updates' && <UpdatesPage />}
       {view === 'about' && <About />}
       {view === 'engines' && <Engines />}

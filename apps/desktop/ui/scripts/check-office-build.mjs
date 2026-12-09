@@ -368,7 +368,7 @@ try {
   console.log(JSON.stringify({officeDocumentResultCard:true,officeDocumentReadThroughBridge:true,officeProjectTree:true,privateFilesHidden:true}));
   await evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.btn-start').click()`);
   await until(()=>evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.engine-chip')?.textContent.includes('Office imported CLI')`),'ordinary new session picks the office CLI');
-  await until(()=>evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.comp-bar')?.textContent.includes('Fast')`),'new CLI model ready');
+  await until(()=>evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.comp-opts')?.textContent.includes('Fast')`),'new CLI model ready');
   await evaluate(`(()=>{const d=document.querySelector('.space-runtime iframe').contentDocument,e=d.querySelector('.comp textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'hello');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await until(()=>evaluate(`!document.querySelector('.space-runtime iframe').contentDocument.querySelector('.comp .rt .btn-primary').disabled`),'new CLI send enabled');
   await evaluate(`document.querySelector('.space-runtime iframe').contentDocument.querySelector('.comp .rt .btn-primary').click()`);

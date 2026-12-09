@@ -47,7 +47,7 @@ try {
       const main=document.querySelector('.main').getBoundingClientRect();
       if(innerWidth<=640)assert(main.width>=innerWidth-24,'chat does not fill the phone width');
       assert(!document.querySelector('.rp'),'desktop panel covers phone');
-      for(const e of document.querySelectorAll('.win-bar button,.main-h button,.comp-bar button,.comp textarea')){
+      for(const e of document.querySelectorAll('.win-bar button,.main-h button,.comp-bar button,.comp-opts button,.comp textarea')){
         const r=e.getBoundingClientRect();if(!r.width||!r.height)continue;
         assert(r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1,'control outside viewport: '+(e.getAttribute('aria-label')||e.textContent));
         if(!e.disabled)assert(e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),'control covered: '+e.textContent);

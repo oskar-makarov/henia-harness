@@ -277,6 +277,9 @@ fn main() {
                 .min_inner_size(1100.0, 680.0)
                 .center()
                 .visible(false)
+                // The page takes dropped files itself (HTML5 drag and drop); on Windows the
+                // webview's own drop handler would swallow them.
+                .disable_drag_drop_handler()
                 // The dark app background until the page sets its theme's.
                 .background_color(tauri::window::Color(9, 11, 8, 255));
             // The app draws its own title bar. Windows and Linux: no system frame; the

@@ -205,7 +205,7 @@ export function Sidebar() {
   const list = matches.filter((s) => !s.parent_id || !matches.some((p) => p.id === s.parent_id));
   const childrenOf = (id: string) => matches.filter((s) => s.parent_id === id);
   const asking = new Set(summaries.filter((s) => s.kind === 'subagent' && s.state === 'waiting_for_user').map((s) => s.parent_id));
-  const settings = view === 'providers' || view === 'prompt' || view === 'general';
+  const settings = view === 'providers' || view === 'prompt' || view === 'general' || view === 'appearance';
   const groups = useGroups((s) => s.groups);
   const creating = useGroups((s) => s.creating);
   const { sections, ungrouped } = groupRows(list, groups, !!q);
