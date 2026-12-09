@@ -5,8 +5,16 @@ import type { SpaceSession } from '@protocol/SpaceSession';
 import type { SpaceProject } from '@protocol/SpaceProject';
 import type { UpdateView } from './updates';
 import { setConfirmer } from '../remote/presence';
+import { DEFAULT_BG, isBackground } from './backgrounds';
 type Theme = 'dark' | 'light';
-export const useSpaceHistory = create<{ sessions: SpaceSession[]; projects: SpaceProject[]; update: UpdateView | null; theme: Theme | null }>(() => ({ sessions: [], projects: [], update: null, theme: null }));
+export type SpaceBackgrounds = Record<Theme, string>;
+export const useSpaceHistory = create<{ sessions: SpaceSession[]; projects: SpaceProject[]; update: UpdateView | null; theme: Theme | null; backgrounds: SpaceBackgrounds | null; sidebarOff: boolean | null }>(() => ({ sessions: [], projects: [], update: null, theme: null, backgrounds: null, sidebarOff: null }));
+/** The host's background of each theme. Only an id this build knows for that theme is taken, the standard look otherwise: no colour or CSS ever comes from the message. */
+export function spaceBackgrounds(value: unknown): SpaceBackgrounds | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Record<string, unknown>;
+  return { dark: isBackground('dark', data.dark) ? data.dark : DEFAULT_BG, light: isBackground('light', data.light) ? data.light : DEFAULT_BG };
+}
 const params = new URLSearchParams(globalThis.location?.search ?? '');
 const channel = params.get('channel');
 export const spaceClient = typeof window !== 'undefined' && window.parent !== window && /^[a-f0-9-]{36}$/i.test(channel ?? '') && /^[a-f0-9]{32}$/i.test(params.get('space') ?? '') ? params.get('space') : null;
@@ -43,6 +51,8 @@ export function spaceFiles(project: string, path: string, read = false): Promise
 }
 if (spaceClient) addEventListener('message', (event) => {
   if (fromHost(event) && event.data.type === 'theme' && (event.data.theme === 'dark' || event.data.theme === 'light')) useSpaceHistory.setState({ theme: event.data.theme });
+  if (fromHost(event) && event.data.type === 'sidebar' && typeof event.data.off === 'boolean') useSpaceHistory.setState({ sidebarOff: event.data.off });
+  if (fromHost(event) && event.data.type === 'background') { const backgrounds = spaceBackgrounds(event.data.backgrounds); if (backgrounds) useSpaceHistory.setState({ backgrounds }); }
   if (fromHost(event) && event.data.type === 'update') useSpaceHistory.setState({ update: event.data.view });
   if (fromHost(event) && event.data.type === 'history' && Array.isArray(event.data.sessions) && Array.isArray(event.data.projects)) {
     useSpaceHistory.setState({ sessions: event.data.sessions, projects: event.data.projects });
@@ -55,6 +65,23 @@ export function followSpaceTheme(apply: (theme: Theme) => void) {
   const unsubscribe = useSpaceHistory.subscribe((state, previous) => { if (state.theme !== previous.theme) update(); });
   update();
   return unsubscribe;
+}
+
+/**
+ * The session list is folded in the page the same as in the shell: one value for every workspace.
+ * The shell's value is applied here, and a fold made inside the page (Ctrl+B, the palette) is told to it.
+ */
+export function syncSpaceSidebar(store: { get(): boolean; set(off: boolean): void; subscribe(listener: (off: boolean) => void): () => void }) {
+  if (!spaceClient) return;
+  const fromShell = useSpaceHistory.subscribe((state, previous) => {
+    if (state.sidebarOff !== previous.sidebarOff && state.sidebarOff !== null && state.sidebarOff !== store.get()) store.set(state.sidebarOff);
+  });
+  const toShell = store.subscribe((off) => {
+    if (off === useSpaceHistory.getState().sidebarOff) return;
+    useSpaceHistory.setState({ sidebarOff: off });
+    tellSpaceHost('sidebar', { off });
+  });
+  return () => { fromShell(); toShell(); };
 }
 
 export function scopedStorage(backing: Storage, prefix: string): Storage {
@@ -80,7 +107,7 @@ export async function prepareSpaceClient() {
     tellSpaceHost('presence', { id });
   }));
   document.documentElement.classList.add('space-client');
-  const context = await new Promise<{ projects: string[]; projectPath: string; theme: string; locale: string | null }>((resolve, reject) => {
+  const context = await new Promise<{ projects: string[]; projectPath: string; theme: string; backgrounds?: unknown; locale: string | null }>((resolve, reject) => {
     const listen = (event: MessageEvent) => { if (fromHost(event) && event.data.type === 'context' && Array.isArray(event.data.projects) && event.data.projects.every((p: unknown) => typeof p === 'string') && typeof event.data.projectPath === 'string') { clearInterval(retry); clearTimeout(timeout); removeEventListener('message', listen); resolve(event.data); } };
     addEventListener('message', listen);
     const retry = setInterval(() => tellSpaceHost('context'), 250);
@@ -103,7 +130,11 @@ export async function prepareSpaceClient() {
   storage.setItem('henia.space.preferredProject', JSON.stringify(context.projectPath));
   const theme = useSpaceHistory.getState().theme ?? (context.theme === 'light' ? 'light' : 'dark');
   storage.setItem('henia.theme', JSON.stringify(theme));
-  useSpaceHistory.setState({ theme });
+  useSpaceHistory.setState({ theme, backgrounds: spaceBackgrounds(context.backgrounds) ?? useSpaceHistory.getState().backgrounds });
+  // The fold of the session list is the shell's: the page starts the way the shell has it.
+  const sidebarOff = (context as { sidebarOff?: unknown }).sidebarOff === true;
+  storage.setItem('henia.sidebarOff', JSON.stringify(sidebarOff));
+  useSpaceHistory.setState({ sidebarOff });
   if (context.locale) storage.setItem('henia.locale', context.locale);
 }
 

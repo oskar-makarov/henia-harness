@@ -228,11 +228,16 @@ pub fn show_window(app: AppHandle) {
 
 /// The window's own color, behind the page: the frameless window keeps a one-pixel frame
 /// for its shadow, which Windows fills with it. White by default, so it is set to the
-/// app background of the theme.
+/// app background of the theme. Maximized next to a taskbar that hides itself, one more
+/// pixel lies outside the page; that one is painted with the same color on Windows.
 #[tauri::command]
 pub fn set_window_color(app: AppHandle, red: u8, green: u8, blue: u8) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_background_color(Some(tauri::window::Color(red, green, blue, 255)));
+        #[cfg(windows)]
+        if let Ok(hwnd) = window.hwnd() {
+            henia_winframe::set_color(hwnd.0 as isize, red, green, blue);
+        }
     }
 }
 

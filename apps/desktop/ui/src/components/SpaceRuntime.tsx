@@ -5,6 +5,8 @@ import { confirmPresence } from '../remote/presence';
 import { useApp } from '../state/store';
 import { useSpaces } from '../state/spaces';
 import { useUpdates } from '../lib/updates';
+import { lookOf, useAppearance, useBackground } from '../lib/appearance';
+import { paintFrames } from '../lib/theme';
 import { t } from '../i18n';
 import { Icon } from './ui';
 import { diagnosticCode, recordDiagnostic, relayOfficeDiagnostics } from '../lib/diagnostics';
@@ -57,6 +59,8 @@ export function SpaceRuntime({ space }: { space: Space }) {
     const note = (action: 'context' | 'open' | 'close' | 'ready' | 'retry' | 'timeout' | 'failure', code?: ReturnType<typeof diagnosticCode>, id?: string, close_code?: number) => recordDiagnostic({ area: 'office', action, phase: 'state', space_id: space.id, channel, ...(code ? { code } : {}), ...(id ? { connection_id: id } : {}), ...(close_code && close_code >= 1000 && close_code <= 4999 ? { close_code } : {}) });
     let connection: string | null = null;
     let live = true;
+    let lastLook = '';
+    const lookKey = () => { const look = lookOf(space.id); return JSON.stringify([look.theme, look.backgrounds]); };
     let prepared: Promise<Space> | null = null;
     let failed = false;
     let contextReady = false;
@@ -177,7 +181,8 @@ export function SpaceRuntime({ space }: { space: Space }) {
           if (!live || failed) return;
           contextReady = true;
           const projectId = useSpaces.getState().projectId;
-          post({ type: 'context', projects: space.projects.map((p) => p.path), projectPath: space.projects.find((p) => p.id === projectId)?.path ?? space.projects[0]?.path ?? '', theme: useApp.getState().theme, locale: localStorage.getItem('henia.locale') });
+          post({ type: 'context', projects: space.projects.map((p) => p.path), projectPath: space.projects.find((p) => p.id === projectId)?.path ?? space.projects[0]?.path ?? '', theme: lookOf(space.id).theme, backgrounds: lookOf(space.id).backgrounds, sidebarOff: useApp.getState().sidebarOff === true, locale: localStorage.getItem('henia.locale') });
+          lastLook = lookKey();
           post({ type: 'update', view: useUpdates.getState().view });
           void history();
         }).catch((e) => { if (live && !failed) fail(e); });
@@ -197,8 +202,14 @@ export function SpaceRuntime({ space }: { space: Space }) {
         if (!remoteClient && (data.channel === 'stable' || data.channel === 'beta') && typeof data.auto === 'boolean') useUpdates.getState().setSettings(data.channel, data.auto);
         return;
       }
+      // The page's own theme button: it changes the look of the space on screen, which is this one.
       if (data.type === 'theme' && (data.theme === 'dark' || data.theme === 'light')) {
-        useApp.getState().setTheme(data.theme);
+        if (useSpaces.getState().activeId === space.id) useApp.getState().setTheme(data.theme);
+        return;
+      }
+      // The page folds its own session list (its shortcut): the shell keeps the one shared value.
+      if (data.type === 'sidebar' && typeof data.off === 'boolean') {
+        if (useApp.getState().sidebarOff !== data.off) useApp.getState().setSidebarOff(data.off);
         return;
       }
       if (data.type === 'project') {
@@ -275,10 +286,24 @@ export function SpaceRuntime({ space }: { space: Space }) {
     const visible = () => { if (document.visibilityState === 'visible') void history(); };
     document.addEventListener('visibilitychange', visible);
     const updates = useUpdates.subscribe((s) => post({ type: 'update', view: s.view }));
-    const appearance = useApp.subscribe((state, previous) => { if (state.theme !== previous.theme) post({ type: 'theme', theme: state.theme }); });
+    // The page follows the look this space has: the shared one, or its own when spaces are told apart.
+    const postLook = () => {
+      const key = lookKey();
+      if (key !== lastLook) {
+        lastLook = key;
+        const look = lookOf(space.id);
+        post({ type: 'background', backgrounds: look.backgrounds });
+        post({ type: 'theme', theme: look.theme });
+      }
+      paintFrames();
+    };
+    const appearance = [useApp.subscribe((state, previous) => {
+      postLook();
+      if (state.sidebarOff !== previous.sidebarOff) post({ type: 'sidebar', off: state.sidebarOff });
+    }), useAppearance.subscribe(postLook), useBackground.subscribe(postLook)];
     addEventListener('message', receive);
     return () => {
-      live = false; clearInterval(timer); updates(); appearance();
+      live = false; clearInterval(timer); updates(); appearance.forEach((stop) => stop());
       removeEventListener('offline', noNetwork);
       document.removeEventListener('visibilitychange', visible);
       clearWaiting(); clearDeadline();
@@ -307,6 +332,6 @@ export function SpaceRuntime({ space }: { space: Space }) {
       </div>
     </section>}
     {ready && connected && !error && historyError && <details className="space-runtime-history island"><summary>{t('space.historyUnavailable')}</summary><p className="xs mono">{historyError}</p></details>}
-    <iframe ref={frame} title={space.name} src={url.href} hidden={!ready || !!error} />
+    <iframe ref={frame} data-space={space.id} title={space.name} src={url.href} hidden={!ready || !!error} />
   </main>;
 }

@@ -43,3 +43,34 @@ it('keeps office UI state separate from local state and other office connections
   a.clear();
   expect(a.length).toBe(0); expect(b.getItem('henia.projects')).toBe('beta'); expect(backing.getItem('henia.projects')).toBe('local');
 });
+
+it('keeps the fold of the session list in step between the shell and the Office page', async () => {
+  vi.resetModules();
+  const listeners = new Set<(event: unknown) => void>();
+  const host = { postMessage: vi.fn() };
+  const space = '0123456789abcdef0123456789abcdef', channel = '01234567-0123-0123-0123-012345678901';
+  vi.stubGlobal('window', { parent: host }); vi.stubGlobal('parent', host);
+  vi.stubGlobal('location', { origin: 'https://fixture.test', search: `?space=${space}&channel=${channel}` });
+  vi.stubGlobal('addEventListener', (_: string, listener: (event: unknown) => void) => listeners.add(listener));
+  vi.stubGlobal('removeEventListener', (_: string, listener: (event: unknown) => void) => listeners.delete(listener));
+  const { syncSpaceSidebar } = await import('./spaceClient');
+  let off = false;
+  const watchers = new Set<(value: boolean) => void>();
+  const store = {
+    get: () => off,
+    set: (value: boolean) => { off = value; watchers.forEach((w) => w(value)); },
+    subscribe: (w: (value: boolean) => void) => { watchers.add(w); return () => watchers.delete(w); },
+  };
+  const stop = syncSpaceSidebar(store)!;
+  const fromShell = (value: boolean) => { for (const l of [...listeners]) l({ source: host, origin: 'https://fixture.test', data: { h: 'henia.space.v1', space_id: space, channel, type: 'sidebar', off: value } }); };
+  fromShell(true);
+  expect(off).toBe(true);
+  expect(host.postMessage).not.toHaveBeenCalled();
+  store.set(false);
+  expect(host.postMessage.mock.calls.at(-1)![0]).toMatchObject({ type: 'sidebar', off: false });
+  host.postMessage.mockClear();
+  store.set(false);
+  expect(host.postMessage).not.toHaveBeenCalled();
+  stop();
+  expect(watchers.size).toBe(0);
+});

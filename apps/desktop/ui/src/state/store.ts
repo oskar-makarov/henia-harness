@@ -3,6 +3,7 @@ import type { ConnectionState, DeletePreview, Event, LimitSettings, ModelInfo, N
 import { remoteClient, transport } from '../transport';
 import { spaceClient, tellSpaceHost, useSpaceHistory } from '../lib/spaceClient';
 import { applyTheme } from '../lib/theme';
+import { effectiveScope, lookOf, saveTheme } from '../lib/appearance';
 import { confirmPresence } from '../remote/presence';
 import { setLocale, t, type LocaleSetting } from '../i18n';
 import type { LocalEvent } from './view';
@@ -140,6 +141,8 @@ interface AppState {
   setView(view: View): void;
   toggleTheme(): void;
   setTheme(theme: Theme, fromHost?: boolean): void;
+  /** The look of the space on screen: its theme and background, after the space or the shared setting changed. */
+  syncLook(): void;
   setPanel(open: boolean, tab?: PanelTab, file?: string): void;
   send(text: string): Promise<boolean>;
   stop(): void;
@@ -149,6 +152,10 @@ interface AppState {
   /** Loads a session's history without opening it: a subagent's own feed. */
   loadSession(id: string): void;
   setModel(providerId: string, model: string): void;
+  /** The session whose engine is being changed, and which selector asked (`model` for the model). */
+  engineBusy: Record<string, string>;
+  /** Runs one change of the engine of the open session. A second one meanwhile is ignored; a failure ends it with a message. */
+  changeEngine(selector: string, request: (sessionId: string) => Promise<unknown>): Promise<void>;
   setMode(mode: PermissionMode): void;
   loadProviders(): Promise<void>;
   /** The provider's models as the core keeps them; `refresh` asks the provider again. */
@@ -771,9 +778,15 @@ export const useApp = create<AppState>((set, get) => {
       if (fromHost) applyTheme(theme);
       if (theme === get().theme) return;
       if (!fromHost) applyTheme(theme, !!spaceClient);
-      write(THEME_KEY, theme);
+      saveTheme(spaceClient ? null : effectiveScope(), theme);
       set({ theme });
       if (spaceClient && !fromHost) tellSpaceHost('theme', { theme });
+    },
+    syncLook() {
+      if (spaceClient) return;
+      const { theme } = lookOf(effectiveScope());
+      applyTheme(theme);
+      if (theme !== get().theme) set({ theme });
     },
 
     setPanel(panelOpen, panelTab, file) {
@@ -828,8 +841,20 @@ export const useApp = create<AppState>((set, get) => {
       }
     },
     setModel(provider_id, model) {
+      void get().changeEngine('model', (id) => transport.request({ type: 'SetModel', session_id: id, provider_id, model }));
+    },
+    engineBusy: {},
+    async changeEngine(selector, request) {
       const id = active();
-      if (id) void call(() => transport.request({ type: 'SetModel', session_id: id, provider_id, model }));
+      if (!id || get().engineBusy[id]) return;
+      set((st) => ({ engineBusy: { ...st.engineBusy, [id]: selector } }));
+      try {
+        await request(id);
+      } catch (error) {
+        get().fail(error);
+      } finally {
+        set((st) => { const rest = { ...st.engineBusy }; delete rest[id]; return { engineBusy: rest }; });
+      }
     },
     setMode(mode) {
       const id = active();

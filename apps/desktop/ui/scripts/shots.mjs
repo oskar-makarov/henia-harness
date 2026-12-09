@@ -120,6 +120,7 @@ const SHOTS = [
   { name: 'f5-mode-menu', session: 'demo-7', steps: [{ wait: '.comp-bar .pill-select' }, { click: '.comp-bar .pill-select', nth: 1 }, { wait: '.pick .mi' }, { sleep: 300 }], full: true },
   { name: 'f6-codex-session-context', session: 'demo-16', steps: [{ wait: '.spend-chip' }, { hover: '.spend-chip' }, { wait: '.tip.float' }, { sleep: 200 }], full: true },
   { name: 'f7-agent-options-search', session: 'demo-8', steps: [{ wait: '.comp textarea' }, { click: '.side .btn-secondary.btn-icon' }, { wait: '.pop-menu .mi:nth-of-type(2)' }, { click: '.pop-menu .mi', nth: 1 }, { wait: '.engine-chip' }, { click: '.comp-bar [aria-label="Agent"]' }, { wait: '.pick-q' }, { fill: '.pick-q', text: 'review' }, { sleep: 300 }], full: true },
+  { name: 'f7c-engine-switching', session: 'demo-8', params: { slowengine: '1' }, steps: [{ wait: '.comp textarea' }, { click: '.side .btn-secondary.btn-icon' }, { wait: '.pop-menu .mi:nth-of-type(2)' }, { click: '.pop-menu .mi', nth: 1 }, { wait: '.engine-chip' }, { click: '.comp-opts [aria-label="Model"]' }, { wait: '.pick .mi' }, { click: '.pick .mi', nth: 1 }, { wait: '.comp-opts .spin' }, { sleep: 400 }], full: true, narrow: true },
   { name: 'f7b-agent-options-list', session: 'demo-8', steps: [{ wait: '.comp textarea' }, { click: '.side .btn-secondary.btn-icon' }, { wait: '.pop-menu .mi:nth-of-type(2)' }, { click: '.pop-menu .mi', nth: 1 }, { wait: '.engine-chip' }, { click: '.comp-bar [aria-label="Agent"]' }, { wait: '.pick .mi' }, { sleep: 300 }], full: true },
   { name: 'f8-turn-tooltip', session: 'demo-7', steps: [{ wait: '.turn-info' }, { hover: '.turn-info' }, { wait: '.tip.rich' }, { sleep: 200 }], full: true, narrow: true },
   { name: 'f9-tool-no-output', session: 'demo-19', steps: [{ wait: '.tool' }, { scroll: '.tool' }, { sleep: 300 }], full: true },
@@ -149,6 +150,8 @@ const SHOTS = [
   { name: '51-settings-system-prompt', session: 'demo-1', view: 'prompt', steps: [{ wait: '.pe-blk' }] },
   { name: '52-settings-general', view: 'general', steps: [{ wait: '.set-page .glist' }, { sleep: 500 }] },
   { name: '52c-settings-appearance', view: 'appearance', steps: [{ wait: '.bg-grid' }, { sleep: 300 }], full: true, narrow: true },
+  { name: '52d-settings-appearance-spaces', view: 'appearance', params: { spaces: '1' }, steps: [{ wait: '.bg-grid' }, { sleep: 300 }], full: true, narrow: true },
+  { name: '52e-settings-appearance-per-space', view: 'appearance', params: { spaces: '1' }, steps: [{ wait: '.glist .gi .sw-t' }, { sleep: 800 }, { click: '.glist .gi .sw-t' }, { sleep: 600 }], full: true, narrow: true },
   { name: '52b-settings-search', view: 'general', steps: [{ wait: '.set-search .pick-q' }, { fill: '.set-search .pick-q', text: 'se' }, { sleep: 300 }] },
   { name: '53-update-ready-sidebar', session: 'demo-1', params: { update: 'ready' }, size: { width: 1920, height: 1080 }, steps: [{ wait: '.nav-update' }] },
   { name: '53d-update-downloading-sidebar', session: 'demo-8', params: { update: 'downloading' }, full: true, narrow: true, steps: [{ wait: '.nav-update .num' }] },
@@ -406,7 +409,7 @@ const setup = (theme, storage, workspace) => `(() => {
     static now() { return ${FROZEN} + (performance.now() - start); }
   }
   globalThis.Date = FrozenDate;
-  try { localStorage.setItem('henia.theme', JSON.stringify('${theme}')); ${BG ? `localStorage.setItem('henia.bg.${theme}', JSON.stringify('${BG}'));` : ''} localStorage.removeItem('henia.setup'); localStorage.removeItem('henia.workspace.main'); localStorage.removeItem('henia.sidebarOff'); ${workspace ? `localStorage.setItem('henia.workspace.main', ${JSON.stringify(JSON.stringify(workspace))});` : ''} localStorage.removeItem('henia.support.contact'); localStorage.setItem('henia.uiScale', '${SCALE}'); ${storage ? `localStorage.setItem('henia.setup', ${JSON.stringify(JSON.stringify(storage))});` : ''} } catch {}
+  try { localStorage.setItem('henia.theme', JSON.stringify('${theme}')); ${BG ? `localStorage.setItem('henia.bg.${theme}', JSON.stringify('${BG}'));` : ''} localStorage.removeItem('henia.setup'); localStorage.removeItem('henia.appearance.sync'); localStorage.removeItem('henia.workspace.main'); localStorage.removeItem('henia.sidebarOff'); ${workspace ? `localStorage.setItem('henia.workspace.main', ${JSON.stringify(JSON.stringify(workspace))});` : ''} localStorage.removeItem('henia.support.contact'); localStorage.setItem('henia.uiScale', '${SCALE}'); ${storage ? `localStorage.setItem('henia.setup', ${JSON.stringify(JSON.stringify(storage))});` : ''} } catch {}
   document.addEventListener('DOMContentLoaded', () => {
     const s = document.createElement('style');
     s.textContent = '*,*::before,*::after{animation-duration:0s!important;animation-iteration-count:1!important;transition:none!important;caret-color:transparent!important}';

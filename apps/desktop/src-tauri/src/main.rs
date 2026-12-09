@@ -301,6 +301,12 @@ fn main() {
             }
             // The window opens at the place it had last time, shown by the UI.
             let window = builder.build()?;
+            // Maximized, the frameless window leaves a pixel outside its page, white until
+            // painted; the UI sets the color of its theme with `set_window_color`.
+            #[cfg(windows)]
+            if let Ok(hwnd) = window.hwnd() {
+                henia_winframe::install(hwnd.0 as isize, 9, 11, 8);
+            }
             let file = bounds_file(&data.path);
             restore_bounds(&window, &file);
             let handle = app.handle().clone();

@@ -37,6 +37,7 @@ import { EngineOverlays } from './components/Money';
 import { installExport } from './lib/exportCommands';
 import { exportSession } from './lib/exportCommands';
 import { installQuickHost } from './quick/host';
+import { setScope, useAppearance } from './lib/appearance';
 import { percent, scaleKey, setScale, stepScale, useScale } from './lib/scale';
 import { newTerminal } from './lib/terminals';
 import { explorerAvailable } from './lib/explorer';
@@ -54,7 +55,7 @@ import { isStopShortcut } from './lib/stopShortcut';
 import { localControlsAvailable, panelTabAvailable } from './lib/availability';
 import { SpaceSetup, SpaceDialogs, SpaceSwitcher } from './components/Spaces';
 import { useSpaces } from './state/spaces';
-import { spaceClient } from './lib/spaceClient';
+import { spaceClient, syncSpaceSidebar } from './lib/spaceClient';
 import { SpaceRuntime } from './components/SpaceRuntime';
 
 installBuiltins();
@@ -343,6 +344,9 @@ export function App() {
     const views = useApp.subscribe((next) => { if (next.view === 'session' || next.view === 'welcome') setHostSettings(false); });
     return () => { spaces(); views(); };
   }, []);
+  const shared = useAppearance((s) => s.sync);
+  // The window wears the look of the space on screen (the shared one unless spaces are told apart).
+  useEffect(() => { setScope(spaceId); useApp.getState().syncLook(); }, [spaceId, shared]);
   const theme = useApp((s) => s.theme);
   const panelOpen = useApp((s) => !!s.activeId && panelTabAvailable(s.panelTab) && s.panelOpen);
   const panelWidth = useApp((s) => s.panelWidth);
@@ -353,9 +357,19 @@ export function App() {
   const mobileList = useApp((s) => s.mobileList);
   const sidebarOff = useApp((s) => s.sidebarOff);
   const [peek, setPeek] = useState(false);
-  // The list can be folded only where it is there: in a session, outside the other spaces.
+  // The list can be folded wherever there is one: in a session of this device, and in an Office
+  // space, where the list belongs to the page in the frame and the shell only keeps the shared value.
+  const foldable = (view === 'session' && !spaceId) || (fullOffice && !showHostSettings);
+  const foldableNow = useRef(foldable);
+  useEffect(() => { foldableNow.current = foldable; }, [foldable]);
   const folded = view === 'session' && !spaceId && sidebarOff;
   useUsageData(theme);
+  // Inside an Office frame the fold is the shell's value, kept in step both ways.
+  useEffect(() => syncSpaceSidebar({
+    get: () => useApp.getState().sidebarOff,
+    set: (off) => useApp.getState().setSidebarOff(off),
+    subscribe: (listener) => useApp.subscribe((state, before) => { if (state.sidebarOff !== before.sidebarOff) listener(state.sidebarOff); }),
+  }), []);
 
   useEffect(() => {
     if (!remoteClient || spaceClient) return;
@@ -401,17 +415,17 @@ export function App() {
         else stepScale(zoom);
         return;
       }
-      if (useSpaces.getState().activeId) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyB') {
         const target = e.target instanceof Element ? e.target : null;
         const state = useApp.getState();
         // The terminal and embedded pages keep Ctrl+B for themselves.
-        if (state.view === 'session' && !target?.closest('.xterm, .bp-frame, .space-browser, [role="dialog"]')) {
+        if (foldableNow.current && !target?.closest('.xterm, .bp-frame, .space-browser, [role="dialog"]')) {
           e.preventDefault();
           state.setSidebarOff(!state.sidebarOff);
         }
         return;
       }
+      if (useSpaces.getState().activeId) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyE' && explorerAvailable) {
         e.preventDefault();
         useApp.getState().setPanel(true, 'files');
@@ -439,18 +453,12 @@ export function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  useEffect(() => {
-    // The window's own one-pixel frame takes the page background of the theme.
-    const rgb = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number);
-    if (rgb && rgb.length >= 3) void shell?.windowColor(rgb[0], rgb[1], rgb[2]).catch(() => {});
-  }, [theme]);
-
   return (
     // A new language draws every string again: the whole tree gets a new key.
     <div className={cx('win nest', remoteClient && 'remote', spaceClient && 'space-embedded')} key={localeVersion}>
       {/* The title bar of the window: drags it, double click maximizes. */}
       <header className={cx('win-bar', isMac && isDesktop && 'mac')} data-tauri-drag-region>
-        {view === 'session' && !spaceId && <SidebarToggle />}
+        {foldable && <SidebarToggle />}
         <Mark />
         <span className="med t1">{t('app.name')}</span>
         {spaceId ? <><span className="t3">/</span><span>{spaceName}</span></> : <>

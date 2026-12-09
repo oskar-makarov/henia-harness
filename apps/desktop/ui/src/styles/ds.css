@@ -51,6 +51,7 @@ kbd{font:var(--weight-medium) var(--text-2xs)/1 var(--font-sans);padding:var(--s
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   .spin,.st.run::before{border-style:dotted;border-right-color:currentColor}
   .sheen{color:var(--color-text-secondary);background:none}
+  .skel{background:var(--color-hover)}
   .bar-p.ind i{inset-inline-start:30%}
 }
 
@@ -252,6 +253,8 @@ textarea.input{height:auto;padding:var(--space-2) var(--space-3);line-height:var
 .reins i:nth-child(2){animation-delay:var(--duration-fast)}
 .reins i:nth-child(3){animation-delay:var(--duration-slow)}
 .caret{display:inline-block;width:var(--space-1-5);height:1.05em;vertical-align:-0.16em;margin-inline-start:var(--border-width);background:var(--color-accent);animation:blink var(--duration-pulse) steps(1) infinite}
+.skel{display:inline-block;flex:none;pointer-events:none;border-radius:var(--rin);background:linear-gradient(90deg,var(--color-hover) 35%,var(--color-surface-3) 50%,var(--color-hover) 65%);background-size:240% 100%;animation:sheen var(--duration-sweep) linear infinite}
+.pill-select.skel{width:calc(var(--space-16) + var(--space-6))}
 .sheen{background:linear-gradient(90deg,var(--color-text-tertiary) 35%,var(--color-text-primary) 50%,var(--color-text-tertiary) 65%);background-size:240% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sheen var(--duration-sweep) linear infinite}
 .ring{width:var(--size-icon);height:var(--size-icon);transform:rotate(-90deg);flex:none}
 .ring circle{fill:none;stroke-width:2.2}

@@ -59,6 +59,7 @@ export function ModelMenu({ onPick, trigger }: { onPick?: (providerId: string, m
   const current = useActive((s) => s.summary.model);
   const providerId = useActive((s) => s.summary.provider_id);
   const provider = providers.find((p) => p.id === providerId);
+  const busy = useApp((s) => !!s.activeId && !!s.engineBusy[s.activeId]);
 
   // The list of the session's provider is fetched once, when first needed.
   useEffect(() => {
@@ -87,8 +88,8 @@ export function ModelMenu({ onPick, trigger }: { onPick?: (providerId: string, m
       trigger={
         trigger ??
         ((p) => (
-          <button type="button" className="pill-select" {...p}>
-            <Icon name="cpu" />{provider && <span className="t3">{provider.name}</span>}<span className="trunc">{current ?? t('model.choose')}</span><Icon name="down" />
+          <button type="button" className="pill-select" aria-busy={busy} {...p} disabled={busy} data-tip={busy ? t('engine.switching') : undefined}>
+            <Icon name="cpu" />{provider && <span className="t3">{provider.name}</span>}<span className="trunc">{current ?? t('model.choose')}</span>{busy ? <span className="spin" role="status" aria-label={t('engine.switching')} /> : <Icon name="down" />}
           </button>
         ))
       }
@@ -114,8 +115,9 @@ export function ModelMenu({ onPick, trigger }: { onPick?: (providerId: string, m
     reports them. Its own mode is left out: Henia's mode below sets it. */
 function AgentOptions() {
   const sessionId = useApp((s) => s.activeId);
-  const fail = useApp((s) => s.fail);
+  const changeEngine = useApp((s) => s.changeEngine);
   const engine = useActive((s) => s.summary.engine);
+  const busy = useApp((s) => (s.activeId ? s.engineBusy[s.activeId] : undefined));
   if (!engine || !sessionId) return null;
   const name = engine.agent_name ?? engine.agent_id ?? '';
   // A phone may set only the model and reasoning options; the core refuses the rest.
@@ -126,17 +128,17 @@ function AgentOptions() {
       {engine.agent_picks_model && !engine.options.some((o) => o.category === 'model') && (
         <span className="pill-select static" data-tip={t('agent.picksModel', { agent: name })}><Icon name="cpu" /><span className="trunc">{t('agent.modelByAgent')}</span></span>
       )}
-      {options.map((o) => (
+      {options.map((o) => busy && busy !== o.id ? <span key={o.id} className="pill-select skel" aria-hidden="true" /> : (
         <PickMenu
           key={o.id}
           title={o.name}
           items={o.values.map((v) => ({ id: v.value, label: v.name, note: v.description, selected: v.value === o.current }))}
-          onPick={(v) => void transport.request({ type: 'SetAgentOption', session_id: sessionId, option_id: o.id, value: v.id }).catch(fail)}
+          onPick={(v) => void changeEngine(o.id, (id) => transport.request({ type: 'SetAgentOption', session_id: id, option_id: o.id, value: v.id }))}
           trigger={(p) => (
-            <button type="button" className="pill-select" aria-label={o.name} data-tip={o.name} {...p}>
+            <button type="button" className="pill-select" aria-label={o.name} aria-busy={busy === o.id} data-tip={busy === o.id ? t('engine.switching') : o.name} {...p} disabled={busy === o.id}>
               <Icon name={o.category === 'model' ? 'cpu' : 'sliders'} />
               <span className="trunc">{o.values.find((v) => v.value === o.current)?.name ?? o.current}</span>
-              <Icon name="down" />
+              {busy === o.id ? <span className="spin" role="status" aria-label={t('engine.switching')} /> : <Icon name="down" />}
             </button>
           )}
         />

@@ -100,7 +100,7 @@ html[data-theme-changing],html[data-theme-changing] *,html[data-theme-changing] 
 .jump:active{transform:scale(var(--press-scale))}
 .jump:focus-visible{outline:none;box-shadow:var(--shadow-focus),var(--shadow-float)}
 .message-nav{position:absolute;inset-inline-end:8px;top:max(64px,calc(var(--size-head) + var(--offline-h,0px)));bottom:calc(var(--composer-h) + var(--space-4));width:28px;display:flex;align-items:center;z-index:2;pointer-events:none}
-.main:has(.message-nav) .feed{padding-inline-end:36px}
+.main:has(.message-nav) .feed{padding-inline:calc(var(--space-4) + 36px - var(--space-3)) 36px}
 .message-nav-list{display:flex;flex-direction:column;max-height:100%;width:100%;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;pointer-events:auto}
 .message-nav-list::-webkit-scrollbar{display:none}
 .message-nav-list button{display:grid;place-items:center;flex:none;width:28px;height:24px;padding:0;border:0;background:none;cursor:pointer}
@@ -1617,7 +1617,7 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 .video-card { padding: var(--space-3); gap: var(--space-2); }
 .video-card video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius-control); }
 /* The dialog column keeps its side of the message navigator; a floating context panel is not under the drop hint */
-.main:has(.message-nav) .comp-wrap{inset-inline-end:calc(36px + var(--space-1) + var(--size-scrollbar))}
+.main:has(.message-nav) .comp-wrap{inset-inline-start:calc(var(--space-4) + 36px - var(--space-3));inset-inline-end:calc(36px + var(--space-1) + var(--size-scrollbar))}
 @media (max-width:1279px){.win-body:has(.rp) .drop-hint{padding-inline-end:calc(var(--rp-w,var(--size-panel)) + var(--pad))}}
 @media (max-width:640px){.win-body:has(.rp) .drop-hint{padding-inline-end:0}}
 

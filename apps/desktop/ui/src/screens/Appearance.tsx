@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import { useApp } from '../state/store';
+import { useSpaces } from '../state/spaces';
 import { t, type Key } from '../i18n';
 import { remoteClient } from '../transport';
 import { spaceClient } from '../lib/spaceClient';
 import { isMac } from '../components/WindowControls';
-import { Choice } from '../components/rows';
+import { Choice, Toggle } from '../components/rows';
 import { backgroundsFor, DEFAULT_BG, type Theme } from '../lib/backgrounds';
-import { setBackground, useBackground } from '../lib/appearance';
+import { effectiveScope, lookOf, saveTheme, setBackground, setSync, useAppearance, useBackground } from '../lib/appearance';
 import { percent, SCALES, setScale, useScale } from '../lib/scale';
 import { cx } from '../lib/format';
 import { Page } from './Settings';
@@ -28,10 +30,10 @@ function ScaleRow() {
 }
 
 /** A small window in the palette of one preset: the tokens come from the preset itself, so it cannot drift from the real thing. */
-function Tile({ theme, id, on }: { theme: Theme; id: string; on: boolean }) {
+function Tile({ theme, id, on, scope }: { theme: Theme; id: string; on: boolean; scope: string | null }) {
   const name = t(`appearance.bg.${id}` as Key);
   return (
-    <button type="button" role="radio" aria-checked={on} aria-label={name} title={name} className={cx('bgt', on && 'on')} onClick={() => setBackground(theme, id)}>
+    <button type="button" role="radio" aria-checked={on} aria-label={name} title={name} className={cx('bgt', on && 'on')} onClick={() => setBackground(theme, id, scope)}>
       <span className="bgt-frame">
         <span className="bgt-view" aria-hidden="true" data-theme={theme} data-bg={id === DEFAULT_BG ? undefined : id}>
           <i className="bgt-side" />
@@ -48,27 +50,67 @@ function Tile({ theme, id, on }: { theme: Theme; id: string; on: boolean }) {
   );
 }
 
-/** The tiles of the backgrounds the open theme offers; a page in an Office frame has no background of its own. */
-function BackgroundPicker() {
-  const theme = useApp((s) => s.theme);
-  const chosen = useBackground((s) => s[theme]);
+/** The tiles of the backgrounds the open theme offers, for the space being set. */
+function BackgroundPicker({ scope, theme, chosen }: { scope: string | null; theme: Theme; chosen: string }) {
   return (
     <>
       <div className="caps glist-h">{t('appearance.background')}</div>
       <div className="glist nest bg-grid" role="radiogroup" aria-label={t('appearance.background')}>
-        {backgroundsFor(theme).map((id) => <Tile key={`${theme}-${id}`} theme={theme} id={id} on={id === chosen} />)}
+        {backgroundsFor(theme).map((id) => <Tile key={`${theme}-${id}`} theme={theme} id={id} on={id === chosen} scope={scope} />)}
       </div>
       <p className="xs t3 glist-note">{t('appearance.backgroundNote')}</p>
     </>
   );
 }
 
+/** One look for every space, or a look for each: then the space being set is picked here. */
+function SpacesRows({ scope, pick }: { scope: string | null; pick: (id: string | null) => void }) {
+  const profiles = useSpaces((s) => s.profiles);
+  const shared = useAppearance((s) => s.sync);
+  return (
+    <>
+      <div className="caps glist-h first">{t('appearance.spaces')}</div>
+      <div className="glist nest">
+        <Toggle icon="globe" cat="k-sky" label={t('appearance.sync')} note={t('appearance.syncNote')} on={shared} onChange={(on) => setSync(on, profiles.map((p) => p.id))} />
+        {!shared && (
+          <Choice<string>
+            icon={scope ? 'globe' : 'monitor'}
+            cat="k-acc"
+            label={t('appearance.space')}
+            value={scope ?? ''}
+            options={[{ id: '', label: t('space.local') }, ...profiles.map((p) => ({ id: p.id, label: p.name }))]}
+            onChange={(v) => pick(v || null)}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
 /** Theme, text size and the background, which recolours the panels, borders and highlights with it. */
 export function Appearance() {
-  const theme = useApp((s) => s.theme);
+  const profiles = useSpaces((s) => s.profiles);
+  const active = useSpaces((s) => s.activeId);
+  const shared = useAppearance((s) => s.sync);
+  // The space being set; it starts as the one on screen. Changes below re-read the look.
+  const [picked, setPicked] = useState<string | null | undefined>();
+  useAppearance((s) => s.looks);
+  useAppearance((s) => s.localTheme);
+  useBackground();
+  const spaces = !spaceClient && profiles.length > 0;
+  const wanted = picked === undefined ? active : picked;
+  const scope = shared || !wanted || !profiles.some((p) => p.id === wanted) ? null : wanted;
+  const look = lookOf(scope);
+  const theme = look.theme;
+  const setTheme = (next: Theme) => {
+    if (next === theme) return;
+    if (scope === effectiveScope()) useApp.getState().setTheme(next);
+    else saveTheme(scope, next);
+  };
   return (
     <Page title="appearance.title" note="appearance.note">
-      <div className="caps glist-h first">{t('appearance.display')}</div>
+      {spaces && <SpacesRows scope={scope} pick={setPicked} />}
+      <div className={cx('caps glist-h', !spaces && 'first')}>{t('appearance.display')}</div>
       <div className="glist nest">
         <Choice<Theme>
           icon={theme === 'dark' ? 'moon' : 'sun'}
@@ -76,11 +118,11 @@ export function Appearance() {
           label={t('setup.theme')}
           value={theme}
           options={[{ id: 'light', label: t('setup.light') }, { id: 'dark', label: t('setup.dark') }]}
-          onChange={(v) => v !== theme && useApp.getState().toggleTheme()}
+          onChange={setTheme}
         />
         <ScaleRow />
       </div>
-      {!spaceClient && <BackgroundPicker />}
+      {!spaceClient && <BackgroundPicker scope={scope} theme={theme} chosen={look.background} />}
     </Page>
   );
 }

@@ -39,5 +39,8 @@ tauri-plugin-global-shortcut = "2"
 whisper-rs = { version = "0.16", default-features = false, optional = true }
 portable-pty = "0.9"
 
+[target.'cfg(windows)'.dependencies]
+henia-winframe = { path = "../../../crates/henia-winframe" }
+
 [lints]
 workspace = true

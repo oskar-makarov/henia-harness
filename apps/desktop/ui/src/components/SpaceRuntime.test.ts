@@ -43,7 +43,7 @@ vi.mock('react', async (original) => ({
     });
   },
 }));
-vi.mock('../transport', () => ({ remoteClient: false, transport: {
+vi.mock('../transport', () => ({ remoteClient: false, isDesktop: false, transport: {
   request: (command: Command) => h.request(command),
   subscribe: (listener: typeof h.event) => { h.event = listener; return () => { h.event = null; }; },
   onState: (listener: typeof h.state) => { h.state = listener; return () => { h.state = null; }; },

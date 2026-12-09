@@ -22,6 +22,7 @@ import type {
 } from '../protocol/types';
 import { expectAnswer, type Answer } from '../protocol/types';
 import type { ScopeBreach } from '@protocol/ScopeBreach';
+import type { Space } from '@protocol/Space';
 import type { HookEvent } from '@protocol/HookEvent';
 import type { TaskScope } from '@protocol/TaskScope';
 import { defaultPrefix } from '../protocol/tools';
@@ -152,6 +153,12 @@ const message = (id: string, role: Message['role'], text: string, reasoning = ''
 });
 
 /** One running turn: emits events with a realistic tempo and can be stopped. */
+/** Two Office spaces for the pictures: the page opens with `?spaces`. */
+const DEMO_SPACES: Space[] = ['Atlas Office', 'Nord Office'].map((name, i) => ({
+  id: `0123456789abcdef0123456789abcde${i}`, name, adapter: 'web_platform', url: `https://office${i}.example.test`, runtime_url: null,
+  projects: [{ id: `p${i}`, name, repo: null, path: `/${name}` }], engines: [], connected: true, error: null, policy: {} as Space['policy'],
+}));
+
 export class Ctx {
   stopped = false;
   private cancels = new Set<() => void>();
@@ -859,7 +866,7 @@ export class MockTransport implements Transport {
       case 'OpenExternalSession':
         throw new Error('External conversation import requires a CLI runtime.');
       case 'ListSpaces':
-        return { type: 'Spaces', spaces: [] };
+        return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : [] };
       case 'ConnectSpaceRuntime':
       case 'SpaceFiles':
       case 'OpenSpaceRuntime':
@@ -1713,6 +1720,8 @@ export class MockTransport implements Transport {
         throw new Error(`The demo does not play ${cmd.type}.`);
 
       case 'SetAgentOption': {
+        // ?slowengine: the agent takes its time, so the state of switching can be looked at.
+        if (new URLSearchParams(globalThis.location?.search ?? '').has('slowengine')) await new Promise((resolve) => setTimeout(resolve, 120_000));
         const options = s!.info.engine.options.map((o) => (o.id === cmd.option_id ? { ...o, current: cmd.value } : o));
         if (!options.some((o) => o.id === cmd.option_id)) throw new Error('The agent has no such option.');
         const model = options.find((o) => o.category === 'model')?.current ?? s!.info.model;
