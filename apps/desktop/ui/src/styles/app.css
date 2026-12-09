@@ -87,9 +87,10 @@ html[data-theme-changing],html[data-theme-changing] *,html[data-theme-changing] 
 .side-empty{border:0;margin-top:var(--space-4)}
 
 /* ---------- Feed ---------- */
-/* Each item is its own box, so off-screen items skip layout and paint.
+/* No content-visibility here: items above the viewport get their real height only when they
+   render, and scroll anchoring then pushes a feed scrolled up from its end back down.
    The padding leaves room for ring shadows, the negative margin gives it back. */
-.fi{display:flex;flex-direction:column;gap:var(--space-4);padding:var(--ring-width);margin:calc(-1 * var(--ring-width));content-visibility:auto;contain-intrinsic-size:auto calc(var(--size-touch) * 3)}
+.fi{display:flex;flex-direction:column;gap:var(--space-4);padding:var(--ring-width);margin:calc(-1 * var(--ring-width))}
 .feed:focus{outline:none}
 .feed-history-loading{display:flex;align-items:center;justify-content:center;gap:var(--space-2);padding:var(--space-3);color:var(--color-text-secondary)}
 .msg-u{white-space:pre-wrap;overflow-wrap:anywhere}
