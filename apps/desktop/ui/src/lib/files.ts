@@ -98,7 +98,10 @@ export function useNearViewport(foreground = false) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (foreground || !node) return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: '256px' });
+    // The margin counts only against an explicit root: with the page as root a picture in a
+    // scrolling feed loads once it is actually in view, grows from its placeholder at the edge,
+    // and the browser's scroll anchoring then pushes a feed that is scrolled up back down.
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { root: typeof node.closest === 'function' ? node.closest('.feed') : null, rootMargin: '1600px 0px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [node, foreground]);

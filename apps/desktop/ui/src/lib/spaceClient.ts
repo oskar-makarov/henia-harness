@@ -49,6 +49,32 @@ export function spaceFiles(project: string, path: string, read = false): Promise
     tellSpaceHost('files', { id, project, path, read });
   });
 }
+export interface SpaceEditResult { scope: number; data?: string; hash?: string; eol?: string; bom?: boolean; size?: number; files?: { name: string; is_dir: boolean }[]; truncated?: boolean; created?: boolean }
+export type SpaceEditRequest = { action: 'list' | 'read' | 'mkdir' | 'write'; path: string; data?: string; expectedHash?: string; create?: boolean };
+
+/** Manual editing of a workspace file through the desktop shell. The text and the hash go
+ * only to the shell and the bridge: they are never logged here. */
+export function spaceEdit(project: string, request: SpaceEditRequest): Promise<SpaceEditResult> {
+  if (!spaceClient) return Promise.reject(new Error('Office host is unavailable.'));
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const finish = (error?: string, value?: SpaceEditResult) => {
+      clearTimeout(timer); removeEventListener('message', receive);
+      if (error) reject(new Error(error)); else resolve(value!);
+    };
+    const receive = (event: MessageEvent) => {
+      if (!fromHost(event)) return;
+      if (event.data.type === 'closed') { finish('The Office connection was closed.'); return; }
+      if (event.data.type !== 'edit' || event.data.id !== id) return;
+      if (event.data.error) finish(String(event.data.error));
+      else if (event.data.result?.scope !== 2) finish('Update the Office Python bridge to edit files.');
+      else finish(undefined, event.data.result);
+    };
+    const timer = setTimeout(() => finish('Office files did not answer. Update Henia and the Office Python bridge.'), 30000);
+    addEventListener('message', receive);
+    tellSpaceHost('edit', { id, project, action: request.action, path: request.path, data: request.data, expected_hash: request.expectedHash, create: request.create === true });
+  });
+}
 if (spaceClient) addEventListener('message', (event) => {
   if (fromHost(event) && event.data.type === 'theme' && (event.data.theme === 'dark' || event.data.theme === 'light')) useSpaceHistory.setState({ theme: event.data.theme });
   if (fromHost(event) && event.data.type === 'sidebar' && typeof event.data.off === 'boolean') useSpaceHistory.setState({ sidebarOff: event.data.off });

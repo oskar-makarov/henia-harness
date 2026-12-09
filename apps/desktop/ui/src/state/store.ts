@@ -46,6 +46,7 @@ const DEFAULT_KEY = 'henia.defaultModel';
 const MODE_KEY = 'henia.defaultMode';
 /** Whether the session list on the left is folded away; a layout choice, kept apart from the restored workspace. */
 const SIDEBAR_KEY = 'henia.sidebarOff';
+const SIDEBAR_WIDTH_KEY = 'henia.sidebarWidth';
 /** How long a delivered message stays on the composer as delivered. */
 const DELIVERED_MS = 1800;
 const NARROW = '(max-width: 1279px)';
@@ -114,6 +115,9 @@ interface AppState {
   /** The session list is folded away completely; it slides over the session while the pointer is at the left edge. */
   sidebarOff: boolean;
   setSidebarOff(off: boolean): void;
+  /** The session list's width in pixels; null keeps the default. */
+  sidebarWidth: number | null;
+  setSidebarWidth(width: number | null): void;
   /** A failed command, shown as a toast until dismissed. */
   toast: string | null;
   /** Sessions whose history is being compacted on request. */
@@ -582,6 +586,11 @@ export const useApp = create<AppState>((set, get) => {
     setPanelWidth(panelWidth) {
       set({ panelWidth });
       saveWorkspace((w) => (w.panelWidth = panelWidth));
+    },
+    sidebarWidth: (() => { const w = read<number | null>(SIDEBAR_WIDTH_KEY, null); return typeof w === 'number' && w >= 200 && w <= 1200 ? w : null; })(),
+    setSidebarWidth(sidebarWidth) {
+      set({ sidebarWidth });
+      write(SIDEBAR_WIDTH_KEY, sidebarWidth);
     },
     sidebarOff: read<boolean>(SIDEBAR_KEY, false) === true,
     setSidebarOff(sidebarOff) {

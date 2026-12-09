@@ -228,6 +228,20 @@ export function SpaceRuntime({ space }: { space: Space }) {
         ).catch((error: unknown) => { if (live) post({ type: 'files', id: data.id, error: String(error) }); });
         return;
       }
+      if (data.type === 'edit' && typeof data.id === 'string' && /^[a-f0-9-]{36}$/i.test(data.id)) {
+        const reply = (value: Record<string, unknown>) => { if (live) post({ type: 'edit', id: data.id, ...value }); };
+        if (remoteClient) { reply({ error: 'Editing files is available only in Henia on the computer.' }); return; }
+        if (!currentSpace.current.projects.some((p) => p.path === data.project) || typeof data.path !== 'string' || !['list', 'read', 'write', 'mkdir'].includes(data.action)
+          || (data.data !== undefined && typeof data.data !== 'string') || (data.expected_hash !== undefined && typeof data.expected_hash !== 'string') || typeof data.create !== 'boolean') {
+          reply({ error: 'Choose an authorized Office project.' });
+          return;
+        }
+        void transport.request({ type: 'SpaceEdit', space_id: space.id, project_path: data.project, action: data.action, path: data.path, data: data.data ?? null, expected_hash: data.expected_hash ?? null, create: data.create }).then(
+          ({ data: result }) => reply({ result: JSON.parse(result) }),
+          (error: unknown) => reply({ error: String(error) }),
+        ).catch((error: unknown) => reply({ error: String(error) }));
+        return;
+      }
       const id: unknown = data.connection_id;
       if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return;
       if (data.type === 'open' && id !== connection) {

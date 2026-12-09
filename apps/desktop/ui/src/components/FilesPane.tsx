@@ -9,11 +9,13 @@ import { t, type Key } from '../i18n';
 import { cx } from '../lib/format';
 import { documentKind, openDocument } from '../lib/documents';
 import { insertIntoComposer } from '../lib/composerBus';
-import { gitStatus, langOf, listDir, markOf, readFile, reveal, visible, type FsEntry, type FsText } from '../lib/explorer';
+import { editCreate, editMkdir, gitStatus, langOf, listDir, markOf, readFile, reveal, visible, type FsEntry, type FsText } from '../lib/explorer';
 import { useTerminals } from '../lib/terminals';
 import { useConflicts, type ConflictFolder } from '../lib/conflicts';
 import { Icon, IconButton } from './ui';
 import { spaceClient } from '../lib/spaceClient';
+import { FileEditor } from './FileEditor';
+import { isEnvFile } from '../lib/envFile';
 
 const MARK: Record<string, { key: Key; cls: string; short: string }> = {
   M: { key: 'files.mark.modified', cls: 'm-mod', short: 'M' },
@@ -26,7 +28,7 @@ const MARK: Record<string, { key: Key; cls: string; short: string }> = {
 
 type Row = { entry: FsEntry; depth: number };
 
-function Viewer({ root, path, onClose }: { root: string; path: string; onClose: () => void }) {
+function Viewer({ root, path, onClose, onEdit }: { root: string; path: string; onClose: () => void; onEdit?: () => void }) {
   const [file, setFile] = useState<{ path: string; data: FsText | null; html: string | null; error: string | null } | null>(null);
   useEffect(() => {
     let live = true;
@@ -48,6 +50,7 @@ function Viewer({ root, path, onClose }: { root: string; path: string; onClose: 
       <div className="fx-view-h">
         <Icon name="file" size="sm" />
         <span className="mono trunc grow">{path}</span>
+        {onEdit && current?.data?.text != null && <IconButton small label={t('files.edit')} icon="pencil" onClick={onEdit} />}
         <IconButton small label={t('common.close')} icon="x" onClick={onClose} />
       </div>
       {!current ? (
@@ -121,6 +124,9 @@ function FilesTree() {
   const [showHidden, setShowHidden] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  // Office only: the manual editor of a file, and the name being typed for a new file or folder.
+  const [editing, setEditing] = useState<{ path: string; isNew: boolean } | null>(null);
+  const [creating, setCreating] = useState<{ kind: 'file' | 'dir'; name: string } | null>(null);
   const tree = useRef<HTMLDivElement>(null);
   const openRef = useRef(open);
   useEffect(() => {
@@ -128,11 +134,11 @@ function FilesTree() {
   }, [open]);
 
   const load = useCallback(
-    (dir: string) => listDir(root, dir).then((list) => {
+    (dir: string) => listDir(root, dir, showHidden).then((list) => {
       setChildren((c) => ({ ...c, [dir]: list }));
       setErrors((e) => { const next = { ...e }; delete next[dir]; return next; });
     }, (error: unknown) => setErrors((e) => ({ ...e, [dir]: String(error) }))),
-    [root],
+    [root, showHidden],
   );
   const refresh = useCallback(() => {
     if (!root) return;
@@ -187,12 +193,35 @@ function FilesTree() {
   const activate = (e: FsEntry) => {
     setSelected(e.path);
     if (e.dir) toggle(e);
+    // A dotfile such as .env, or a type the viewers do not know, is read only by the editor.
+    else if (spaceClient && (e.name.startsWith('.') || isEnvFile(e.path) || documentKind(e.path) === 'unsupported')) { setViewing(null); setEditing({ path: e.path, isNew: false }); }
     else if (documentKind(e.path) !== 'text') openDocument(e.path, undefined, root);
-    else setViewing(e.path);
+    else { setEditing(null); setViewing(e.path); }
   };
   const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
   const folderOf = (e: FsEntry) => (e.dir ? e.path : parentOf(e.path));
   const joinRoot = (rel: string) => (rel ? `${root.replace(/[\\/]+$/, '')}${root.includes('\\') ? '\\' : '/'}${rel.split('/').join(root.includes('\\') ? '\\' : '/')}` : root);
+
+  const create = async () => {
+    if (!creating) return;
+    const name = creating.name.trim().replace(/^\/+|\/+$/g, '');
+    if (!name) return;
+    const base = sel ? folderOf(sel) : '';
+    const path = base ? `${base}/${name}` : name;
+    try {
+      if (creating.kind === 'dir') {
+        await editMkdir(root, path);
+        setOpen((o) => new Set(o).add(base));
+      } else {
+        await editCreate(root, path);
+        setViewing(null); setEditing({ path, isNew: true });
+      }
+      setCreating(null);
+      refresh();
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const insertRef = (e: FsEntry) => insertIntoComposer(`@${e.path}${e.dir ? '/' : ''}`);
   const terminalHere = (e: FsEntry) => {
@@ -230,7 +259,7 @@ function FilesTree() {
   const sel = rows.find((r) => r.entry.path === selected)?.entry;
 
   return (
-    <div className={cx('fx', viewing && 'with-view')}>
+    <div className={cx('fx', (viewing || editing) && 'with-view')}>
       <div className="rp-sum fx-bar">
         <span className="trunc med">{root.split(/[\\/]/).filter(Boolean).pop()}</span>
         <span className="grow" />
@@ -241,9 +270,19 @@ function FilesTree() {
             {!spaceClient && <IconButton small label={t('files.terminalHere')} icon="term" onClick={() => terminalHere(sel)} />}
           </>
         )}
+        {spaceClient && <IconButton small label={t('files.newFile')} icon="plus" onClick={() => setCreating({ kind: 'file', name: '' })} />}
+        {spaceClient && <IconButton small label={t('files.newFolder')} icon="folder" onClick={() => setCreating({ kind: 'dir', name: '' })} />}
         <IconButton small label={showHidden ? t('files.hideHidden') : t('files.showHidden')} icon="eye" pressed={showHidden} onClick={() => setShowHidden(!showHidden)} />
         <IconButton small label={t('files.refresh')} icon="refresh" onClick={refresh} />
       </div>
+      {creating && (
+        <form className="fx-new" onSubmit={(ev) => { ev.preventDefault(); void create(); }}>
+          <Icon name={creating.kind === 'dir' ? 'folder' : 'file'} size="sm" />
+          <input className="fx-new-in mono" autoFocus value={creating.name} spellCheck={false} autoComplete="off" placeholder={t('files.newName')} aria-label={creating.kind === 'dir' ? t('files.newFolder') : t('files.newFile')} onChange={(ev) => setCreating({ ...creating, name: ev.target.value })} onKeyDown={(ev) => { if (ev.key === 'Escape') setCreating(null); }} />
+          <button type="submit" className="btn btn-primary btn-sm" disabled={!creating.name.trim()}>{t('files.create')}</button>
+          <IconButton small label={t('common.cancel')} icon="x" onClick={() => setCreating(null)} />
+        </form>
+      )}
       {conflict && <ConflictBar folder={conflict} onOpen={(path) => { setSelected(path); setViewing(path); }} />}
       <div className="fx-tree scroll" role="tree" aria-label={t('files.tree')} ref={tree} onKeyDown={onKey}>
         {Object.entries(errors).map(([dir, error]) => <p key={dir} className="xs del fx-note" role="alert">{dir ? `${dir}: ` : ''}{error}</p>)}
@@ -280,7 +319,9 @@ function FilesTree() {
           })
         )}
       </div>
-      {viewing && <Viewer root={root} path={viewing} onClose={() => setViewing(null)} />}
+      {editing ? (
+        <FileEditor key={editing.path} root={root} path={editing.path} isNew={editing.isNew} onClose={() => setEditing(null)} onSaved={refresh} />
+      ) : viewing && <Viewer root={root} path={viewing} onClose={() => setViewing(null)} onEdit={spaceClient ? () => setEditing({ path: viewing, isNew: false }) : undefined} />}
     </div>
   );
 }

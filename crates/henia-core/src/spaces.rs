@@ -555,6 +555,7 @@ async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseDat
         &command,
         Command::ConnectSpaceRuntime { .. }
             | Command::SpaceFiles { .. }
+            | Command::SpaceEdit { .. }
             | Command::OpenSpaceRuntime { .. }
             | Command::CloseSpaceRuntime { .. }
             | Command::SpaceCoreSend { .. }

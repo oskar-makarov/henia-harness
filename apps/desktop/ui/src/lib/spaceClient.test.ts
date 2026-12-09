@@ -74,3 +74,42 @@ it('keeps the fold of the session list in step between the shell and the Office 
   stop();
   expect(watchers.size).toBe(0);
 });
+
+it('spaceEdit asks the host once, wants scope 2 and reports host errors without the text', async () => {
+  vi.resetModules(); vi.useFakeTimers();
+  const listeners = new Set<(event: unknown) => void>();
+  const host = { postMessage: vi.fn() };
+  const space = '0123456789abcdef0123456789abcdef', channel = '01234567-0123-0123-0123-012345678901';
+  vi.stubGlobal('window', { parent: host }); vi.stubGlobal('parent', host);
+  vi.stubGlobal('location', { origin: 'https://fixture.test', search: `?space=${space}&channel=${channel}` });
+  vi.stubGlobal('addEventListener', (_: string, listener: (event: unknown) => void) => listeners.add(listener));
+  vi.stubGlobal('removeEventListener', (_: string, listener: (event: unknown) => void) => listeners.delete(listener));
+  const { spaceEdit } = await import('./spaceClient');
+  const answer = (value: Record<string, unknown>, source: unknown = host) => {
+    const id = host.postMessage.mock.calls.at(-1)![0].id;
+    for (const listener of [...listeners]) listener({ source, origin: 'https://fixture.test', data: { h: 'henia.space.v1', space_id: space, channel, type: 'edit', id, ...value } });
+  };
+
+  const base = listeners.size;
+  const saving = spaceEdit('/srv/app', { action: 'write', path: '.env', data: 'TOKEN=abc', expectedHash: 'a'.repeat(64) });
+  expect(host.postMessage.mock.calls.at(-1)![0]).toMatchObject({ type: 'edit', project: '/srv/app', action: 'write', path: '.env', data: 'TOKEN=abc', expected_hash: 'a'.repeat(64), create: false });
+  answer({ result: { scope: 2, hash: 'b'.repeat(64) } }, {});
+  expect(listeners.size).toBe(base + 1);
+  answer({ result: { scope: 2, hash: 'b'.repeat(64) } });
+  await expect(saving).resolves.toMatchObject({ hash: 'b'.repeat(64) });
+  expect(listeners.size).toBe(base);
+
+  const old = spaceEdit('/srv/app', { action: 'read', path: 'a.txt' });
+  answer({ result: { scope: 1, data: 'x' } });
+  await expect(old).rejects.toThrow('Update the Office Python bridge');
+
+  const stale = spaceEdit('/srv/app', { action: 'write', path: 'a.txt', data: 'new text', expectedHash: 'c'.repeat(64) });
+  answer({ error: 'file changed on disk: read it again before saving' });
+  await expect(stale).rejects.toThrow('read it again');
+
+  const silent = spaceEdit('/srv/app', { action: 'list', path: '' });
+  const failed = expect(silent).rejects.toThrow('did not answer');
+  await vi.advanceTimersByTimeAsync(30000);
+  await failed;
+  expect(listeners.size).toBe(base); expect(vi.getTimerCount()).toBe(0);
+});

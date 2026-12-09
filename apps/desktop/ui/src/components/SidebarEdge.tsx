@@ -19,6 +19,48 @@ export function SidebarToggle() {
   );
 }
 
+const MIN_SIDEBAR = 220;
+
+/** The inner edge of the session list: drag it, or use the arrow keys, to change the width; a double click resets it. */
+export function SidebarGrip() {
+  const width = useApp((s) => s.sidebarWidth);
+  const setWidth = useApp((s) => s.setSidebarWidth);
+  const clamp = (w: number) => Math.round(Math.min(Math.max(w, MIN_SIDEBAR), Math.min(innerWidth * 0.5, 640)));
+  const current = () => width ?? document.querySelector('.win-body>.side')?.getBoundingClientRect().width ?? MIN_SIDEBAR;
+  const rtl = document.documentElement.dir === 'rtl';
+  return (
+    <div
+      className="sb-grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t('sidebar.resize')}
+      aria-valuenow={Math.round(current())}
+      aria-valuemin={MIN_SIDEBAR}
+      tabIndex={0}
+      onDoubleClick={() => setWidth(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          setWidth(clamp(current() + (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight') ? 24 : -24)));
+        }
+        if (e.key === 'Home') setWidth(null);
+      }}
+      onPointerDown={(e) => {
+        const grip = e.currentTarget;
+        grip.setPointerCapture(e.pointerId);
+        const side = grip.parentElement?.getBoundingClientRect();
+        const move = (m: PointerEvent) => setWidth(clamp(rtl ? (side?.right ?? innerWidth) - m.clientX : m.clientX - (side?.left ?? 0)));
+        const up = () => {
+          grip.removeEventListener('pointermove', move);
+          grip.removeEventListener('pointerup', up);
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+      }}
+    />
+  );
+}
+
 /** How long the pointer rests at the edge before the list slides out, so a pass does not trigger it. */
 const DWELL_MS = 90;
 /** The pointer may stray this far from the list before it slides away again. */

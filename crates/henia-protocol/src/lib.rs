@@ -38,6 +38,22 @@ pub enum Command {
         path: String,
         read: bool,
     },
+    /// Manual editing of workspace files on the Office bridge (scope 2, desktop only).
+    /// `action` is `list`, `read`, `write` or `mkdir`. File text and its hash are never logged.
+    SpaceEdit {
+        space_id: String,
+        project_path: String,
+        action: String,
+        path: String,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        data: Option<String>,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        expected_hash: Option<String>,
+        #[serde(default)]
+        create: bool,
+    },
     ConnectSpaceRuntime {
         space_id: String,
         url: String,

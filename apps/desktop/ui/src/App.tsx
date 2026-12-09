@@ -286,7 +286,7 @@ function Main() {
             <SpendChip context={{ tokens: summary.context_tokens, limit }} />
           </>
         )}
-        <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, remoteClient ? (spaceClient ? 'files' : 'preview') : undefined)} />
+        {remoteClient && <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, spaceClient ? 'files' : 'preview')} />}
       </div>
       <OfflineBar onResize={onOfflineResize} />
       <Feed key={`feed-${sessionId}`} />
@@ -350,6 +350,8 @@ export function App() {
   const theme = useApp((s) => s.theme);
   const panelOpen = useApp((s) => !!s.activeId && panelTabAvailable(s.panelTab) && s.panelOpen);
   const panelWidth = useApp((s) => s.panelWidth);
+  const sidebarWidth = useApp((s) => s.sidebarWidth);
+  const hasSession = useApp((s) => !!s.activeId);
   const toggleTheme = useApp((s) => s.toggleTheme);
   const localeVersion = useApp((s) => s.localeVersion);
   const title = useActive((s) => s.summary.title);
@@ -466,6 +468,7 @@ export function App() {
           {view === 'session' && title && <><span className="t3">/</span><span className="trunc">{title}</span></>}
         </>}
         <div className="win-ctl">
+          {!remoteClient && view === 'session' && !spaceId && hasSession && <IconButton small label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => useApp.getState().setPanel(!panelOpen)} />}
           <SpaceSwitcher />
           <LanguageSwitch />
           <IconButton small label={theme === 'dark' ? t('theme.toLight') : t('theme.toDark')} icon={theme === 'dark' ? 'sun' : 'moon'} onClick={toggleTheme} />
@@ -479,7 +482,7 @@ export function App() {
       {view === 'welcome' && !spaceId ? (
         <div className="win-body one workspace-view" hidden={!!office}><Onboarding /></div>
       ) : (
-        <div hidden={!!office && !showHostSettings} className={cx('win-body workspace-view', (view !== 'session' || !panelOpen) && 'two', mobileList && 'm-list', folded && 'side-off', folded && peek && 'side-peek')} style={panelWidth && view === 'session' && panelOpen ? ({ '--rp-w': `${panelWidth}px` } as React.CSSProperties) : undefined}>
+        <div hidden={!!office && !showHostSettings} className={cx('win-body workspace-view', (view !== 'session' || !panelOpen) && 'two', mobileList && 'm-list', folded && 'side-off', folded && peek && 'side-peek')} style={{ ...(panelWidth && view === 'session' && panelOpen ? { '--rp-w': `${panelWidth}px` } : null), ...(sidebarWidth ? { '--sb-w': `${sidebarWidth}px` } : null) } as React.CSSProperties}>
           {view === 'session' || view === 'welcome' ? <><Sidebar /><Main />{panelOpen && <ContextPanel />}{folded && <SidebarEdge peek={peek} setPeek={setPeek} />}</> : <Suspense fallback={null}><SettingsNav view={view} /><Settings view={view} /></Suspense>}
         </div>
       )}

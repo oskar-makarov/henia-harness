@@ -12,12 +12,15 @@ ROOT ограничивает пути API и cwd, но не является п
 """
 
 import codecs
+import hashlib
+import hmac
 import json
 import math
 import os
 from pathlib import Path
 import queue
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -33,6 +36,14 @@ MAX_FILE = 128 * 1024
 MAX_OUTPUT = 1024 * 1024
 MAX_WRITE = 64 * 1024
 MAX_PROCESSES = 16
+# Ручной редактор Office: отдельные правила, scope 2. Старый мост отвечает
+# "unknown operation", и Henia просит обновить мост.
+EDITOR_SCOPE = 2
+EDITOR_LIMIT = 96 * 1024
+EDITOR_DENIED_DIRS = (".git", ".ssh", ".gnupg")
+EDITOR_KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".kdbx", ".ppk", ".p8")
+EDITOR_KEY_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+EDITOR_TEMP = ".henia-"
 MAX_FILES = 1000
 CHUNK = 4096
 CANDIDATES = {
@@ -182,6 +193,7 @@ class Bridge:
         self.children = {}
         self.monitors = []
         self.lock = threading.Lock()
+        self.editor_lock = threading.Lock()
         self.closing = False
 
     def path(self, value=".", directory=False):
@@ -196,7 +208,7 @@ class Bridge:
             raise ValueError("cwd must be an existing directory within root")
         return path
 
-    def document_path(self, project, value, directory=False):
+    def project_base(self, project):
         project = Path(project)
         if not project.is_absolute():
             project = self.root / project
@@ -211,7 +223,10 @@ class Bridge:
             current = current / part
             if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
                 raise ValueError("project path must not contain links")
-        base = self.path(str(project), directory=True)
+        return self.path(str(project), directory=True)
+
+    def document_path(self, project, value, directory=False):
+        base = self.project_base(project)
         path = Path(value)
         if path.is_absolute() or "\\" in value:
             raise ValueError("document path must be project relative")
@@ -231,6 +246,173 @@ class Bridge:
         if not public(relative.parts):
             raise ValueError("private document path")
         return resolved
+
+    @staticmethod
+    def editor_allowed(name):
+        lower = name.lower()
+        return not (lower in EDITOR_DENIED_DIRS
+                    or lower.endswith(EDITOR_KEY_SUFFIXES)
+                    or lower.startswith(EDITOR_KEY_PREFIXES)
+                    or lower.split(".")[0] in ("credentials", "secrets"))
+
+    def editor_walk(self, project, value):
+        """Путь редактора: (путь, число ещё не созданных компонентов).
+
+        В отличие от document_path разрешает .env и прочие dotfiles, но не
+        .git/.ssh, ключи и хранилища, ссылки, выход из проекта."""
+        base = self.project_base(project)
+        if (not isinstance(value, str) or len(value) > 4096 or "\0" in value
+                or "\\" in value or value.startswith("/")):
+            raise ValueError("document path must be project relative")
+        current = base
+        missing = 0
+        for part in value.split("/"):
+            if part in ("", "."):
+                continue
+            if part == ".." or len(part) > 255 or not self.editor_allowed(part):
+                raise ValueError("protected document path")
+            current = current / part
+            if missing:
+                missing += 1
+            elif os.path.lexists(current):
+                if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
+                    raise ValueError("links are not editable")
+            else:
+                missing = 1
+        if missing and not current.parents[missing - 1].is_dir():
+            raise ValueError("parent is not a directory")
+        existing = current.parents[missing - 1] if missing else current
+        try:
+            existing.resolve().relative_to(base)
+        except ValueError:
+            raise ValueError("document outside project") from None
+        return current, missing
+
+    @staticmethod
+    def editor_decode(raw):
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        body = raw[3:] if bom else raw
+        if b"\0" in body:
+            raise ValueError("binary files are not editable")
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("file is not UTF-8 text") from None
+        crlf = text.count("\r\n")
+        lone = text.count("\r") - crlf
+        lf = text.count("\n") - crlf
+        eol = "mixed" if lone or (crlf and lf) else "crlf" if crlf else "lf"
+        return {"data": text.replace("\r\n", "\n") if eol == "crlf" else text,
+                "eol": eol, "bom": bom, "size": len(raw),
+                "hash": hashlib.sha256(raw).hexdigest()}
+
+    @staticmethod
+    def editor_load(path):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise ValueError("path must be a regular file")
+            raw = file.read(EDITOR_LIMIT + 1)
+            mode = stat.S_IMODE(os.fstat(file.fileno()).st_mode)
+        if len(raw) > EDITOR_LIMIT:
+            raise ValueError("file too large to edit")
+        return raw, mode
+
+    def editor(self, op, request):
+        if op == "editor_list":
+            path, missing = self.editor_walk(request["project"], request.get("path", "."))
+            if missing or not path.is_dir():
+                raise ValueError("folder not found")
+            entries = []
+            truncated = False
+            with os.scandir(path) as iterator:
+                for entry in iterator:
+                    if not self.editor_allowed(entry.name) or entry.name.startswith(EDITOR_TEMP):
+                        continue
+                    if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+                        continue
+                    if len(entries) == MAX_FILES:
+                        truncated = True
+                        break
+                    entries.append({"name": entry.name, "is_dir": entry.is_dir(follow_symlinks=False)})
+            return {"scope": EDITOR_SCOPE, "truncated": truncated,
+                    "files": sorted(entries, key=lambda item: item["name"])}
+        if op == "editor_read":
+            path, missing = self.editor_walk(request["project"], request["path"])
+            if missing:
+                raise ValueError("file not found")
+            raw, _ = self.editor_load(path)
+            return {"scope": EDITOR_SCOPE, **self.editor_decode(raw)}
+        if op == "editor_mkdir":
+            path, missing = self.editor_walk(request["project"], request["path"])
+            if not missing and not path.is_dir():
+                raise ValueError("path exists and is not a folder")
+            for depth in range(missing - 1, 0, -1):
+                os.mkdir(path.parents[depth - 1], 0o755)
+            if missing:
+                os.mkdir(path, 0o755)
+            return {"scope": EDITOR_SCOPE, "created": bool(missing)}
+        # editor_write
+        data = request["data"]
+        create = request.get("create") is True
+        expected = request.get("expected_hash")
+        if not isinstance(data, str) or "\0" in data:
+            raise ValueError("invalid file data")
+        path, missing = self.editor_walk(request["project"], request["path"])
+        if path == self.project_base(request["project"]):
+            raise ValueError("path must be a file")
+        text = data.replace("\r\n", "\n").replace("\r", "\n")
+        with self.editor_lock:
+            if missing:
+                if not create:
+                    raise ValueError("file not found")
+                eol, bom = "lf", False
+                lower = path.name.lower()
+                mode = 0o600 if lower.startswith(".env") or lower.endswith(".env") else 0o644
+            else:
+                if create:
+                    raise ValueError("file already exists")
+                raw, mode = self.editor_load(path)
+                if (not isinstance(expected, str) or len(expected) != 64
+                        or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected.lower())):
+                    raise ValueError("file changed on disk: read it again before saving")
+                current = self.editor_decode(raw)
+                eol, bom = current["eol"], current["bom"]
+                if eol == "mixed":
+                    raise ValueError("mixed line endings are not editable")
+            body = text.replace("\n", "\r\n") if eol == "crlf" else text
+            final = (b"\xef\xbb\xbf" if bom else b"") + body.encode("utf-8")
+            if len(final) > EDITOR_LIMIT:
+                raise ValueError("file too large to edit")
+            for depth in range(missing - 1, 0, -1):
+                os.mkdir(path.parents[depth - 1], 0o755)
+            temp = path.with_name(EDITOR_TEMP + secrets.token_hex(8) + ".tmp")
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(final)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.chmod(temp, mode)
+                if missing:
+                    try:
+                        os.link(temp, path)
+                    except FileExistsError:
+                        raise ValueError("file already exists") from None
+                    except OSError:
+                        if os.path.lexists(path):
+                            raise ValueError("file already exists") from None
+                        os.replace(temp, path)
+                else:
+                    os.replace(temp, path)
+            finally:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+        return {"scope": EDITOR_SCOPE, "hash": hashlib.sha256(final).hexdigest(),
+                "size": len(final)}
 
     def spawn(self, key, argv, cwd, output, input_open=True):
         with self.lock:
@@ -343,6 +525,8 @@ class Bridge:
                     entries.append({"name": entry.name, "is_dir": resolved.is_dir()})
             return {"files": sorted(entries, key=lambda item: item["name"]),
                     "truncated": truncated, **({"scope": 1} if scoped else {})}
+        if op in ("editor_list", "editor_read", "editor_write", "editor_mkdir"):
+            return self.editor(op, request)
         if op == "run_command":
             return self.command(request["argv"], request.get("cwd", "."),
                                 request.get("timeout", 30))

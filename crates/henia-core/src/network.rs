@@ -761,6 +761,15 @@ mod tests {
             Command::SetRemote {
                 settings: henia_protocol::RemoteSettings::default(),
             },
+            Command::SpaceEdit {
+                space_id: id(),
+                project_path: "/project".into(),
+                action: "write".into(),
+                path: ".env".into(),
+                data: Some("A=1".into()),
+                expected_hash: None,
+                create: true,
+            },
             Command::StartRemotePairing,
             Command::RevokeRemoteDevice { device_id: id() },
             Command::ForkRemoteDevice {

@@ -156,6 +156,7 @@ it('keeps paired phones inside their owned Office channels while desktop work su
     const project = join(office, 'projects', 'alpha');
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, 'README.md'), '# Owned Office file fixture');
+    writeFileSync(join(project, '.env'), 'API_TOKEN=s3cret\r\n');
     const ownedExe = join(office, basename(coreExe));
     copyFileSync(coreExe, ownedExe);
     for (const file of ['office_server.py', 'office_bridge.py']) copyFileSync(join(ROOT, 'crates', 'henia-core', 'src', file), join(office, file));
@@ -203,6 +204,25 @@ it('keeps paired phones inside their owned Office channels while desktop work su
     expect(JSON.parse(files.data)).toMatchObject({ scope: 1, files: [{ name: 'README.md', is_dir: false }] });
     const textFile = await admin.request({ type: 'SpaceFiles', space_id: spaceId, project_path: project, path: 'README.md', read: true });
     expect(JSON.parse(textFile.data)).toEqual({ scope: 1, data: '# Owned Office file fixture' });
+    // Manual editing: dotfiles are listed and read only by the editor (scope 2), a save needs the current
+    // hash and keeps the file's line endings, and keys, .git and paths outside the project stay closed.
+    const owner = admin, editSpace = saved.space.id;
+    const edit = async (action: string, path: string, extra: { data?: string; expected_hash?: string; create?: boolean } = {}) => JSON.parse((await owner.request({ type: 'SpaceEdit', space_id: editSpace, project_path: project, action, path, data: extra.data ?? null, expected_hash: extra.expected_hash ?? null, create: extra.create ?? false })).data);
+    expect((await edit('list', '')).files).toEqual([{ name: '.env', is_dir: false }, { name: 'README.md', is_dir: false }]);
+    const env = await edit('read', '.env');
+    expect(env).toMatchObject({ scope: 2, data: 'API_TOKEN=s3cret\n', eol: 'crlf' });
+    const saved1 = await edit('write', '.env', { data: 'API_TOKEN=changed\nNEW=1\n', expected_hash: env.hash });
+    expect(readFileSync(join(project, '.env'), 'utf8')).toBe('API_TOKEN=changed\r\nNEW=1\r\n');
+    expect(saved1.hash).toBe(createHash('sha256').update('API_TOKEN=changed\r\nNEW=1\r\n').digest('hex'));
+    const stale = await edit('write', '.env', { data: 'API_TOKEN=lost\n', expected_hash: env.hash }).catch((error: unknown) => String(error));
+    expect(stale).toMatch(/read it again/);
+    expect(stale).not.toMatch(/s3cret|API_TOKEN|NEW=1/);
+    await edit('write', 'config/app.env', { data: 'A=1\n', create: true });
+    expect(readFileSync(join(project, 'config', 'app.env'), 'utf8')).toBe('A=1\n');
+    await edit('mkdir', 'logs/old');
+    expect(existsSync(join(project, 'logs', 'old'))).toBe(true);
+    for (const path of ['../escape.txt', '.git/config', 'server.pem', 'id_rsa']) await expect(edit('write', path, { data: 'x', create: true })).rejects.toThrow();
+    expect(existsSync(join(project, '.git'))).toBe(false);
     const sharedCid = randomUUID();
     const desktop = channel(admin, sharedCid);
     const otherDesktop = channel(admin, randomUUID());

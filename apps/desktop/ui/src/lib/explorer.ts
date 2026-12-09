@@ -3,7 +3,7 @@
 import { isDesktop } from '../transport';
 import { DEMO_TERMINAL } from './terminals';
 import { CONFLICTED } from '../transport/mockMerge';
-import { spaceClient, spaceFiles } from './spaceClient';
+import { spaceClient, spaceEdit, spaceFiles } from './spaceClient';
 
 export interface FsEntry {
   name: string;
@@ -54,13 +54,22 @@ function demoList(dir: string): FsEntry[] {
 
 // ---------- Calls ----------
 
-export const listDir = async (root: string, dir: string): Promise<FsEntry[]> => {
+const entries = (dir: string, files: { name: string; is_dir: boolean }[]): FsEntry[] =>
+  files.map((e) => ({ name: e.name, path: dir ? `${dir}/${e.name}` : e.name, dir: e.is_dir, hidden: e.name.startsWith('.') }))
+    .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+/** With `hidden` an Office folder is read by the editor, which also lists `.env` and other dotfiles. An old bridge or core fails loudly (its error reaches the tree), never silently without them. */
+export const listDir = async (root: string, dir: string, hidden = false): Promise<FsEntry[]> => {
   if (!spaceClient) return isDesktop ? invoke('fs_list', { root, dir }) : demoList(dir);
+  if (hidden) {
+    const edited = await spaceEdit(root, { action: 'list', path: dir });
+    if (!Array.isArray(edited.files)) throw new Error('Invalid Office file listing.');
+    if (edited.truncated) throw new Error('Office directory is too large to list completely.');
+    return entries(dir, edited.files);
+  }
   const result = await spaceFiles(root, dir);
   if (!Array.isArray(result.files)) throw new Error('Invalid Office file listing.');
   if (result.truncated) throw new Error('Office directory is too large to list completely.');
-  return result.files.map((e) => ({ name: e.name, path: dir ? `${dir}/${e.name}` : e.name, dir: e.is_dir, hidden: e.name.startsWith('.') }))
-    .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+  return entries(dir, result.files);
 };
 export const gitStatus = (root: string): Promise<Record<string, string>> => (spaceClient ? Promise.resolve({}) : isDesktop ? invoke('fs_git', { root }) : Promise.resolve(DEMO_GIT));
 /** A copy's folder on demo data: the project with the merge queue's conflict markers in it. */
@@ -71,6 +80,19 @@ export const readFile = async (root: string, path: string): Promise<FsText> => {
   if (typeof result.data !== 'string') throw new Error('Invalid Office document response.');
   return { text: result.data, size: new TextEncoder().encode(result.data).length };
 };
+/** The text of an Office file for editing, with the hash the next save must present. */
+export const editRead = async (root: string, path: string): Promise<{ text: string; hash: string; eol: string }> => {
+  const r = await spaceEdit(root, { action: 'read', path });
+  if (typeof r.data !== 'string' || typeof r.hash !== 'string' || typeof r.eol !== 'string') throw new Error('Invalid Office document response.');
+  return { text: r.data, hash: r.hash, eol: r.eol };
+};
+export const editWrite = async (root: string, path: string, data: string, expectedHash: string): Promise<{ hash: string }> => {
+  const r = await spaceEdit(root, { action: 'write', path, data, expectedHash });
+  if (typeof r.hash !== 'string') throw new Error('Invalid Office save response.');
+  return { hash: r.hash };
+};
+export const editCreate = async (root: string, path: string): Promise<void> => { await spaceEdit(root, { action: 'write', path, data: '', create: true }); };
+export const editMkdir = async (root: string, path: string): Promise<void> => { await spaceEdit(root, { action: 'mkdir', path }); };
 export const reveal = (root: string, path: string): Promise<void> => (isDesktop ? invoke('fs_reveal', { root, path }) : Promise.resolve());
 
 // ---------- Marks ----------

@@ -350,5 +350,177 @@ class TransportTest(unittest.TestCase):
             os.close(slave)
 
 
+class EditorTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project"
+        self.project.mkdir()
+        self.api = bridge.Bridge(self.root, lambda event: None)
+        self.addCleanup(self.api.close)
+
+    def call(self, op, path=".", **kwargs):
+        return self.api.dispatch({"op": op, "project": str(self.project), "path": path, **kwargs})
+
+    def test_env_round_trip_keeps_style_and_checks_hash(self):
+        (self.project / ".env").write_bytes(b"\xef\xbb\xbfA=1\r\nB=2\r\n")
+        os.chmod(self.project / ".env", 0o640)
+        read = self.call("editor_read", ".env")
+        self.assertEqual((read["scope"], read["data"], read["eol"], read["bom"]), (2, "A=1\nB=2\n", "crlf", True))
+        done = self.call("editor_write", ".env", data="A=1\nB=3\nC=4\n", expected_hash=read["hash"])
+        self.assertEqual((self.project / ".env").read_bytes(), b"\xef\xbb\xbfA=1\r\nB=3\r\nC=4\r\n")
+        self.assertEqual(done["hash"], self.call("editor_read", ".env")["hash"])
+        if os.name == "posix":
+            self.assertEqual((self.project / ".env").stat().st_mode & 0o777, 0o640)
+        self.assertEqual([p.name for p in self.project.iterdir()], [".env"])
+
+    def test_stale_hash_is_refused_and_file_kept(self):
+        (self.project / ".env").write_text("A=1\n")
+        read = self.call("editor_read", ".env")
+        (self.project / ".env").write_text("A=changed elsewhere\n")
+        with self.assertRaisesRegex(ValueError, "read it again"):
+            self.call("editor_write", ".env", data="A=2\n", expected_hash=read["hash"])
+        self.assertEqual((self.project / ".env").read_text(), "A=changed elsewhere\n")
+        for bad in (None, "", "0" * 64):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.call("editor_write", ".env", data="x", expected_hash=bad)
+
+    def test_hash_race_only_one_writer_wins(self):
+        (self.project / "f.txt").write_text("0")
+        first = self.call("editor_read", "f.txt")["hash"]
+        results = []
+        def write(value):
+            try:
+                self.call("editor_write", "f.txt", data=value, expected_hash=first)
+                results.append("ok")
+            except ValueError:
+                results.append("stale")
+        threads = [threading.Thread(target=write, args=(str(i),)) for i in range(1, 9)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(results), ["ok"] + ["stale"] * 7)
+
+    def test_create_files_and_folders(self):
+        self.call("editor_write", "new/deep/.env.production", data="K=v\n", create=True)
+        target = self.project / "new/deep/.env.production"
+        self.assertEqual(target.read_bytes(), b"K=v\n")
+        if os.name == "posix":
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.call("editor_write", "prod.env", data="K=v\n", create=True)
+        if os.name == "posix":
+            self.assertEqual((self.project / "prod.env").stat().st_mode & 0o777, 0o600)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.call("editor_write", "new/deep/.env.production", data="x", create=True)
+        with self.assertRaises(ValueError):
+            self.call("editor_write", "missing.txt", data="x")
+        self.assertEqual(self.call("editor_mkdir", "a/b/c"), {"scope": 2, "created": True})
+        self.assertTrue((self.project / "a/b/c").is_dir())
+        self.assertEqual(self.call("editor_mkdir", "a/b/c")["created"], False)
+        listing = self.call("editor_list", ".")["files"]
+        self.assertEqual([e["name"] for e in listing], ["a", "new", "prod.env"])
+        self.assertIn(".env.production", [e["name"] for e in self.call("editor_list", "new/deep")["files"]])
+
+    def test_protected_and_escaping_paths(self):
+        (self.project / ".git").mkdir()
+        (self.project / ".git/config").write_text("x")
+        (self.root / "outside.txt").write_text("outside")
+        for path in ("../outside.txt", "a/../../outside.txt", "/etc/passwd", str(self.root / "outside.txt"),
+                     ".git/config", ".git", ".ssh/authorized_keys", "x/.ssh/id", "server.pem", "my.KEY",
+                     "id_rsa", "id_ed25519.pub", "vault.kdbx", "putty.ppk", "credentials.json", "Secrets.yaml",
+                     "a\\b", "bad\0name"):
+            for op in ("editor_read", "editor_write", "editor_mkdir"):
+                with self.subTest(path=path, op=op), self.assertRaises(ValueError):
+                    self.call(op, path, data="x", create=True)
+        with self.assertRaises(ValueError):
+            self.api.dispatch({"op": "editor_read", "project": str(self.root), "path": "outside.txt/../x"})
+        with self.assertRaises(ValueError):
+            self.api.dispatch({"op": "editor_read", "project": "../", "path": "outside.txt"})
+        self.assertFalse((self.project / ".git/config").read_text() != "x")
+
+    def test_list_hides_protected_names_and_temp_files(self):
+        for name in (".git", ".ssh"):
+            (self.project / name).mkdir()
+        for name in ("a.pem", "id_rsa", "secrets.json", ".henia-0.tmp", ".env", "ok.txt"):
+            (self.project / name).write_text("x")
+        names = [e["name"] for e in self.call("editor_list", ".")["files"]]
+        self.assertEqual(names, [".env", "ok.txt"])
+
+    def test_links_are_refused(self):
+        (self.root / "outside.txt").write_text("outside")
+        (self.project / "real").mkdir()
+        try:
+            (self.project / "link.txt").symlink_to(self.root / "outside.txt")
+            (self.project / "linkdir").symlink_to(self.root, target_is_directory=True)
+            (self.project / "dangling").symlink_to(self.root / "nothing")
+        except OSError:
+            self.skipTest("symlink creation unavailable")
+        for path in ("link.txt", "linkdir/outside.txt", "linkdir/new.txt", "dangling"):
+            for op in ("editor_read", "editor_write"):
+                with self.subTest(path=path, op=op), self.assertRaises(ValueError):
+                    self.call(op, path, data="x", create=True, expected_hash="0" * 64)
+        self.assertEqual((self.root / "outside.txt").read_text(), "outside")
+        self.assertFalse((self.root / "new.txt").exists())
+        self.assertEqual([e["name"] for e in self.call("editor_list", ".")["files"]], ["real"])
+        (self.project / "real").rmdir()
+        (self.project / "real").symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.api.dispatch({"op": "editor_read", "project": str(self.project / "real"), "path": "outside.txt"})
+
+    @unittest.skipUnless(os.name == "nt", "directory junctions exist only on Windows")
+    def test_junctions_are_refused(self):
+        import _winapi
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("outside")
+        _winapi.CreateJunction(str(outside), str(self.project / "jdir"))
+        (self.project / "real.txt").write_text("ok")
+        for path in ("jdir/secret.txt", "jdir/new.txt"):
+            for op in ("editor_read", "editor_write"):
+                with self.subTest(path=path, op=op), self.assertRaises(ValueError):
+                    self.call(op, path, data="x", create=True, expected_hash="0" * 64)
+        self.assertFalse((outside / "new.txt").exists())
+        self.assertEqual((outside / "secret.txt").read_text(), "outside")
+        self.assertEqual([e["name"] for e in self.call("editor_list", ".")["files"]], ["real.txt"])
+        with self.assertRaises(ValueError):
+            self.api.dispatch({"op": "editor_read", "project": str(self.project / "jdir"), "path": "secret.txt"})
+
+    def test_limits_binary_and_encoding(self):
+        big = "x" * (bridge.EDITOR_LIMIT + 1)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            self.call("editor_write", "big.txt", data=big, create=True)
+        (self.project / "big.txt").write_bytes(b"x" * (bridge.EDITOR_LIMIT + 1))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            self.call("editor_read", "big.txt")
+        (self.project / "bin").write_bytes(b"a\0b")
+        (self.project / "latin").write_bytes(b"\xff\xfe")
+        (self.project / "mixed").write_bytes(b"a\r\nb\n")
+        for name in ("bin", "latin"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.call("editor_read", name)
+        mixed = self.call("editor_read", "mixed")
+        self.assertEqual(mixed["eol"], "mixed")
+        with self.assertRaisesRegex(ValueError, "mixed"):
+            self.call("editor_write", "mixed", data="x", expected_hash=mixed["hash"])
+        with self.assertRaises(ValueError):
+            self.call("editor_write", "n.txt", data="a\0b", create=True)
+        self.assertFalse((self.project / "n.txt").exists())
+
+    def test_old_scopes_still_hide_env(self):
+        (self.project / ".env").write_text("K=v")
+        with self.assertRaises(ValueError):
+            self.api.dispatch({"op": "read_file", "project": str(self.project), "path": ".env"})
+        self.assertEqual(self.api.dispatch({"op": "list_files", "project": str(self.project)})["files"], [])
+
+    def test_errors_do_not_echo_file_contents(self):
+        (self.project / ".env").write_text("TOKEN=supersecret\n")
+        try:
+            self.call("editor_write", ".env", data="TOKEN=newsecret", expected_hash="0" * 64)
+        except ValueError as error:
+            self.assertNotIn("secret", str(error))
+
+
 if __name__ == "__main__":
     unittest.main()

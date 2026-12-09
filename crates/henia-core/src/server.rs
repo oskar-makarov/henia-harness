@@ -881,6 +881,7 @@ async fn serve_with_handler_traced<F, Fut>(
                 | Command::ListSpaceSessions { .. }
                 | Command::GetSpaceSessionEvents { .. }
                 | Command::SpaceFiles { .. }
+                | Command::SpaceEdit { .. }
                 | Command::DetectAgents
                 | Command::GetLimitsPanel
                 | Command::McpServerIcon { .. }

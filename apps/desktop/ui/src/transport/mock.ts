@@ -869,6 +869,7 @@ export class MockTransport implements Transport {
         return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : [] };
       case 'ConnectSpaceRuntime':
       case 'SpaceFiles':
+      case 'SpaceEdit':
       case 'OpenSpaceRuntime':
       case 'CloseSpaceRuntime':
       case 'SpaceCoreSend':

@@ -602,6 +602,70 @@ fn send_script(connection_id: &str, data: &str) -> String {
     format!("const ws=window.__heniaCoreSockets?.get({})?.ws;if(ws?.readyState!==1)throw Error('Reconnect the workspace runtime.');ws.send({});return true;", json!(connection_id), json!(data))
 }
 
+/// Largest text the editor sends: the bridge allows 96 KiB, CRLF files grow a little.
+const EDITOR_DATA_MAX: usize = 128 * 1024;
+
+/// Validates a manual edit and builds the bridge request. The file text is only moved,
+/// never formatted into an error or a log line.
+fn editor_request(
+    space: &Space,
+    project_path: &str,
+    action: &str,
+    path: &str,
+    data: Option<&str>,
+    expected_hash: Option<&str>,
+    create: bool,
+) -> Result<Value, String> {
+    if space.adapter != "web_platform" {
+        return Err("Manual file editing needs an Office web workspace.".into());
+    }
+    if !space.projects.iter().any(|p| p.path == project_path)
+        || path.len() > 4096
+        || path.starts_with('/')
+        || path.contains(['\\', ':', '\0'])
+        || path.split('/').any(|p| p == "..")
+    {
+        return Err("Choose a document inside an authorized workspace project.".into());
+    }
+    let path = if path.is_empty() { "." } else { path };
+    let mut request = json!({"op":format!("editor_{action}"),"project":project_path,"path":path});
+    match action {
+        "list" | "read" | "mkdir" => {
+            if data.is_some() || expected_hash.is_some() {
+                return Err("This file action takes no text.".into());
+            }
+        }
+        "write" => {
+            let data = data.ok_or("The file text is missing.")?;
+            if data.len() > EDITOR_DATA_MAX {
+                return Err("The file is too large to edit here.".into());
+            }
+            if !create
+                && !expected_hash
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Err("Read the file again before saving it.".into());
+            }
+            request["data"] = json!(data);
+            request["create"] = json!(create);
+            if let Some(hash) = expected_hash {
+                request["expected_hash"] = json!(hash);
+            }
+        }
+        _ => return Err("Unknown file action.".into()),
+    }
+    Ok(request)
+}
+
+fn editor_script(url: &str, token: &str, request: &Value) -> String {
+    format!(
+        r#"try{{const r=await fetch({},{{method:'POST',headers:{{Authorization:{},'Content-Type':'application/json'}},body:JSON.stringify({})}});const v=await r.json().catch(()=>({{}}));if(!r.ok)return {{error:v.error==='unknown operation'?'Update the Office Python bridge to edit files. The Office core binary does not need an upgrade.':String(v.error||'The workspace file request failed.')}};if(v.result?.scope!==2)return {{error:'Update the Office Python bridge to edit files. The Office core binary does not need an upgrade.'}};return v.result;}}catch{{return {{error:'The workspace file request failed.'}};}}"#,
+        json!(format!("{}/rpc", url.trim_end_matches('/'))),
+        json!(format!("Bearer {token}")),
+        request
+    )
+}
+
 pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<ResponseData, String> {
     let store = &shared.store;
     let spaces = &shared.spaces;
@@ -650,6 +714,44 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             let data = in_space(&cdp, &space, &script).await?;
             Ok(ResponseData::SpaceFiles {
                 data: data.to_string(),
+            })
+        }
+        Command::SpaceEdit {
+            space_id,
+            project_path,
+            action,
+            path,
+            data,
+            expected_hash,
+            create,
+        } => {
+            let space = spaces::profile(store, &space_id)?;
+            let request = editor_request(
+                &space,
+                &project_path,
+                &action,
+                &path,
+                data.as_deref(),
+                expected_hash.as_deref(),
+                create,
+            )?;
+            let url = space
+                .runtime_url
+                .as_deref()
+                .ok_or("Connect the workspace runtime first.")?;
+            let token = shared
+                .secrets
+                .get(&key(&space.id))
+                .ok_or("Enter the workspace connection key again.")?;
+            let cdp = spaces.cdp(&space_id).await?;
+            let script = editor_script(url, &token, &request);
+            let result = in_space(&cdp, &space, &script).await?;
+            // The reply may hold file text: only the page-side error string is ever reported.
+            if let Some(error) = result["error"].as_str() {
+                return Err(error.chars().take(300).collect());
+            }
+            Ok(ResponseData::SpaceFiles {
+                data: result.to_string(),
             })
         }
         Command::ConnectSpaceRuntime {
@@ -912,6 +1014,70 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
 mod tests {
     use super::*;
     use futures_util::FutureExt;
+
+    fn office() -> Space {
+        Space {
+            id: "a".repeat(32),
+            name: "Office".into(),
+            adapter: "web_platform".into(),
+            url: "https://office.example".into(),
+            projects: vec![SpaceProject {
+                id: "p".into(),
+                name: "app".into(),
+                repo: None,
+                path: "/srv/app".into(),
+            }],
+            engines: vec![],
+            connected: true,
+            error: None,
+            policy: Default::default(),
+            runtime_url: None,
+        }
+    }
+
+    #[test]
+    fn editor_requests_stay_inside_the_authorized_project() {
+        let space = office();
+        let ok = |action, path, data, hash, create| {
+            editor_request(&space, "/srv/app", action, path, data, hash, create)
+        };
+        let hash = "a".repeat(64);
+        assert_eq!(ok("list", "", None, None, false).unwrap()["path"], ".");
+        assert_eq!(
+            ok("read", ".env", None, None, false).unwrap()["op"],
+            "editor_read"
+        );
+        let write = ok("write", ".env", Some("K=v\n"), Some(&hash), false).unwrap();
+        assert_eq!(
+            (write["op"].as_str(), write["data"].as_str()),
+            (Some("editor_write"), Some("K=v\n"))
+        );
+        assert!(ok("write", "new/.env", Some("K=v"), None, true).is_ok());
+        for bad in ["../x", "a/../../x", "/etc/passwd", "a\\b", "C:/x", "a\0b"] {
+            assert!(ok("read", bad, None, None, false).is_err(), "{bad}");
+        }
+        assert!(editor_request(&space, "/srv/other", "read", "a", None, None, false).is_err());
+        assert!(ok("write", "a", Some("x"), None, false).is_err());
+        assert!(ok("write", "a", Some("x"), Some("zz"), false).is_err());
+        assert!(ok("write", "a", None, Some(&hash), false).is_err());
+        assert!(ok("read", "a", Some("x"), None, false).is_err());
+        assert!(ok("delete", "a", None, None, false).is_err());
+        let big = "x".repeat(EDITOR_DATA_MAX + 1);
+        assert!(ok("write", "a", Some(&big), Some(&hash), false).is_err());
+        let mut local = office();
+        local.adapter = "browser_runtime".into();
+        assert!(editor_request(&local, "/srv/app", "list", "", None, None, false).is_err());
+    }
+
+    #[test]
+    fn editor_script_reports_old_bridges_and_never_throws_file_text() {
+        let request = json!({"op":"editor_write","data":"TOKEN=\"s3cret\"\n</script>"});
+        let script = editor_script("https://x.example/", "k", &request);
+        assert!(script.contains("https://x.example/rpc"));
+        assert!(script.contains("unknown operation"));
+        assert!(script.contains("scope!==2"));
+        assert!(!script.contains("throw"));
+    }
 
     #[tokio::test]
     async fn stale_open_is_rejected_but_an_explicit_reopen_of_the_same_id_works() {

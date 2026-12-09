@@ -300,6 +300,7 @@ export const ANSWER = {
   ReleaseBoardClaim: 'Board',
   ListSpaces: 'Spaces',
   SpaceFiles: 'SpaceFiles',
+  SpaceEdit: 'SpaceFiles',
   ConnectSpaceRuntime: 'Space',
   OpenSpaceRuntime: 'Ok',
   CloseSpaceRuntime: 'Ok',

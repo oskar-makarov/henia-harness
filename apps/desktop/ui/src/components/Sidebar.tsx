@@ -20,6 +20,7 @@ import { sessionProject } from '../lib/sessionProject';
 import { spaceClient, useSpaceHistory } from '../lib/spaceClient';
 import { loadWorkspace, saveWorkspace } from '../lib/workspace';
 import { localControlsAvailable } from '../lib/availability';
+import { SidebarGrip } from './SidebarEdge';
 
 type Group = 'needs' | 'running' | 'today' | 'week' | 'earlier';
 const GROUPS: { id: Group; label: Key; counted: boolean }[] = [
@@ -235,6 +236,7 @@ export function Sidebar() {
 
   return (
     <aside className="side island nest" aria-label={t('sessions.label')}>
+      <SidebarGrip />
       <div className="side-top">
         <Menu
           trigger={(p) => (

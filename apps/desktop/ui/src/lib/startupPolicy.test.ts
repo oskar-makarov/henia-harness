@@ -24,6 +24,11 @@ it('preserves outer Office files and nested session history', async () => {
   const files: Command = { type: 'SpaceFiles', space_id: 'office', project_path: '/project', path: '', read: false };
   expect(phoneCommandAllowed(files)).toBe(true);
   expect(phoneCommandAllowed(files, true)).toBe(false);
+  // Manual file editing (a .env with secrets) is a desktop command: a phone never gets it, nested or not.
+  const edit: Command = { type: 'SpaceEdit', space_id: 'office', project_path: '/project', action: 'write', path: '.env', data: 'A=1', expected_hash: null, create: false };
+  expect(phoneCommandAllowed(edit)).toBe(false);
+  expect(phoneCommandAllowed(edit, true)).toBe(false);
+  await expect(availabilityCore(true).request(edit)).rejects.toThrow('Not allowed');
   const core = availabilityCore(true, true);
   const { sessions } = await core.request({ type: 'ListSessions' });
   expect((await core.request({ type: 'GetSession', session_id: sessions[0].id })).session.info.id).toBe(sessions[0].id);

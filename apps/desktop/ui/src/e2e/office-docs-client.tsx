@@ -18,7 +18,33 @@ if (!spaceClient) {
   document.body.append(frame);
   addEventListener('message', (event) => {
     const data = event.data;
-    if (event.source !== frame.contentWindow || data.channel !== channel || data.space_id !== space || data.type !== 'files') return;
+    if (event.source !== frame.contentWindow || data.channel !== channel || data.space_id !== space) return;
+    if (data.type === 'edit') {
+      // The editor fixture: an in-memory workspace with the bridge's rules and hash check.
+      const NL = String.fromCharCode(10);
+      const hash = (text: string) => `${text.length.toString(16).padStart(8, '0')}${[...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, '0')}`.padEnd(64, '0');
+      const files = ((window as unknown as { __fixture?: Record<string, string> }).__fixture ??= {
+        '.env': ['API_TOKEN=s3cret-value', 'DEBUG=true', '# comment line', 'export PORT=8080', ''].join(NL),
+        'docs/MOBILE-APP.md': ['# Mobile application', '', 'Office document fixture.'].join(NL),
+      });
+      let result: unknown;
+      let error: string | undefined;
+      if (data.project !== root) error = 'Unauthorized project';
+      else if (data.action === 'list') {
+        const names = new Map<string, boolean>();
+        for (const f of Object.keys(files)) { const [first, ...rest] = f.split('/'); names.set(first, rest.length > 0); }
+        result = { scope: 2, truncated: false, files: [...names].map(([name, is_dir]) => ({ name, is_dir })) };
+      } else if (data.action === 'read') {
+        if (!(data.path in files)) error = 'file not found'; else result = { scope: 2, data: files[data.path], eol: 'lf', bom: false, size: files[data.path].length, hash: hash(files[data.path]) };
+      } else if (data.action === 'write') {
+        if ((data.path in files) === data.create) error = data.create ? 'file already exists' : 'file not found';
+        else if (!data.create && hash(files[data.path]) !== data.expected_hash) error = 'file changed on disk: read it again before saving';
+        else { files[data.path] = data.data; result = { scope: 2, hash: hash(data.data), size: data.data.length }; }
+      } else if (data.action === 'mkdir') result = { scope: 2, created: true };
+      frame.contentWindow!.postMessage({ ...data, result, error }, location.origin);
+      return;
+    }
+    if (data.type !== 'files') return;
     let result;
     let error;
     if (new URLSearchParams(location.search).has('old')) error = 'Update the Office Python bridge for protected document access.';

@@ -1234,6 +1234,7 @@ impl App {
             | Command::OpenSpaceRuntime { .. }
             | Command::CloseSpaceRuntime { .. }
             | Command::SpaceFiles { .. }
+            | Command::SpaceEdit { .. }
             | Command::SpaceCoreSend { .. }
             | Command::SaveSpace { .. }
             | Command::DeleteSpace { .. }
