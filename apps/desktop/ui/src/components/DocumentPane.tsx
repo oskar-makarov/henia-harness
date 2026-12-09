@@ -8,6 +8,20 @@ import { DocumentLinkContext, Markdown } from './Markdown';
 import { CopyButton, IconButton } from './ui';
 import '../styles/documents.css';
 import { ZoomSurface } from './ZoomSurface';
+import { FileEditor } from './FileEditor';
+import { spaceClient } from '../lib/spaceClient';
+
+/** The path of a document inside its Office project, as the bridge names it; null when it lies outside. */
+function projectPath(ref: DocumentRef): string | null {
+  const prefix = `${ref.root.replace(/\/+$/, '')}/`;
+  if (!ref.path.startsWith(prefix)) return null;
+  const parts: string[] = [];
+  for (const part of ref.path.slice(prefix.length).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') { if (!parts.pop()) return null; } else parts.push(part);
+  }
+  return parts.length ? parts.join('/') : null;
+}
 
 /** PDF выводится только в canvas. Действия, вложения и скрипты не исполняются. */
 function PdfPage({ blob }: { blob: Blob }) {
@@ -79,6 +93,8 @@ function DocumentView({ document: ref }: { document: DocumentRef }) {
   const current = loaded?.ref === ref && loaded.retry === retry ? loaded : null;
   const kind = documentKind(ref.path);
   const name = ref.path.split(/[\\/]/).pop() || 'document';
+  const [editing, setEditing] = useState(false);
+  const editPath = spaceClient ? projectPath(ref) : null;
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
@@ -106,14 +122,16 @@ function DocumentView({ document: ref }: { document: DocumentRef }) {
         <button type="button" className={source ? 'on' : ''} aria-pressed={source} onClick={() => setSource(true)}>{t('preview.code')}</button>
       </div>}
       <span className="grow" />
+      {editPath && current?.text !== undefined && <IconButton small label={t('files.edit')} icon="pencil" onClick={() => setEditing(true)} />}
       {current?.text !== undefined && <CopyButton text={current.text} label={t('preview.copy')} />}
       <IconButton small label={t('preview.save')} icon="down-to" disabled={!current?.blob} onClick={() => current?.blob && downloadDocument(current.blob, name)} />
     </div>
-    {!current && <p className="doc-note" role="status"><span className="spin" />{t('palette.loading')}</p>}
-    {current?.error && <p className="doc-note del" role="alert">{t('preview.failed', { message: current.error })}</p>}
-    {current?.blob && kind === 'unsupported' && <p className="doc-note">{t('documents.unsupported')}</p>}
-    {current?.blob && kind === 'pdf' && <PdfPage key={retry} blob={current.blob} />}
-    {current?.text !== undefined && (source || kind === 'text' ? <ZoomSurface key={`text:${source}`}><pre className="pv-code sunk">{current.text}</pre></ZoomSurface>
+    {editing && editPath && <FileEditor key={editPath} root={ref.root} path={editPath} onClose={() => setEditing(false)} onSaved={() => { setLoaded(null); setRetry((n) => n + 1); }} />}
+    {!editing && !current && <p className="doc-note" role="status"><span className="spin" />{t('palette.loading')}</p>}
+    {!editing && current?.error && <p className="doc-note del" role="alert">{t('preview.failed', { message: current.error })}</p>}
+    {!editing && current?.blob && kind === 'unsupported' && <p className="doc-note">{t('documents.unsupported')}</p>}
+    {!editing && current?.blob && kind === 'pdf' && <PdfPage key={retry} blob={current.blob} />}
+    {!editing && current?.text !== undefined && (source || kind === 'text' ? <ZoomSurface key={`text:${source}`}><pre className="pv-code sunk">{current.text}</pre></ZoomSurface>
       : kind === 'markdown' ? <ZoomSurface key="markdown" className="doc-markdown"><DocumentLinkContext.Provider value={ref}><Markdown text={current.text} preview={false} /></DocumentLinkContext.Provider></ZoomSurface>
       : (kind === 'html' || kind === 'svg') && <Frame key={`${retry}:${theme}`} theme={theme} version={{ id: ref.path, kind, source: current.text, at: 0 }} />)}
   </div>;
