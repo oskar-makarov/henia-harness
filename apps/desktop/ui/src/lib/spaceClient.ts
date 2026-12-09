@@ -110,6 +110,21 @@ export function syncSpaceSidebar(store: { get(): boolean; set(off: boolean): voi
   return () => { fromShell(); toShell(); };
 }
 
+/**
+ * The context panel of the page is opened and closed from the title bar of the shell, and what the
+ * page does with it is told back, so the button there shows the state.
+ */
+export function syncSpacePanel(store: { get(): boolean; set(open: boolean): void; subscribe(listener: (open: boolean) => void): () => void }) {
+  if (!spaceClient) return;
+  const receive = (event: MessageEvent) => {
+    if (fromHost(event) && event.data.type === 'panel' && typeof event.data.open === 'boolean' && event.data.open !== store.get()) store.set(event.data.open);
+  };
+  addEventListener('message', receive);
+  tellSpaceHost('panel', { open: store.get() });
+  const unsubscribe = store.subscribe((open) => tellSpaceHost('panel', { open }));
+  return () => { removeEventListener('message', receive); unsubscribe(); };
+}
+
 export function scopedStorage(backing: Storage, prefix: string): Storage {
   const keys = () => Array.from({ length: backing.length }, (_, i) => backing.key(i)!).filter((k) => k.startsWith(prefix));
   return {

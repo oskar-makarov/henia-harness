@@ -18,6 +18,8 @@ html[data-theme-changing],html[data-theme-changing] *,html[data-theme-changing] 
 .win-bar>:not(.win-ctl){pointer-events:none}
 .win-bar.mac{padding-left:calc(var(--space-16) + var(--space-4))}
 .win-ctl{align-items:center}
+.win-ctl>.panel-toggle{display:inline-flex;width:auto;height:auto;margin-inline-end:var(--space-2);background:none}
+.win-ctl>.panel-toggle:hover{background:none}
 .win-ctl .sep{width:var(--border-width);height:var(--size-icon-sm);margin:0 var(--space-1);background:var(--color-separator)}
 .wctl{display:flex;gap:var(--space-0-5)}
 .wbtn{display:grid;place-items:center;width:var(--size-control-md);height:var(--size-control-sm);border-radius:var(--radius-control);color:var(--color-text-tertiary);transition:background var(--duration-fast) var(--ease-out),color var(--duration-fast) var(--ease-out)}

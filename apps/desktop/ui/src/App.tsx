@@ -55,7 +55,8 @@ import { isStopShortcut } from './lib/stopShortcut';
 import { localControlsAvailable, panelTabAvailable } from './lib/availability';
 import { SpaceSetup, SpaceDialogs, SpaceSwitcher } from './components/Spaces';
 import { useSpaces } from './state/spaces';
-import { spaceClient, syncSpaceSidebar } from './lib/spaceClient';
+import { spaceClient, syncSpaceSidebar, syncSpacePanel } from './lib/spaceClient';
+import { useSpacePanel, setSpacePanel } from './state/spacePanel';
 import { SpaceRuntime } from './components/SpaceRuntime';
 
 installBuiltins();
@@ -286,7 +287,7 @@ function Main() {
             <SpendChip context={{ tokens: summary.context_tokens, limit }} />
           </>
         )}
-        {remoteClient && <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, spaceClient ? 'files' : 'preview')} />}
+        {remoteClient && !spaceClient && <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, 'preview')} />}
       </div>
       <OfflineBar onResize={onOfflineResize} />
       <Feed key={`feed-${sessionId}`} />
@@ -352,6 +353,7 @@ export function App() {
   const panelWidth = useApp((s) => s.panelWidth);
   const sidebarWidth = useApp((s) => s.sidebarWidth);
   const hasSession = useApp((s) => !!s.activeId);
+  const spacePanel = useSpacePanel((s) => !!spaceId && s.open[spaceId] === true);
   const toggleTheme = useApp((s) => s.toggleTheme);
   const localeVersion = useApp((s) => s.localeVersion);
   const title = useActive((s) => s.summary.title);
@@ -367,6 +369,11 @@ export function App() {
   const folded = view === 'session' && !spaceId && sidebarOff;
   useUsageData(theme);
   // Inside an Office frame the fold is the shell's value, kept in step both ways.
+  useEffect(() => syncSpacePanel({
+    get: () => useApp.getState().panelOpen,
+    set: (open) => useApp.getState().setPanel(open, 'files'),
+    subscribe: (listener) => useApp.subscribe((state, before) => { if (state.panelOpen !== before.panelOpen) listener(state.panelOpen); }),
+  }), []);
   useEffect(() => syncSpaceSidebar({
     get: () => useApp.getState().sidebarOff,
     set: (off) => useApp.getState().setSidebarOff(off),
@@ -468,7 +475,8 @@ export function App() {
           {view === 'session' && title && <><span className="t3">/</span><span className="trunc">{title}</span></>}
         </>}
         <div className="win-ctl">
-          {!remoteClient && view === 'session' && !spaceId && hasSession && <IconButton small label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => useApp.getState().setPanel(!panelOpen)} />}
+          {!remoteClient && view === 'session' && !spaceId && hasSession && <span className="panel-toggle"><IconButton small label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => useApp.getState().setPanel(!panelOpen)} /></span>}
+          {!remoteClient && spaceId && fullOffice && !showHostSettings && <span className="panel-toggle"><IconButton small label={spacePanel ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={spacePanel} onClick={() => setSpacePanel(spaceId, !spacePanel)} /></span>}
           <SpaceSwitcher />
           <LanguageSwitch />
           <IconButton small label={theme === 'dark' ? t('theme.toLight') : t('theme.toDark')} icon={theme === 'dark' ? 'sun' : 'moon'} onClick={toggleTheme} />

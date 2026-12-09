@@ -1,3 +1,4 @@
+import { useSpacePanel, SPACE_PANEL_EVENT } from '../state/spacePanel';
 import { useEffect, useRef, useState } from 'react';
 import type { Space } from '@protocol/Space';
 import { transport, remoteClient } from '../transport';
@@ -212,6 +213,11 @@ export function SpaceRuntime({ space }: { space: Space }) {
         if (useApp.getState().sidebarOff !== data.off) useApp.getState().setSidebarOff(data.off);
         return;
       }
+      // The page opened or closed its context panel: the title bar button shows it.
+      if (data.type === 'panel' && typeof data.open === 'boolean') {
+        useSpacePanel.setState((s) => ({ open: { ...s.open, [space.id]: data.open } }));
+        return;
+      }
       if (data.type === 'project') {
         const project = currentSpace.current.projects.find((p) => p.path === data.path);
         if (project) useSpaces.setState({ projectId: project.id });
@@ -316,12 +322,17 @@ export function SpaceRuntime({ space }: { space: Space }) {
       if (state.sidebarOff !== previous.sidebarOff) post({ type: 'sidebar', off: state.sidebarOff });
     }), useAppearance.subscribe(postLook), useBackground.subscribe(postLook)];
     addEventListener('message', receive);
+    const askPanel = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; open?: boolean }>).detail;
+      if (detail?.id === space.id) post({ type: 'panel', open: detail.open === true });
+    };
+    addEventListener(SPACE_PANEL_EVENT, askPanel);
     return () => {
       live = false; clearInterval(timer); updates(); appearance.forEach((stop) => stop());
       removeEventListener('offline', noNetwork);
       document.removeEventListener('visibilitychange', visible);
       clearWaiting(); clearDeadline();
-      removeEventListener('message', receive); unsubscribe(); hostState();
+      removeEventListener('message', receive); removeEventListener(SPACE_PANEL_EVENT, askPanel); unsubscribe(); hostState();
       if (connection) void transport.request({ type: 'CloseSpaceRuntime', space_id: space.id, connection_id: connection }).catch(() => {});
     };
   }, [space.id, channel]);

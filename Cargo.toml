@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/henia-protocol", "crates/henia-provider", "crates/henia-eyes", "crates/henia-core", "crates/henia-winframe", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.52"
+version = "0.1.53"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/oskar-makarov/henia"
