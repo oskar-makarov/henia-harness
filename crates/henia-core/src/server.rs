@@ -1428,6 +1428,7 @@ mod tests {
                     space_id: "missing".into(),
                     url: String::new(),
                     token: String::new(),
+                    restart: false,
                 },
                 Command::SetSpaceViewport {
                     space_id: "missing".into(),

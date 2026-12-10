@@ -58,6 +58,10 @@ pub enum Command {
         space_id: String,
         url: String,
         token: String,
+        /// The owner agreed to stop the module that is running now, so a prepared update can be installed.
+        #[serde(default)]
+        #[ts(optional, as = "Option<bool>")]
+        restart: bool,
     },
     OpenSpaceRuntime {
         space_id: String,

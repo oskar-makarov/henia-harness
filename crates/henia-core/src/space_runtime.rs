@@ -138,20 +138,21 @@ async fn in_space(cdp: &Cdp, space: &Space, body: &str) -> Result<Value, String>
     cdp.eval(&format!("(async()=>{{const origin={};for(let i=0;i<40&&location.origin!==origin;i++)await new Promise(r=>setTimeout(r,50));if(location.origin!==origin)throw Error('Open the workspace connection first.');{body}}})()",json!(origin))).await
 }
 
-fn bootstrap_source(shared: &Shared) -> (String, bool) {
+fn bootstrap_source(shared: &Shared, restart: bool) -> (String, bool) {
     let release = crate::office_update::cached(shared);
     let ready = release.is_some();
     let trust = serde_json::to_string(&release).expect("verified Office release");
-    (format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1])\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
-        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(trust),json!(env!("CARGO_PKG_VERSION"))),ready)
+    (format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1],restart={})\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
+        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(trust),json!(env!("CARGO_PKG_VERSION")),if restart {"True"} else {"False"}),ready)
 }
 async fn automatic_connection(
     shared: &Shared,
     cdp: &Cdp,
     space: &Space,
+    restart: bool,
 ) -> Result<(String, String, Option<String>), String> {
     let origin = browser::origin(&space.url).ok_or("Invalid workspace origin.")?;
-    let (bootstrap, update_ready) = bootstrap_source(shared);
+    let (bootstrap, update_ready) = bootstrap_source(shared, restart);
     let script = include_str!("space_connect.js")
         .replace("__WORKSPACE_ORIGIN__", &json!(origin).to_string())
         .replace(
@@ -758,6 +759,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             space_id,
             mut url,
             mut token,
+            restart,
         } => {
             let mut space = spaces::profile(store, &space_id)?;
             let automatic = url.is_empty() && token.is_empty();
@@ -767,7 +769,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                     return Err("This adapter requires a manual runtime connection.".into());
                 }
                 let cdp = spaces.open(shared, &space).await?;
-                (url, token, updated) = automatic_connection(shared, &cdp, &space).await?;
+                (url, token, updated) = automatic_connection(shared, &cdp, &space, restart).await?;
             }
             let url = spaces::site_url(&url)?;
             let token: String = token.chars().filter(|c| !c.is_whitespace()).collect();
@@ -787,7 +789,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                 && shared.secrets.get(&key(&space.id)).as_deref() == Some(&token)
             {
                 let (recovered_url, recovered_token, recovered_update) =
-                    automatic_connection(shared, &cdp, &space).await?;
+                    automatic_connection(shared, &cdp, &space, false).await?;
                 updated = recovered_update;
                 if spaces::site_url(&recovered_url)? != url || recovered_token != token {
                     return Err("The Office connection identity changed. Use automatic connection explicitly to review the new connection.".into());

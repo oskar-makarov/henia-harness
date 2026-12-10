@@ -4,6 +4,7 @@ import hashlib
 import json
 import itertools
 import os
+import signal
 from pathlib import Path
 import http.client
 import re
@@ -665,11 +666,41 @@ def reject_after_rollback(base, service, update, trust, target_version, stage_id
                 temporary.unlink()
 
 
-def bootstrap_update(base, service, update, trust, target_version, origin, host=None, rpc=local_rpc):
+def stop_running(base, service, update, trust, target_version, host, proc=Path("/proc"), kill=os.kill, wait=15):
+    """Stops the installed module on the owner's word, only when an update is prepared for it.
+    The process is signalled only if it is this user's office_server.py of this very folder."""
+    with update_lock(base, service, host):
+        value = pending(base, service, update, host)
+        if value is None or value["target_version"] != target_version or value["manifest_sha256"] != trust["manifest_sha256"]:
+            return False
+        checked_stage(base, value, trust, service, update, host)
+    pid = service.saved_pid(base, host)
+    if pid is None or not host.alive(pid):
+        return False
+    try:
+        arguments = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")
+        mine = not hasattr(os, "getuid") or (proc / str(pid)).stat().st_uid == os.getuid()
+    except OSError:
+        return False
+    if not mine or os.fsencode(str(base / "office_server.py")) not in arguments:
+        return False
+    kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + wait
+    while host.alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return not host.alive(pid)
+
+
+def bootstrap_update(base, service, update, trust, target_version, origin, host=None, rpc=local_rpc, restart=False):
     """Один connect: recovery, cold replace, bootstrap, readiness. Живой candidate не останавливается."""
     base = Path(base)
     host = host or service.Host()
     service.UPDATE_API = update
+    if restart and trust is not None:
+        try:
+            stop_running(base, service, update, trust, target_version, host)
+        except (OSError, ValueError, KeyError, TypeError, update.UpdateError, service.ServiceError):
+            pass  # The module keeps running and the update stays prepared.
     preparation = activate_pending(base, service, update, trust, target_version, origin, host) if trust is not None else {"state": "none"}
     # bootstrap сам восстанавливает journal перед чтением потенциально смешанного tuple.
     response = service.bootstrap(base, origin, timeout=8, host=host, update=update)

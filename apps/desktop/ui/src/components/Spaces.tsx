@@ -77,6 +77,30 @@ function SpaceRules({ space }: { space: Space }) {
   </div></details>;
 }
 
+/** The server's codes say little; a busy port passes on its own within a minute. */
+const connectError = (e: unknown) => (String(e).includes('LISTENER_AMBIGUOUS') ? t('space.portBusy') : String(e));
+
+/** Stopping the running module interrupts the space, so it takes a second, explicit press. */
+function RestartModule({ space }: { space: Space }) {
+  const [asking, setAsking] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [failed, setFailed] = useState('');
+  const restart = () => {
+    setRestarting(true); setFailed('');
+    void transport.request({ type: 'ConnectSpaceRuntime', space_id: space.id, url: '', token: '', restart: true }).then(({ space: saved }) => {
+      useSpaces.getState().replace(saved); reconnectSpace(space.id); void useSpaces.getState().checkRuntimeUpdate(space.id);
+    }).catch((e) => setFailed(connectError(e))).finally(() => { setRestarting(false); setAsking(false); });
+  };
+  return <>
+    {asking ? <>
+      <p className="xs" role="alert">{t('space.moduleRestartWarn')}</p>
+      <button type="button" className="btn btn-primary" disabled={restarting} onClick={restart}>{restarting ? t('space.autoConnecting') : t('space.moduleRestartYes')}</button>
+      <button type="button" className="btn btn-ghost" disabled={restarting} onClick={() => setAsking(false)}>{t('common.cancel')}</button>
+    </> : <button type="button" className="btn btn-primary" disabled={!space.connected} onClick={() => setAsking(true)}>{t('space.moduleRestart')}</button>}
+    {failed && <p role="alert" className="xs">{failed}</p>}
+  </>;
+}
+
 export function SpaceRuntimeUpdater({ space }: { space: Space }) {
   const update = useSpaces(s => s.runtimeUpdates[space.id]);
   const pending = useSpaces(s => s.runtimeUpdatePending[space.id]);
@@ -93,6 +117,7 @@ export function SpaceRuntimeUpdater({ space }: { space: Space }) {
     </>}
     {error && <p role="alert" className="xs">{t('space.moduleUnavailable')}</p>}
     <button type="button" className="btn btn-secondary" disabled={pending || update?.state === 'checking'} onClick={() => void useSpaces.getState().checkRuntimeUpdate(space.id)}>{t('space.moduleCheck')}</button>
+    {update?.code === 'legacy_running' && space.adapter === 'web_platform' && <RestartModule space={space} />}
   </section>;
 }
 
@@ -106,10 +131,11 @@ function RuntimeConnection({ space, done }: { space: Space; done(): void }) {
     setBusy(true); setError('');
     void transport.request({ type: 'ConnectSpaceRuntime', space_id: space.id, url: '', token: '' }).then(({ space: saved }) => {
       useSpaces.getState().replace(saved); reconnectSpace(space.id); done();
-    }).catch((e) => setError(String(e))).finally(() => setBusy(false));
+    }).catch((e) => setError(connectError(e))).finally(() => setBusy(false));
   };
   return <section className="stack space-runtime-step"><h4>{t('space.chatStep')}</h4><p className="t3 xs">{t('space.chatStepNote')}</p>
     {space.adapter !== 'browser_runtime' && <button className="btn btn-primary" disabled={busy || !space.connected} onClick={automatic}>{busy ? t('space.autoConnecting') : t('space.autoConnect')}</button>}
+    {space.adapter !== 'browser_runtime' && !space.connected && <p className="xs t3">{t('space.connectNeedsSignIn')}</p>}
     {error && <p role="alert">{error}</p>}
     <details open={space.adapter === 'browser_runtime'}><summary>{t('space.manualConnect')}</summary><div className="stack">
     <UrlField label={t('space.runtimeUrl')} value={url} onChange={setUrl} />

@@ -472,6 +472,33 @@ class StageJobTests(unittest.TestCase):
             self.age(identity)
         self.assertEqual(self.sweep(), {current, identity})
 
+    def test_restart_signals_only_the_module_of_this_folder_and_only_with_a_prepared_update(self):
+        identity = self.stage_release("0.1.30")
+        proc = self.base / "proc"
+        (proc / "4321").mkdir(parents=True)
+        cmdline = proc / "4321" / "cmdline"
+        signalled = []
+        state = {"alive": True}
+
+        def kill(pid, number):
+            signalled.append(pid)
+            state["alive"] = False
+
+        def stop(version="0.1.30"):
+            with patch.object(fixtures.service, "saved_pid", return_value=4321), \
+                 patch.object(self.host, "alive", side_effect=lambda pid: state["alive"]):
+                return job.stop_running(self.base, fixtures.service, fixtures.update, self.trust, version,
+                                        self.host, proc=proc, kill=kill, wait=1)
+
+        cmdline.write_bytes(b"python3\0/somewhere/else/office_server.py\0")
+        self.assertFalse(stop())
+        cmdline.write_bytes(b"python3\0" + os.fsencode(str(self.base / "office_server.py")) + b"\0")
+        self.assertFalse(stop("0.1.31"))
+        self.assertEqual(signalled, [])
+        self.assertTrue(stop())
+        self.assertEqual(signalled, [4321])
+        self.assertTrue((self.base / (fixtures.update.PREFIX + identity)).is_dir())
+
     def test_cold_bootstrap_reports_updated_only_after_tuple_version_and_running_proof(self):
         (self.base/"connection-key").write_bytes(b"A"*64)
         self.key_metadata=(self.base/"connection-key").stat()

@@ -650,6 +650,7 @@ async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseDat
                         space_id,
                         url,
                         token,
+                        restart: false,
                     },
                 )
                 .await;
@@ -673,6 +674,7 @@ async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseDat
                         space_id,
                         url,
                         token,
+                        restart: false,
                     },
                 )
                 .await;

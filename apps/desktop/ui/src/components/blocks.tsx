@@ -100,8 +100,11 @@ const Assistant = ({ item }: { item: Item<'assistant'> }) => {
       <Markdown text={text} streaming={item.streaming} />
       {!item.streaming && <DocumentCards text={text} />}
       {item.interrupted && <div className="live cut"><Icon name="stop" size="sm" /><span>{t('feed.interrupted')}</span></div>}
-      {!thinking && <time className="message-time" dateTime={new Date(item.at).toISOString()}>{fmtMessageTime(item.at)}</time>}
-      {!item.streaming && <div className="msg-a-acts"><MessageActions item={item} /></div>}
+      {!thinking && <div className="msg-foot">
+        {!item.streaming && text && <CopyButton text={text} />}
+        <time className="message-time" dateTime={new Date(item.at).toISOString()}>{fmtMessageTime(item.at)}</time>
+        {!item.streaming && <MessageActions item={item} />}
+      </div>}
     </>
   );
 };
@@ -126,7 +129,10 @@ const User = ({ item }: { item: Item<'user'> }) => {
             </span>
           )}
         </div>
-        <time className="message-time" dateTime={new Date(item.at).toISOString()}>{fmtMessageTime(item.at)}</time>
+        <div className="msg-foot">
+          {sent.text && <CopyButton text={sent.text} />}
+          <time className="message-time" dateTime={new Date(item.at).toISOString()}>{fmtMessageTime(item.at)}</time>
+        </div>
       </div>
     </div>
   );
