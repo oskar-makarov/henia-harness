@@ -393,14 +393,10 @@ export function App() {
     const root = document.documentElement;
     const apply = () => {
       pending = 0;
-      const win = document.querySelector('.win.remote');
       const place = phoneViewport({
         height: viewport?.height ?? innerHeight,
         offsetTop: viewport?.offsetTop ?? 0,
         innerHeight,
-        screenHeight: innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height),
-        safeTop: win ? parseFloat(getComputedStyle(win).paddingTop) || 0 : 0,
-        installedIos: (navigator as { standalone?: boolean }).standalone === true,
       });
       root.style.setProperty('--app-height', `${place.height}px`);
       root.style.setProperty('--app-top', `${place.top}px`);

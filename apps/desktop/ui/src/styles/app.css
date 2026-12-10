@@ -934,7 +934,7 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
 /* Keep panel materials behind the title bar controls. */
 .remote .win-bar{position:relative;z-index:1}
 @media(max-width:640px){
-  .win.remote:not(.space-embedded){--size-titlebar:48px}
+  .win.remote:not(.space-embedded){--size-titlebar:56px}
   .remote .win-bar button{min-height:44px;min-width:44px}
   .remote .win-bar{padding-inline:12px;gap:6px}
   .remote .win-ctl{gap:4px}

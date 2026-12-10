@@ -334,12 +334,10 @@ fn kill_identities(identities: &[(Pid, u64)]) {
     let Ok(mut current) = System::new() else {
         return;
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut seen = HashSet::new();
+    #[cfg(windows)]
+    let mut targets = Vec::new();
     for &(pid, started) in identities {
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
         if !seen.insert(pid) {
             continue;
         }
@@ -357,31 +355,42 @@ fn kill_identities(identities: &[(Pid, u64)]) {
         #[cfg(not(windows))]
         process.kill();
         #[cfg(windows)]
-        {
-            // sysinfo's Windows kill waits indefinitely for taskkill. Bound and reap
-            // our helper; keep the refreshed process identity alive during the call.
-            let mut command = std::process::Command::new("taskkill.exe");
-            command
-                .args(["/PID", &pid.to_string(), "/F"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            hide_window_std(&mut command);
-            let Ok(mut child) = command.spawn() else {
-                continue;
-            };
-            let until = deadline.min(std::time::Instant::now() + std::time::Duration::from_secs(1));
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if std::time::Instant::now() < until => {
-                        std::thread::sleep(std::time::Duration::from_millis(20))
-                    }
-                    _ => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
+        targets.push(pid);
+    }
+    #[cfg(windows)]
+    taskkill(&targets);
+}
+
+/// One `taskkill` for the whole list: starting it takes seconds on a busy machine, so one per
+/// process with a short wait ended the helper before it had stopped anything.
+#[cfg(windows)]
+fn taskkill(pids: &[Pid]) {
+    // sysinfo's Windows kill waits indefinitely for taskkill. Bound and reap our helper.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    for chunk in pids.chunks(100) {
+        let mut command = std::process::Command::new("taskkill.exe");
+        command.arg("/F");
+        for pid in chunk {
+            command.args(["/PID", &pid.to_string()]);
+        }
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        hide_window_std(&mut command);
+        let Ok(mut child) = command.spawn() else {
+            continue;
+        };
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
                 }
             }
         }
