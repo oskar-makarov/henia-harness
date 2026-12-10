@@ -53,6 +53,7 @@ import { installTaskCommands } from './lib/taskCommands';
 import { installProjectCommands } from './lib/projectCommands';
 import { isStopShortcut } from './lib/stopShortcut';
 import { phoneViewport } from './lib/phoneViewport';
+import { syncLookWithPhone } from './lib/lookSync';
 import { localControlsAvailable, panelTabAvailable } from './lib/availability';
 import { SpaceSetup, SpaceDialogs, SpaceSwitcher } from './components/Spaces';
 import { useSpaces } from './state/spaces';
@@ -374,6 +375,7 @@ export function App() {
   const folded = view === 'session' && !spaceId && sidebarOff;
   useUsageData(theme);
   // Inside an Office frame the fold is the shell's value, kept in step both ways.
+  useEffect(() => syncLookWithPhone(), []);
   useEffect(() => syncSpacePanel({
     get: () => useApp.getState().panelOpen,
     // The panel opens on what it was closed on. Only a page that has not chosen a tab yet starts on the files.

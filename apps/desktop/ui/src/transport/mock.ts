@@ -865,6 +865,10 @@ export class MockTransport implements Transport {
     switch (cmd.type) {
       case 'OpenExternalSession':
         throw new Error('External conversation import requires a CLI runtime.');
+      case 'GetLook':
+        return { type: 'Look', look: null };
+      case 'SetLook':
+        return { type: 'Ok' };
       case 'ListSpaces':
         return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : [] };
       case 'ConnectSpaceRuntime':

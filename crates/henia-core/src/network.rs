@@ -193,7 +193,8 @@ pub fn phone_session_may(command: &Command) -> bool {
 
 pub fn network_may(command: &Command) -> bool {
     match command {
-        Command::ListSpaces
+        Command::GetLook
+        | Command::ListSpaces
         | Command::SpaceFiles { .. }
         | Command::OpenSpace { .. }
         | Command::RefreshSpace { .. }
@@ -548,6 +549,14 @@ mod tests {
             connection_id: crate::new_id(),
             data: serde_json::to_string(&henia_protocol::ClientMessage { id: 1, command }).unwrap(),
         };
+        assert!(network_may(&Command::GetLook));
+        assert!(!network_may(&Command::SetLook {
+            look: henia_protocol::Look {
+                theme: "dark".into(),
+                dark: "standard".into(),
+                light: "standard".into(),
+            },
+        }));
         assert!(network_may(&Command::ListSpaces));
         assert!(network_may(&Command::OpenSpaceRuntime {
             space_id: "office".into(),

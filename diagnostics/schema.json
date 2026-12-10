@@ -454,6 +454,8 @@
     "ListSessions",
     "ListSkills",
     "ListSpaceSessions",
+    "GetLook",
+    "SetLook",
     "ListSpaces",
     "ListWorkspaces",
     "LocalApp",

@@ -939,7 +939,7 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
   .remote .win-bar{padding-inline:12px;gap:6px}
   .remote .win-ctl{gap:4px}
   .remote .main{grid-template-rows:auto minmax(0,1fr) auto}
-  .remote .main-h{height:auto;min-height:var(--size-head);flex-wrap:wrap;padding-block:var(--space-1)}
+  .remote .main-h{height:auto;min-height:var(--size-head);flex-wrap:wrap;padding-block:var(--space-1);align-self:start;align-content:flex-start}
   /* The first row is back, title and the panel button; the status and chips go under it. */
   .remote .main-h>*{order:1}
   .remote .main-h>.m-only,.remote .main-h>button:last-child{order:0}

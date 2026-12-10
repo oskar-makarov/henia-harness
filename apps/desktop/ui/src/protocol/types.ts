@@ -298,6 +298,8 @@ export const ANSWER = {
   GetAppLogs: 'AppLogs',
   GetBoard: 'Board',
   ReleaseBoardClaim: 'Board',
+  GetLook: 'Look',
+  SetLook: 'Ok',
   ListSpaces: 'Spaces',
   SpaceFiles: 'SpaceFiles',
   SpaceEdit: 'SpaceFiles',

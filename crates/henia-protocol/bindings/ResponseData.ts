@@ -32,6 +32,7 @@ import type { KnowledgeView } from "./KnowledgeView";
 import type { LimitSettings } from "./LimitSettings";
 import type { Limits } from "./Limits";
 import type { LimitsPanel } from "./LimitsPanel";
+import type { Look } from "./Look";
 import type { McpPrompt } from "./McpPrompt";
 import type { McpResource } from "./McpResource";
 import type { McpServer } from "./McpServer";
@@ -89,7 +90,7 @@ import type { WorkspaceDiff } from "./WorkspaceDiff";
 import type { WorkspaceSize } from "./WorkspaceSize";
 import type { WorkspaceStatus } from "./WorkspaceStatus";
 
-export type ResponseData = { "type": "Spaces", spaces: Array<Space>, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
+export type ResponseData = { "type": "Look", look: Look | null, } | { "type": "Spaces", spaces: Array<Space>, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
 /**
  * The project has roles of its own.
  */

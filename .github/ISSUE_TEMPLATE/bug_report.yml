@@ -7,7 +7,7 @@ body:
     attributes:
       label: Henia version
       description: Settings, About
-      placeholder: 0.1.58
+      placeholder: 0.1.59
     validations:
       required: true
   - type: dropdown

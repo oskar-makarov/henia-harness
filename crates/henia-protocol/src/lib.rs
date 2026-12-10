@@ -281,6 +281,12 @@ pub enum Command {
     ForgetBrowserSite {
         origin: String,
     },
+    /// The computer's theme and backgrounds, so a paired phone looks the same. A phone may
+    /// only read them.
+    GetLook,
+    SetLook {
+        look: Look,
+    },
     /// Access from a phone over the local network. Off by default. Only clients on this
     /// computer may use these and other commands that change settings.
     GetNetworkSettings,
@@ -1171,6 +1177,9 @@ pub enum ServerMessage {
 #[ts(export)]
 #[serde(tag = "type")]
 pub enum ResponseData {
+    Look {
+        look: Option<Look>,
+    },
     Spaces {
         spaces: Vec<Space>,
     },
@@ -3827,6 +3836,16 @@ pub struct GeneratedVideo {
     /// A saved local path or an HTTP(S) URL returned by the agent.
     pub path: String,
     pub mime: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Look {
+    /// "dark" or "light".
+    pub theme: String,
+    /// Background ids of the two themes.
+    pub dark: String,
+    pub light: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

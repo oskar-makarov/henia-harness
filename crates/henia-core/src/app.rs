@@ -1915,6 +1915,18 @@ impl App {
                 store.set_json_setting(LIMIT_SETTINGS, &settings)?;
                 Ok(ResponseData::Ok)
             }
+            Command::GetLook => Ok(ResponseData::Look {
+                look: store.json_setting("ui_look")?,
+            }),
+            Command::SetLook { look } => {
+                let known = matches!(look.theme.as_str(), "dark" | "light")
+                    && [&look.dark, &look.light].iter().all(|id| id.len() <= 40);
+                if !known {
+                    return Err("Unknown look.".into());
+                }
+                store.set_json_setting("ui_look", &look)?;
+                Ok(ResponseData::Ok)
+            }
             Command::GetCompactionSettings => Ok(ResponseData::CompactionSettings {
                 settings: crate::agent::compact::settings(store),
             }),
