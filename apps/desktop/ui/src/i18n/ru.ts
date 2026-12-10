@@ -407,6 +407,7 @@ export const ru: Dictionary = {
   'spend.usage': 'Расход',
   'spend.usageNote': 'Что провайдер сообщает о расходах и балансе',
   'limits.title': 'Лимиты подписки',
+  'limits.byApi': 'Эта сессия работает по API: лимитов подписки нет, расход оплачивается у провайдера.',
   'limits.notReported': 'Эта программа не сообщает свои лимиты.',
   'limits.noHarness': 'Ни один CLI-агент пока не сообщает Henia свои лимиты.',
 

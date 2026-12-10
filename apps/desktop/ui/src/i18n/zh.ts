@@ -415,6 +415,7 @@ export const zh: Dictionary = {
   'spend.usage': '用量',
   'spend.usageNote': '服务商报告的花费和余额',
   'limits.title': '订阅限额',
+  'limits.byApi': '此会话通过 API 工作：没有订阅限额，用量由服务商计费。',
   'limits.notReported': '这个智能体程序不报告其限额。',
   'limits.noHarness': '还没有 CLI 智能体程序向 Henia 报告限额。',
 

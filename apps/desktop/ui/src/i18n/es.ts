@@ -415,6 +415,7 @@ export const es: Dictionary = {
   'spend.usage': 'Uso',
   'spend.usageNote': 'Lo que informa el proveedor sobre gasto y saldo',
   'limits.title': 'Límites de la suscripción',
+  'limits.byApi': 'Esta sesión funciona por la API: no hay límites de suscripción, el consumo lo factura el proveedor.',
   'limits.notReported': 'Este agente CLI no informa de sus límites.',
   'limits.noHarness': 'Ningún agente CLI informa aún de sus límites a Henia.',
 

@@ -18,6 +18,7 @@ DOWNLOAD_PREFIX = ".office-download-"
 PENDING = ".office-update-pending.json"
 REJECTED = ".office-update-rejected.json"
 COMMITTED = "committed.json"
+UNACTIVATED_GRACE_SECONDS = 15 * 60
 
 _DIAGNOSTIC_CODES = frozenset((
     "invalid_update_job", "invalid_update_origin", "candidate_rejected", "config_missing",
@@ -181,6 +182,40 @@ def candidate_reserve(base, cfg, trust, target_version, service, update, host):
             + max(*sizes, *new_sizes, len(raw), len(update.encoded(candidate))))
 
 
+def discard_unactivated(base, service, update, host, fd, protected):
+    """A stage that was prepared and never activated (replaced by a newer one, or left waiting)
+    holds nothing a rollback needs and can be downloaded again. Without this they fill the stage
+    limit for good. A stage with a backup or a receipt, the pending one and a fresh one (another
+    client may be about to publish it) are left alone."""
+    expected = {"owner.json", "trusted.json", update.COMPLETE, *update.FILES.values()}
+    for root in list(base.iterdir()):
+        identity = root.name[len(update.PREFIX):] if root.name.startswith(update.PREFIX) else ""
+        if not safe_id(identity) or identity == (protected or {}).get("stage_id"):
+            continue
+        service.directories(root, host, owned=True)
+        owned = root.lstat()
+        if {child.name for child in root.iterdir()} != expected:
+            continue
+        try:
+            if update.read(root / "owner.json", service, host, 256) != update.encoded({"schema": 2, "id": identity}):
+                continue
+            update.stage_path(base, identity, service, host)
+            entries = {name: service.regular(root / name, host, private=True) for name in expected}
+        except (update.UpdateError, service.ServiceError, ValueError):
+            continue
+        if (any(info.st_nlink != 1 for info in entries.values())
+                or time.time() - entries[update.COMPLETE].st_mtime < UNACTIVATED_GRACE_SECONDS):
+            continue
+        # Completion and owner go last, so an interrupted removal stays recognizable.
+        for name in sorted(expected, key=lambda name: {update.COMPLETE: 1, "owner.json": 2}.get(name, 0)):
+            update.check_update_lock(base, fd, service, host)
+            if not update.same_inode(root, owned, service) or not update.same_inode(root / name, entries[name], service):
+                raise ValueError("stage_capacity")
+            (root / name).unlink()
+        root.rmdir()
+        update.sync_dir(base)
+
+
 def retain_committed_locked(base, cfg, service, update, host, fd, trust=None, target_version=None):
     """Committed retention: uncommitted/schema1 и active refs сохраняются."""
     update.check_update_lock(base, fd, service, host)
@@ -189,6 +224,7 @@ def retain_committed_locked(base, cfg, service, update, host, fd, trust=None, ta
     # Делегировать существующий V3 orphan-reclaim, не вводя TTL completed candidates.
     update._reclaim_incomplete(base, fd, service, host)
     protected = pending(base, service, update, host)
+    discard_unactivated(base, service, update, host, fd, protected)
     stages = []
     for root in base.iterdir():
         if not root.name.startswith(update.PREFIX) or not safe_id(root.name[len(update.PREFIX):]):

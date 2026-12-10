@@ -409,6 +409,7 @@ export const ar: Dictionary = {
   'spend.usage': 'الاستخدام',
   'spend.usageNote': 'ما يُبلغ عنه المزوّد بشأن الإنفاق والرصيد',
   'limits.title': 'حدود الاشتراك',
+  'limits.byApi': 'تعمل هذه الجلسة عبر الواجهة البرمجية: لا توجد حدود اشتراك، والاستهلاك يُحاسَب لدى المزوّد.',
   'limits.notReported': 'هذا البرنامج لا يُبلغ عن حدوده.',
   'limits.noHarness': 'لا يوجد برنامج CLI يُبلغ Henia بحدوده بعد.',
 

@@ -410,6 +410,7 @@ export const de: Dictionary = {
   'spend.usage': 'Verbrauch',
   'spend.usageNote': 'Was der Anbieter zu Kosten und Guthaben meldet',
   'limits.title': 'Abo-Limits',
+  'limits.byApi': 'Diese Sitzung läuft über die API: keine Abo-Limits, die Kosten rechnet der Anbieter ab.',
   'limits.notReported': 'Dieser Harness meldet seine Limits nicht.',
   'limits.noHarness': 'Noch kein CLI-Harness meldet Limits an Henia.',
 

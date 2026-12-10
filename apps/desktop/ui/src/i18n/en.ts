@@ -382,6 +382,7 @@ export const en = {
   'spend.usage': 'Usage',
   'spend.usageNote': 'What the provider reports about spend and balance',
   'limits.title': 'Subscription limits',
+  'limits.byApi': 'This session works through the API: there are no subscription limits, spending is billed by the provider.',
   'limits.notReported': 'This harness does not report its limits.',
   'limits.noHarness': 'No CLI harness reports limits to Henia yet.',
 

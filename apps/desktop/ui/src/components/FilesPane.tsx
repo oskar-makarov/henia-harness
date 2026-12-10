@@ -111,21 +111,29 @@ export function FilesPane() {
   return <FilesTree key={conflict?.root ?? project} />;
 }
 
+/** What the explorer of a folder showed when the panel was closed, so it opens on the same. */
+interface Shown { open: Set<string>; showHidden: boolean; selected: string | null; viewing: string | null; editing: { path: string; isNew: boolean } | null }
+const shown = new Map<string, Shown>();
+
 function FilesTree() {
   const project = useApp((s) => s.projectPath);
   const conflict = useConflicts((s) => s.folder);
   const root = conflict?.root ?? project;
+  const before = root ? shown.get(root) : undefined;
   const setPanel = useApp((s) => s.setPanel);
   const fail = useApp((s) => s.fail);
   const [children, setChildren] = useState<Record<string, FsEntry[]>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [open, setOpen] = useState<Set<string>>(() => new Set(['']));
+  const [open, setOpen] = useState<Set<string>>(() => new Set(before?.open ?? ['']));
   const [git, setGit] = useState<Record<string, string>>({});
-  const [showHidden, setShowHidden] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(before?.showHidden ?? false);
+  const [selected, setSelected] = useState<string | null>(before?.selected ?? null);
+  const [viewing, setViewing] = useState<string | null>(before?.viewing ?? null);
   // Office only: the manual editor of a file, and the name being typed for a new file or folder.
-  const [editing, setEditing] = useState<{ path: string; isNew: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ path: string; isNew: boolean } | null>(before?.editing && !before.editing.isNew ? before.editing : null);
+  useEffect(() => {
+    if (root) shown.set(root, { open, showHidden, selected, viewing, editing });
+  }, [root, open, showHidden, selected, viewing, editing]);
   const [creating, setCreating] = useState<{ kind: 'file' | 'dir'; name: string } | null>(null);
   const tree = useRef<HTMLDivElement>(null);
   const openRef = useRef(open);

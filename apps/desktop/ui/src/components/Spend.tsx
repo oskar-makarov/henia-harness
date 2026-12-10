@@ -78,6 +78,13 @@ function Cost({ u }: { u: UsageTotals }) {
   );
 }
 
+/** Providers send a reset either as a duration ("6m0s") or as a Unix time; the time is written out. */
+function resetText(reset: string): string {
+  if (!/^\d{10,}$/.test(reset)) return reset;
+  const at = Number(reset);
+  return fmtWhen(at < 1e12 ? at * 1000 : at);
+}
+
 /** What a provider reports about its balance and rate limits, or that it reports nothing. */
 function ProviderLimitRows({ p }: { p: ProviderLimits | undefined }) {
   if (!p || (p.balance_usd === null && p.balance_diem === null && p.requests_limit === null && p.tokens_limit === null)) return <p className="xs t3 spend-empty">{t('spend.noLimits')}</p>;
@@ -92,7 +99,7 @@ function ProviderLimitRows({ p }: { p: ProviderLimits | undefined }) {
         <div className={Number(used) / Number(limit) < 0.2 ? 'bar-p bad' : 'bar-p'} role="progressbar" aria-valuenow={Number(used)} aria-valuemin={0} aria-valuemax={Number(limit)}>
           <i style={{ width: `${Math.min(100, (Number(used) / Number(limit)) * 100)}%` }} />
         </div>
-        {reset && <div className="xs t3">{t('limits.resetsAt', { when: reset })}</div>}
+        {reset && <div className="xs t3">{t('limits.resetsAt', { when: resetText(reset) })}</div>}
       </div>
     );
   return (
@@ -111,6 +118,8 @@ function ProviderLimitRows({ p }: { p: ProviderLimits | undefined }) {
 function AgentLimitRows() {
   const engine = useActive((s) => s.summary.engine);
   const panel = useCore<LimitsPanel>(engine?.agent_id ?? null, () => transport.request({ type: 'GetLimitsPanel' }).then((r) => r.panel));
+  // A session on a provider's API spends no subscription: there is nothing to wait for.
+  if (engine && engine.kind !== 'agent') return <p className="xs t3 spend-empty">{t('limits.byApi')}</p>;
   if (panel === undefined) return <div className="skel w55" />;
   const agents = panel?.engines.filter((e) => e.engine === `agent:${engine?.agent_id}`) ?? [];
   if (!agents.length) return <p className="xs t3 spend-empty">{t('limits.noHarness')}</p>;

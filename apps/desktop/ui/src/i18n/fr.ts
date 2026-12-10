@@ -406,6 +406,7 @@ export const fr: Dictionary = {
   'spend.usage': 'Consommation',
   'spend.usageNote': 'Ce que le fournisseur indique sur les dépenses et le solde',
   'limits.title': "Limites d'abonnement",
+  'limits.byApi': 'Cette session passe par l’API : aucune limite d’abonnement, la consommation est facturée par le fournisseur.',
   'limits.notReported': "Ce harnais n'indique pas ses limites.",
   'limits.noHarness': "Aucun harnais CLI n'indique encore ses limites à Henia.",
 

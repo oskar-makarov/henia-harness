@@ -371,7 +371,8 @@ export function App() {
   // Inside an Office frame the fold is the shell's value, kept in step both ways.
   useEffect(() => syncSpacePanel({
     get: () => useApp.getState().panelOpen,
-    set: (open) => useApp.getState().setPanel(open, 'files'),
+    // The panel opens on what it was closed on. Only a page that has not chosen a tab yet starts on the files.
+    set: (open) => { const state = useApp.getState(); state.setPanel(open, open && state.panelTab === 'plan' ? 'files' : undefined); },
     subscribe: (listener) => useApp.subscribe((state, before) => { if (state.panelOpen !== before.panelOpen) listener(state.panelOpen); }),
   }), []);
   useEffect(() => syncSpaceSidebar({

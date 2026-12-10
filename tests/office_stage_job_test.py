@@ -4,6 +4,7 @@ import io
 import json
 import os
 import threading
+import time
 import hashlib
 from pathlib import Path
 import unittest
@@ -441,6 +442,35 @@ class StageJobTests(unittest.TestCase):
         with job.update_lock(self.base, fixtures.service, self.host) as fd, self.assertRaisesRegex(ValueError, "stage_capacity"):
             job.retain_committed_locked(self.base, cfg, fixtures.service, fixtures.update, self.host, fd)
         self.assertTrue(all((self.base / (fixtures.update.PREFIX + identity)).exists() for identity in ids))
+
+    def age(self, identity):
+        past = time.time() - job.UNACTIVATED_GRACE_SECONDS - 60
+        os.utime(self.base / (fixtures.update.PREFIX + identity) / fixtures.update.COMPLETE, (past, past))
+
+    def sweep(self):
+        cfg = fixtures.service.load_config(self.base, fixtures.fixtures.ORIGIN, 41871, self.host)
+        with job.update_lock(self.base, fixtures.service, self.host) as fd:
+            job.retain_committed_locked(self.base, cfg, fixtures.service, fixtures.update, self.host, fd)
+        return {path.name[len(fixtures.update.PREFIX):] for path in self.base.glob(fixtures.update.PREFIX + "*") if path.is_dir()}
+
+    def test_stages_never_activated_are_removed_but_pending_fresh_and_committed_stay(self):
+        current = self.commit_release("0.1.29")
+        abandoned = self.stage_release("0.1.30")
+        waiting = self.stage_release("0.1.31")
+        self.age(abandoned)
+        self.age(waiting)
+        self.assertEqual(self.sweep(), {current, waiting})
+        self.assertEqual(json.loads((self.base / job.PENDING).read_bytes())["stage_id"], waiting)
+        fresh = self.stage_release("0.1.32")
+        self.assertEqual(self.sweep(), {current, waiting, fresh} - {waiting})
+        self.data_preserved()
+
+    def test_abandoned_stages_no_longer_fill_the_stage_limit(self):
+        current = self.commit_release("0.1.29")
+        for minor in range(30, 38):
+            identity = self.stage_release("0.1." + str(minor))
+            self.age(identity)
+        self.assertEqual(self.sweep(), {current, identity})
 
     def test_cold_bootstrap_reports_updated_only_after_tuple_version_and_running_proof(self):
         (self.base/"connection-key").write_bytes(b"A"*64)
