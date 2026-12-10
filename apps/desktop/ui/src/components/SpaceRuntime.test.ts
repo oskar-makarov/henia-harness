@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   effects: [] as (() => void)[], cleanup: new Map<number, () => void>(),
   request: vi.fn(), event: null as null | ((id: string, event: CoreEvent) => void),
   state: null as null | ((state: ConnectionState) => void), subscriptions: 0,
-  created: [] as unknown[], sockets: [] as unknown[],
+  created: [] as unknown[], sockets: [] as unknown[], remote: false,
 }));
 vi.mock('../transport/ws', async (original) => {
   const actual = await original<typeof import('../transport/ws')>();
@@ -43,7 +43,7 @@ vi.mock('react', async (original) => ({
     });
   },
 }));
-vi.mock('../transport', () => ({ remoteClient: false, isDesktop: false, transport: {
+vi.mock('../transport', () => ({ get remoteClient() { return h.remote; }, isDesktop: false, transport: {
   request: (command: Command) => h.request(command),
   subscribe: (listener: typeof h.event) => { h.event = listener; return () => { h.event = null; }; },
   onState: (listener: typeof h.state) => { h.state = listener; return () => { h.state = null; }; },
@@ -201,7 +201,7 @@ async function fixture(held = false, holdRpc: 'ListSessions' | 'GetSession' | nu
 beforeEach(() => {
   vi.resetModules(); vi.useFakeTimers();
   h.slots = []; h.cursor = 0; h.effects = []; h.cleanup.clear(); h.request.mockReset(); h.subscriptions = 0;
-  h.created = []; h.sockets = [];
+  h.created = []; h.sockets = []; h.remote = false;
   useStartup.setState({ stage: 'core', done: false, error: null, splash: false });
 });
 afterEach(async () => {
@@ -250,6 +250,22 @@ describe('Office runtime reconnect lifecycle', () => {
     expect(f.frame().props.hidden).toBe(false);
     expect(f.alert()).toBeUndefined();
     expect(f.alert()).toBeUndefined();
+  });
+
+  it('answers a command the computer refuses a phone, and keeps the workspace open', async () => {
+    h.remote = true;
+    const f = await fixture(); await f.startup; await f.flush();
+    const usual = h.request.getMockImplementation()!;
+    h.request.mockImplementation(async (command: Command) => {
+      if (command.type === 'SpaceCoreSend') throw new Error('Not allowed from the network.');
+      return usual(command);
+    });
+    const refused = f.inner.request({ type: 'ListProviders' }).then(() => 'answered', (error: Error) => error.message);
+    await f.flush();
+    expect(await refused).toContain('Not allowed');
+    expect(f.alert()).toBeUndefined();
+    expect(f.frame().props.hidden).toBe(false);
+    expect(f.calls.some(call => call.type === 'CloseSpaceRuntime')).toBe(false);
   });
 
   it('preserves policy close1008 instead of rewriting it as1006', async () => {

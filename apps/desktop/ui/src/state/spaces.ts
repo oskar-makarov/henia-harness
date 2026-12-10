@@ -85,20 +85,32 @@ export const useSpaces = create<SpacesState>((set, get) => ({
       if (e.type === 'SpaceFrame') set((s) => ({ frames: { ...s.frames, [e.space_id]: { url: frameUrl(e.frame), width: e.width, height: e.height } } }));
       if (e.type === 'SpaceRuntimeUpdateChanged') runtimeEvent(e.space_id, e.update);
     });
+    // A list that did not arrive (a phone whose link dropped) is asked for again on the next
+    // connection: without it the switcher says "Local" and the chosen space never opens.
+    let loaded = false;
+    let loading = false;
+    const load = async () => {
+      if (loaded || loading) return;
+      loading = true;
+      try {
+        const { spaces } = await transport.request({ type: 'ListSpaces' });
+        loaded = true;
+        set({ profiles: spaces, visited: get().activeId ? [get().activeId!] : [], error: null });
+        const id = get().activeId;
+        if (id && !spaces.some((s) => s.id === id)) get().select(null);
+        if (id && spaces.some((s) => s.id === id)) set({ projectId: spaces.find((s) => s.id === id)?.projects[0]?.id ?? null });
+      } catch (error) { set({ error: String(error) }); }
+      finally { loading = false; }
+    };
     transport.onState(next => {
+      if (next === 'open') void load();
       if (next === connection) return;
       connection = next; generation++; events.clear(); retired.clear(); requests.clear();
       set({ runtimeUpdates: {}, runtimeUpdatePending: {}, runtimeUpdateErrors: {} });
       const id = get().dialogId;
       if (next === 'open' && id) void get().loadRuntimeUpdate(id);
     });
-    try {
-      const { spaces } = await transport.request({ type: 'ListSpaces' });
-      set({ profiles: spaces, visited: get().activeId ? [get().activeId!] : [] });
-      const id = get().activeId;
-      if (id && !spaces.some((s) => s.id === id)) get().select(null);
-      if (id && spaces.some((s) => s.id === id)) set({ projectId: spaces.find((s) => s.id === id)?.projects[0]?.id ?? null });
-    } catch (error) { set({ error: String(error) }); }
+    await load();
   },
   select(id) {
     set({ activeId: id, visited: id && !get().visited.includes(id) ? [...get().visited, id] : get().visited, legacy: false, projectId: get().profiles.find((s) => s.id === id)?.projects[0]?.id ?? null, sessionId: null, sessions: [], error: null });

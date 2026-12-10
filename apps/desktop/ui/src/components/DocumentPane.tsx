@@ -9,7 +9,7 @@ import { CopyButton, IconButton } from './ui';
 import '../styles/documents.css';
 import { ZoomSurface } from './ZoomSurface';
 import { FileEditor } from './FileEditor';
-import { spaceClient } from '../lib/spaceClient';
+import { canEditFiles } from '../lib/explorer';
 
 /** The path of a document inside its Office project, as the bridge names it; null when it lies outside. */
 function projectPath(ref: DocumentRef): string | null {
@@ -94,7 +94,7 @@ function DocumentView({ document: ref }: { document: DocumentRef }) {
   const kind = documentKind(ref.path);
   const name = ref.path.split(/[\\/]/).pop() || 'document';
   const [editing, setEditing] = useState(false);
-  const editPath = spaceClient ? projectPath(ref) : null;
+  const editPath = canEditFiles ? projectPath(ref) : null;
   useEffect(() => {
     let live = true;
     const controller = new AbortController();

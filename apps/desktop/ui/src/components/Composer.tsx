@@ -14,7 +14,9 @@ import { t, type Key } from '../i18n';
 import { cx, fmtCost, fmtPrice, fmtSpan, fmtTokens } from '../lib/format';
 import type { CostEstimate } from '@protocol/CostEstimate';
 import { estimateText, hasEngines } from '../lib/engines';
-import { Elapsed, Icon, Menu, useNow, type MenuTrigger } from './ui';
+import { Elapsed, Icon, Menu, Modal, useNow, type MenuTrigger } from './ui';
+import { confirmPresence } from '../remote/presence';
+import { spaceClient } from '../lib/spaceClient';
 import { PickMenu, type PickItem } from './PickMenu';
 import { isMac } from './WindowControls';
 import { ScheduleForm } from './Schedules';
@@ -147,23 +149,42 @@ function AgentOptions() {
   );
 }
 
+/** The session's model by name, where it cannot be changed. */
+function FixedModel() {
+  const model = useActive((s) => s.summary.model);
+  if (!model) return null;
+  return <span className="pill-select static"><Icon name="cpu" /><span className="trunc">{model}</span></span>;
+}
+
 /** Henia's permission mode, the one mode control. For an agent it also sets the agent's own. */
 function ModeMenu() {
   const mode = useActive((s) => s.summary.permission_mode) ?? 'ask';
   const agent = useActive((s) => s.summary.engine.kind === 'agent') ?? false;
   const setMode = useApp((s) => s.setMode);
+  const [askFull, setAskFull] = useState(false);
+  // A phone is easy to tap by accident and is not where the work runs: full access takes a
+  // second, explicit answer and then the face, fingerprint or PIN, as "Allow once" does.
+  const pick = (next: PermissionMode) => {
+    if (remoteClient && next === 'full_access' && mode !== 'full_access') setAskFull(true);
+    else setMode(next);
+  };
+  const confirmFull = async () => {
+    setAskFull(false);
+    if (await confirmPresence()) setMode('full_access');
+  };
   return (
+    <>
     <PickMenu
       title={t('mode.title')}
       items={MODES.map((m) => ({ id: m.id, label: t(m.label), note: t(m.note), selected: m.id === mode }))}
-      onPick={(m) => setMode(m.id as PermissionMode)}
+      onPick={(m) => pick(m.id as PermissionMode)}
       trigger={(p) => (
         <button type="button" className="pill-select" {...p}>
           <Icon name="shield" /><span className="trunc">{t(MODES.find((m) => m.id === mode)!.label)}</span><Icon name="down" />
         </button>
       )}
       footer={
-        agent
+        agent || remoteClient
           ? undefined
           : (close) => (
               <button type="button" role="menuitem" className="mi" onClick={() => { openScope(); close(); }}>
@@ -173,6 +194,19 @@ function ModeMenu() {
             )
       }
     />
+    {askFull && (
+      <Modal
+        title={t('mode.fullAsk')}
+        onClose={() => setAskFull(false)}
+        footer={<>
+          <button type="button" className="btn btn-ghost" data-autofocus onClick={() => setAskFull(false)}>{t('common.cancel')}</button>
+          <button type="button" className="btn btn-danger" onClick={() => void confirmFull()}>{t('mode.fullYes')}</button>
+        </>}
+      >
+        <p>{t('mode.fullAskText')}</p>
+      </Modal>
+    )}
+    </>
   );
 }
 
@@ -629,7 +663,7 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
         <textarea
           ref={area}
           className="scroll"
-          rows={2}
+          rows={remoteClient && !wait ? 1 : 2}
           value={text}
           aria-label={t('composer.message')}
           {...slash.aria}
@@ -665,8 +699,8 @@ ${add}` : add)); area.current?.focus(); }} />
           <div className="rt">
             <Estimate text={text} />
             {busy && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={stop} aria-keyshortcuts="Control+Escape" data-tip={t('composer.stopShortcut')}>
-                <Icon name="stop" size="sm" />{t('composer.stop')}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={stop} aria-keyshortcuts="Control+Escape" aria-label={t('composer.stop')} data-tip={t('composer.stopShortcut')}>
+                <Icon name="stop" size="sm" /><span className="stop-l">{t('composer.stop')}</span>
               </button>
             )}
             {canSendNow && (
@@ -675,8 +709,8 @@ ${add}` : add)); area.current?.focus(); }} />
               </button>
             )}
             {busy ? (
-              <button type="button" className="btn btn-primary btn-sm" disabled={!canSend} onClick={() => submit()}>
-                <Icon name="queue" size="sm" />{t('composer.queue')}<kbd>{t('key.enter')}</kbd>
+              <button type="button" className="btn btn-primary btn-sm" disabled={!canSend} aria-label={t('composer.queue')} onClick={() => submit()}>
+                <Icon name="queue" size="sm" /><span className="queue-l">{t('composer.queue')}</span><kbd>{t('key.enter')}</kbd>
               </button>
             ) : (
               <button type="button" className="btn btn-primary btn-sm btn-icon" disabled={!canSend} aria-label={t('composer.send')} data-tip={t('composer.send')} onClick={() => submit()}>
@@ -687,11 +721,10 @@ ${add}` : add)); area.current?.focus(); }} />
         </div>
       </div>
       <div className="comp-opts">
-        {isAgent ? <AgentOptions /> : <ModelMenu />}
-        {!remoteClient && <>
+        {/* A phone in a workspace may not change the model there (the computer refuses). */}
+        {remoteClient && spaceClient ? <FixedModel /> : isAgent ? <AgentOptions /> : <ModelMenu />}
         <ModeMenu />
-        <ScopeChip />
-        </>}
+        {!remoteClient && <ScopeChip />}
       </div>
     </div>
   );

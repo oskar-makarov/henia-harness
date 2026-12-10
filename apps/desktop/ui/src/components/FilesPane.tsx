@@ -9,7 +9,7 @@ import { t, type Key } from '../i18n';
 import { cx } from '../lib/format';
 import { documentKind, openDocument } from '../lib/documents';
 import { insertIntoComposer } from '../lib/composerBus';
-import { editCreate, editMkdir, gitStatus, langOf, listDir, markOf, readFile, reveal, visible, type FsEntry, type FsText } from '../lib/explorer';
+import { editCreate, editMkdir, gitStatus, langOf, listDir, markOf, readFile, reveal, visible, type FsEntry, type FsText, canEditFiles } from '../lib/explorer';
 import { useTerminals } from '../lib/terminals';
 import { useConflicts, type ConflictFolder } from '../lib/conflicts';
 import { Icon, IconButton } from './ui';
@@ -202,7 +202,7 @@ function FilesTree() {
     setSelected(e.path);
     if (e.dir) toggle(e);
     // A dotfile such as .env, or a type the viewers do not know, is read only by the editor.
-    else if (spaceClient && (e.name.startsWith('.') || isEnvFile(e.path) || documentKind(e.path) === 'unsupported')) { setViewing(null); setEditing({ path: e.path, isNew: false }); }
+    else if (canEditFiles && (e.name.startsWith('.') || isEnvFile(e.path) || documentKind(e.path) === 'unsupported')) { setViewing(null); setEditing({ path: e.path, isNew: false }); }
     else if (documentKind(e.path) !== 'text') openDocument(e.path, undefined, root);
     else { setEditing(null); setViewing(e.path); }
   };
@@ -278,8 +278,8 @@ function FilesTree() {
             {!spaceClient && <IconButton small label={t('files.terminalHere')} icon="term" onClick={() => terminalHere(sel)} />}
           </>
         )}
-        {spaceClient && <IconButton small label={t('files.newFile')} icon="plus" onClick={() => setCreating({ kind: 'file', name: '' })} />}
-        {spaceClient && <IconButton small label={t('files.newFolder')} icon="folder" onClick={() => setCreating({ kind: 'dir', name: '' })} />}
+        {canEditFiles && <IconButton small label={t('files.newFile')} icon="plus" onClick={() => setCreating({ kind: 'file', name: '' })} />}
+        {canEditFiles && <IconButton small label={t('files.newFolder')} icon="folder" onClick={() => setCreating({ kind: 'dir', name: '' })} />}
         <IconButton small label={showHidden ? t('files.hideHidden') : t('files.showHidden')} icon="eye" pressed={showHidden} onClick={() => setShowHidden(!showHidden)} />
         <IconButton small label={t('files.refresh')} icon="refresh" onClick={refresh} />
       </div>
@@ -329,7 +329,7 @@ function FilesTree() {
       </div>
       {editing ? (
         <FileEditor key={editing.path} root={root} path={editing.path} isNew={editing.isNew} onClose={() => setEditing(null)} onSaved={refresh} />
-      ) : viewing && <Viewer root={root} path={viewing} onClose={() => setViewing(null)} onEdit={spaceClient ? () => setEditing({ path: viewing, isNew: false }) : undefined} />}
+      ) : viewing && <Viewer root={root} path={viewing} onClose={() => setViewing(null)} onEdit={canEditFiles ? () => setEditing({ path: viewing, isNew: false }) : undefined} />}
     </div>
   );
 }

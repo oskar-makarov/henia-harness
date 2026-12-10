@@ -353,6 +353,9 @@ export const de: Dictionary = {
   'mode.plan.note': 'Liest und plant, schreibt nie',
   'mode.full': 'Voller Zugriff',
   'mode.full.note': 'Es wird nichts gefragt',
+  'mode.fullAsk': 'Vollzugriff aktivieren?',
+  'mode.fullAskText': 'Der Agent auf Ihrem Computer führt dann Befehle aus und ändert und löscht Dateien, ohne zu fragen.',
+  'mode.fullYes': 'Aktivieren',
 
   'model.choose': 'Modell wählen',
   'model.loading': 'Modelle werden geladen',

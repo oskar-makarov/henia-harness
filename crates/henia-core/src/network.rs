@@ -201,6 +201,8 @@ pub fn network_may(command: &Command) -> bool {
         | Command::ListSpaceSessions { .. }
         | Command::OpenSpaceRuntime { .. }
         | Command::CloseSpaceRuntime { .. } => true,
+        // The session's access mode. The phone app asks twice before full access.
+        Command::SetPermissionMode { .. } => true,
         // The session's model, its agent's options and the engine it goes on with, chosen
         // among the providers and agents set up on the computer, as the composer does there.
         // Adding, editing or enabling providers and models stays with the computer, and the
@@ -215,8 +217,13 @@ pub fn network_may(command: &Command) -> bool {
         | Command::ContinueOn { .. } => true,
         Command::SpaceCoreSend { data, .. } => {
             data.len() <= 48 << 20
-                && serde_json::from_str::<henia_protocol::ClientMessage>(data)
-                    .is_ok_and(|message| phone_session_may(&message.command))
+                && serde_json::from_str::<henia_protocol::ClientMessage>(data).is_ok_and(
+                    |message| {
+                        // In a workspace the access mode too; its model and engine do not.
+                        phone_session_may(&message.command)
+                            || matches!(message.command, Command::SetPermissionMode { .. })
+                    },
+                )
         }
         _ => phone_session_may(command),
     }
@@ -561,6 +568,18 @@ mod tests {
         ] {
             assert!(network_may(&wrap(command)));
         }
+        // The access mode is chosen in a workspace too; the model and engine are not.
+        let mode = Command::SetPermissionMode {
+            session_id: "s".into(),
+            mode: henia_protocol::PermissionMode::FullAccess,
+        };
+        assert!(network_may(&mode) && network_may(&wrap(mode)));
+        let model = Command::SetModel {
+            session_id: "s".into(),
+            provider_id: "p".into(),
+            model: "m".into(),
+        };
+        assert!(!network_may(&wrap(model)));
         let recovery = Command::SetRemoteRecoveryKey {
             device_id: "own".into(),
             public_key: "key".into(),
@@ -685,6 +704,23 @@ mod tests {
             session_id: id(),
             request_id: id(),
             decision: PermissionDecision::AllowAlways { prefix: None }
+        }));
+        for mode in [
+            henia_protocol::PermissionMode::Ask,
+            henia_protocol::PermissionMode::Auto,
+            henia_protocol::PermissionMode::AcceptEdits,
+            henia_protocol::PermissionMode::Plan,
+            henia_protocol::PermissionMode::FullAccess,
+        ] {
+            assert!(network_may(&Command::SetPermissionMode {
+                session_id: id(),
+                mode
+            }));
+        }
+        // Changing what a mode may touch stays with the computer.
+        assert!(!network_may(&Command::SetSessionRoots {
+            session_id: id(),
+            roots: vec![]
         }));
         // Choosing among what is set up is allowed; setting it up is not.
         assert!(network_may(&Command::ListProviders));

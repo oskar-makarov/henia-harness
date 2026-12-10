@@ -352,6 +352,9 @@ export const ar: Dictionary = {
   'mode.plan.note': 'يقرأ ويخطط ولا يكتب أبدًا',
   'mode.full': 'وصول كامل',
   'mode.full.note': 'لا يسأل عن شيء',
+  'mode.fullAsk': 'تفعيل الوصول الكامل؟',
+  'mode.fullAskText': 'سيشغّل الوكيل على حاسوبك الأوامر ويعدّل الملفات ويحذفها دون سؤالك.',
+  'mode.fullYes': 'تفعيل',
 
   'model.choose': 'اختر نموذجًا',
   'model.loading': 'جارٍ تحميل النماذج',

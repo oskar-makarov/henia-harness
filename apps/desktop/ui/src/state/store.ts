@@ -636,7 +636,8 @@ export const useApp = create<AppState>((set, get) => {
         const [{ sessions }, { schedules }] = await Promise.all([
           transport.request({ type: 'ListSessions' }),
           remoteClient ? { schedules: [] } : transport.request({ type: 'ListSchedules', session_id: null }),
-          remoteClient ? get().loadProviders().catch(() => undefined) : get().loadProviders(),
+          // A phone in a workspace may not read its providers (it cannot change the model there).
+          remoteClient ? (spaceClient ? undefined : get().loadProviders().catch(() => undefined)) : get().loadProviders(),
         ]);
         set({ schedules: schedules.slice().sort(bySoonest) });
         const sorted = sessions.slice().sort(byUpdate);

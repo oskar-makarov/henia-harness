@@ -52,6 +52,7 @@ import { TaskEditorDialog } from './components/TaskEditor';
 import { installTaskCommands } from './lib/taskCommands';
 import { installProjectCommands } from './lib/projectCommands';
 import { isStopShortcut } from './lib/stopShortcut';
+import { phoneViewport } from './lib/phoneViewport';
 import { localControlsAvailable, panelTabAvailable } from './lib/availability';
 import { SpaceSetup, SpaceDialogs, SpaceSwitcher } from './components/Spaces';
 import { useSpaces } from './state/spaces';
@@ -260,7 +261,11 @@ function Main() {
         <span className="m-only"><IconButton label={t('mobile.sessions')} icon="left" onClick={() => useApp.getState().showList()} /></span>
         {summary ? <SessionMenu title={summary.title} id={summary.id} onReview={() => setReviewOpen(true)} /> : <h3 className="trunc" />}
         {summary && <StatusBadge state={summary.state} wait={summary.limit_wait} />}
-        {summary && (summary.engine.kind === 'agent' || hasEngines()) && (
+        {/* A phone in a workspace may not move the session to another engine: its name only. */}
+        {summary && remoteClient && spaceClient && summary.engine.kind === 'agent' && (
+          <span className="chip engine-chip"><Icon name="term" /><span className="trunc">{summary.engine.agent_name}</span></span>
+        )}
+        {summary && !(remoteClient && spaceClient) && (summary.engine.kind === 'agent' || hasEngines()) && (
           <EngineMenu
             trigger={(p) => {
               const name = summary.engine.kind === 'agent' ? (summary.engine.agent_name ?? '') : (providerName ?? summary.provider_id ?? '');
@@ -287,7 +292,7 @@ function Main() {
             <SpendChip context={{ tokens: summary.context_tokens, limit }} />
           </>
         )}
-        {remoteClient && !spaceClient && <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, 'preview')} />}
+        {remoteClient && <IconButton label={panelOpen ? t('panel.hide') : t('panel.show')} icon="panel-r" pressed={panelOpen} onClick={() => setPanel(!panelOpen, spaceClient ? 'files' : 'preview')} />}
       </div>
       <OfflineBar onResize={onOfflineResize} />
       <Feed key={`feed-${sessionId}`} />
@@ -385,23 +390,41 @@ export function App() {
     if (!remoteClient || spaceClient) return;
     const viewport = window.visualViewport;
     let pending = 0;
+    const root = document.documentElement;
     const apply = () => {
       pending = 0;
-      document.documentElement.style.setProperty('--app-height', `${viewport?.height ?? innerHeight}px`);
-      document.documentElement.style.setProperty('--app-top', `${viewport?.offsetTop ?? 0}px`);
+      const win = document.querySelector('.win.remote');
+      const place = phoneViewport({
+        height: viewport?.height ?? innerHeight,
+        offsetTop: viewport?.offsetTop ?? 0,
+        innerHeight,
+        screenHeight: innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height),
+        safeTop: win ? parseFloat(getComputedStyle(win).paddingTop) || 0 : 0,
+        installedIos: (navigator as { standalone?: boolean }).standalone === true,
+      });
+      root.style.setProperty('--app-height', `${place.height}px`);
+      root.style.setProperty('--app-top', `${place.top}px`);
+      root.style.setProperty('--app-kb', `${place.keyboard}px`);
+      root.classList.toggle('kb', innerHeight - (viewport?.height ?? innerHeight) > 150);
     };
     const resize = () => { if (!pending) pending = requestAnimationFrame(apply); };
+    // iOS may report the closed keyboard late, with no event of its own.
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => { clearTimeout(late); late = setTimeout(resize, 350); };
     resize();
     viewport?.addEventListener('resize', resize);
     viewport?.addEventListener('scroll', resize);
     window.addEventListener('resize', resize);
+    document.addEventListener('focusout', settle);
     return () => {
       cancelAnimationFrame(pending);
+      clearTimeout(late);
       viewport?.removeEventListener('resize', resize);
       viewport?.removeEventListener('scroll', resize);
       window.removeEventListener('resize', resize);
-      document.documentElement.style.removeProperty('--app-height');
-      document.documentElement.style.removeProperty('--app-top');
+      document.removeEventListener('focusout', settle);
+      root.classList.remove('kb');
+      for (const name of ['--app-height', '--app-top', '--app-kb']) root.style.removeProperty(name);
     };
   }, []);
 

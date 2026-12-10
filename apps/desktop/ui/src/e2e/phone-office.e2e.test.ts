@@ -277,6 +277,10 @@ it('keeps paired phones inside their owned Office channels while desktop work su
     expect(desktop.closed).toHaveLength(0);
     expect((await mobile.request({ type: 'ListSessions' })).sessions.map((s) => s.id)).toContain(sessionId);
     expect((await mobile.request({ type: 'GetSession', session_id: sessionId })).session.info.id).toBe(sessionId);
+    // The access mode is the one setting of a workspace session a phone may change.
+    await mobile.request({ type: 'SetPermissionMode', session_id: sessionId, mode: 'auto' });
+    expect((await desktop.request({ type: 'GetSession', session_id: sessionId })).session.info.permission_mode).toBe('auto');
+    await mobile.request({ type: 'SetPermissionMode', session_id: sessionId, mode: 'ask' });
 
     for (const command of [
       { type: 'ListProviders' },

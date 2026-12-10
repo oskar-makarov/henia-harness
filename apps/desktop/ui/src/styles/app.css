@@ -940,9 +940,42 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
   .remote .win-ctl{gap:4px}
   .remote .main{grid-template-rows:auto minmax(0,1fr) auto}
   .remote .main-h{height:auto;min-height:var(--size-head);flex-wrap:wrap;padding-block:var(--space-1)}
-  .remote .main-h>.pop:has(.ses-title){flex:1 1 calc(100% - var(--size-touch) - var(--space-4));min-width:var(--size-control-sm)}
+  /* The first row is back, title and the panel button; the status and chips go under it. */
+  .remote .main-h>*{order:1}
+  .remote .main-h>.m-only,.remote .main-h>button:last-child{order:0}
+  .remote .main-h>.pop:has(.ses-title){order:0;flex:1 1 calc(100% - 2 * var(--size-touch) - var(--space-8));min-width:var(--size-control-sm)}
 }
 @media(max-width:360px){.remote .win-bar>.med{display:none}}
+@media(max-width:380px){
+  /* Long hints (German) fit their rows on the narrowest phones. */
+  .remote .comp textarea::placeholder{font-size:var(--text-sm)}
+  .remote .comp textarea:placeholder-shown{min-height:calc(var(--space-12) + var(--space-2))}
+  .remote .comp-bar .rt .queue-l{display:none}
+  .remote .sub-main{grid-template-columns:var(--size-col-icon) minmax(0,1fr) var(--size-icon-sm)}
+  .remote .sub-main>.sub-tok{display:none}
+}
+/* Over the whole screen: clear of the status bar and the home indicator. */
+.remote .viewer{padding-top:max(var(--space-4),env(safe-area-inset-top));padding-bottom:max(var(--space-4),env(safe-area-inset-bottom))}
+.remote .toasts{bottom:calc(var(--space-4) + var(--app-kb,0px) + env(safe-area-inset-bottom))}
+/* The keyboard covers the home indicator: no room is kept for it. */
+html.kb .win.remote{padding-bottom:0}
+@media(max-width:640px){
+  /* A phone has no room for the message ticks beside the feed. */
+  .remote .message-nav{display:none}
+  .remote .main:has(.message-nav) .feed{padding-inline:var(--space-3) var(--space-2)}
+  .remote .main:has(.message-nav) .comp-wrap{inset-inline:var(--space-2)}
+  /* Attach, stop and send share one row under the text. */
+  .remote .comp .comp-bar{flex-wrap:nowrap}
+  .remote.win .comp-bar .rt{flex:1 1 0;min-width:0;flex-wrap:nowrap;justify-content:flex-end}
+  .remote .comp-bar .rt .btn{min-width:var(--size-touch);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .remote .comp-bar .rt .stop-l{display:none}
+  /* An empty field is as tall as its rows say, so a two line placeholder is not cut. */
+  .remote .comp textarea:placeholder-shown{height:auto!important}
+  .remote .comp-opts{flex-wrap:nowrap}
+  /* A subagent keeps its name, its tokens and the arrow. */
+  .remote .sub-main{grid-template-columns:var(--size-col-icon) minmax(0,1fr) auto var(--size-icon-sm)}
+  .remote .sub-main>.sub-model,.remote .sub-main>.sub-act{display:none}
+}
 /* The body and composer already contribute one gap each below the input. */
 @media (display-mode:standalone){
   .win.remote{padding-bottom:max(0px,calc(env(safe-area-inset-bottom) - var(--pad) - var(--pad-island)))}
@@ -957,7 +990,7 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
 .phone-recovery{position:fixed;z-index:var(--z-toast);top:calc(env(safe-area-inset-top) + 64px);left:16px;right:16px;max-width:420px;margin-inline:auto;padding:16px;display:flex;flex-direction:column;gap:8px;background:var(--color-bg-base);border:1px solid var(--color-border-subtle);border-radius:16px}
 .gate-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:var(--radius-control);background:var(--color-accent-subtle);color:var(--color-accent-text)}
 .gate-mark svg{width:26px;height:26px}
-.gate-steps{margin:0;padding-inline-start:var(--space-5);display:flex;flex-direction:column;gap:var(--space-1-5)}
+.gate-steps{list-style:decimal;margin:0;padding-inline-start:var(--space-5);display:flex;flex-direction:column;gap:var(--space-1-5)}
 .gate-pin{text-align:center;letter-spacing:.3em;font-size:var(--text-lg);min-height:var(--size-touch)}
 .gate-err{margin:0;color:var(--color-danger)}
 .gate .input{min-height:var(--size-touch);font-size:16px}
@@ -966,7 +999,7 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
 /* Model, agent option and engine pickers on a phone: a sheet along the bottom edge with
    rows a finger can hit. The menu places itself inline, so the sheet overrides it. */
 @media(max-width:640px){
-  .remote-page .pop-menu.pick{left:8px!important;right:8px;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;max-height:min(70dvh,560px)!important}
+  .remote-page .pop-menu.pick{left:8px!important;right:8px;top:auto!important;bottom:calc(8px + var(--app-kb,0px) + env(safe-area-inset-bottom));width:auto;max-height:min(70dvh,560px,calc(var(--app-height,100dvh) - 16px))!important}
   .remote-page .pick-list{max-height:none;flex:1 1 auto}
   .remote-page .pick .mi{min-height:var(--size-touch)}
   .remote-page .pick-s{height:var(--size-touch)}

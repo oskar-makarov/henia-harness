@@ -325,6 +325,9 @@ export const en = {
   'mode.plan.note': 'Reads and plans, never writes',
   'mode.full': 'Full access',
   'mode.full.note': 'Nothing is asked',
+  'mode.fullAsk': 'Turn on full access?',
+  'mode.fullAskText': 'The agent on your computer will run commands, change and delete files without asking you.',
+  'mode.fullYes': 'Turn on',
 
   'model.choose': 'Choose a model',
   'model.loading': 'Loading models',

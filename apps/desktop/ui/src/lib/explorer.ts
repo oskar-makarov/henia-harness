@@ -1,6 +1,6 @@
 // The project tree of the Files tab: folders read one at a time from the desktop shell,
 // Git's marks, and a stand-in project on demo data.
-import { isDesktop } from '../transport';
+import { isDesktop, remoteClient } from '../transport';
 import { DEMO_TERMINAL } from './terminals';
 import { CONFLICTED } from '../transport/mockMerge';
 import { spaceClient, spaceEdit, spaceFiles } from './spaceClient';
@@ -18,6 +18,8 @@ export interface FsText {
 }
 
 export const explorerAvailable = !!spaceClient || isDesktop || DEMO_TERMINAL;
+/** Office files are written from the computer only: a phone reads them. */
+export const canEditFiles = !!spaceClient && !remoteClient;
 
 const invoke = async <T,>(command: string, args?: Record<string, unknown>) => (await import('@tauri-apps/api/core')).invoke<T>(command, args);
 
@@ -60,7 +62,7 @@ const entries = (dir: string, files: { name: string; is_dir: boolean }[]): FsEnt
 /** With `hidden` an Office folder is read by the editor, which also lists `.env` and other dotfiles. An old bridge or core fails loudly (its error reaches the tree), never silently without them. */
 export const listDir = async (root: string, dir: string, hidden = false): Promise<FsEntry[]> => {
   if (!spaceClient) return isDesktop ? invoke('fs_list', { root, dir }) : demoList(dir);
-  if (hidden) {
+  if (hidden && canEditFiles) {
     const edited = await spaceEdit(root, { action: 'list', path: dir });
     if (!Array.isArray(edited.files)) throw new Error('Invalid Office file listing.');
     if (edited.truncated) throw new Error('Office directory is too large to list completely.');

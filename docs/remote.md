@@ -19,7 +19,8 @@ turns and allow single commands, so every choice below starts from security.
 - Pairing by QR code shown on the computer. Several phones. Each one revocable from the
   computer, and the relay forgets it.
 - Phone rights equal LAN rights: view sessions, send messages, answer a permission once
-  (allow once or deny), stop a turn, upload an attachment into an existing session.
+  (allow once or deny), stop a turn, upload an attachment into an existing session, choose
+  the session's access mode (full access asks twice on the phone).
   A phone attachment is limited to 10 MB to fit the encrypted message limit.
 - Off by default. Turned on explicitly in Settings, Remote access. Turning it off closes
   the relay connection and every phone at once.
@@ -216,7 +217,8 @@ and it cannot carry the computer's key. The QR (or copied link) is the only way 
 The relay path ends in the same `server::connection` as the LAN path, with the same gate,
 `network_may`: list and open sessions, read usage, send a message, send now, cancel a
 queued message, stop a turn, continue now, cancel a wait, and answer a permission with
-"allow once" or "deny". "Always allow", edited commands, settings, keys, rules, providers,
+"allow once" or "deny". It also sets a session's access mode, in a workspace too, and, for
+sessions of the computer only, its model and engine. "Always allow", edited commands, settings, keys, rules, providers,
 telemetry, pairing and device management stay on the computer. Every command added to
 the protocol later is refused by default (`_ => false`).
 
@@ -262,7 +264,7 @@ once. The settings page shows which phones are connected right now.
 | Relay pretends to be the computer | Computer key pinned from the QR; IK fails without its private key | None |
 | Relay pretends to be a phone | Device key needed for IK; unknown keys refused by the computer | None |
 | **Compromised Worker serves malicious PWA code** | Non-extractable device key (cannot be copied out); strict CSP with no third-party code; the build is reproducible from the repo, so its files can be compared with what app.henia.site serves | **Malicious code running in the page can still use the key while the page is open and act as the phone.** End to end protects against a relay that only reads, not against one that also rewrites the app. Users who need more can serve the PWA themselves or use LAN mode. |
-| Stolen or lost phone | PWA lock (WebAuthn user verification or PIN, again after 15 minutes and before "allow once"); revoke from the computer (relay forgets it, sessions close); phone rights exclude settings and "always allow" | Someone who can pass the phone's own Face ID or PIN has phone rights until revoked |
+| Stolen or lost phone | PWA lock (WebAuthn user verification or PIN, again after 15 minutes, before "allow once" and before full access); revoke from the computer (relay forgets it, sessions close); phone rights exclude settings and "always allow" | Someone who can pass the phone's own Face ID or PIN has phone rights until revoked, including turning on full access |
 | Replay | Fresh ephemerals per session, counter nonces, strict order | None |
 | Brute-forcing pairing | 256-bit secret only in the QR fragment; ticket valid once, 5 minutes, 5 tries; relay checks a tag first; rate limits per IP | None practical |
 | Stealing `computer_id` to impersonate the computer to the relay | `computer_secret` checked by the object (TOFU) | Someone who registers a random id first gains nothing: ids are random and unguessable |

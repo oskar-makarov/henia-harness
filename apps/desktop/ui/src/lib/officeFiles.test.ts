@@ -1,8 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const host = vi.hoisted(() => ({ files: vi.fn(), media: vi.fn(), invoke: vi.fn() }));
-vi.mock('./spaceClient', () => ({ spaceClient: 'office', spaceFiles: host.files }));
-vi.mock('../transport', () => ({ isDesktop: true }));
+const host = vi.hoisted(() => ({ files: vi.fn(), media: vi.fn(), invoke: vi.fn(), edit: vi.fn(), remote: false }));
+vi.mock('./spaceClient', () => ({ spaceClient: 'office', spaceFiles: host.files, spaceEdit: host.edit }));
+vi.mock('../transport', () => ({ isDesktop: true, get remoteClient() { return host.remote; } }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: host.invoke }));
 vi.mock('./terminals', () => ({ DEMO_TERMINAL: false }));
 vi.mock('../state/store', () => ({ useApp: { getState: vi.fn() } }));
@@ -58,4 +58,20 @@ it('resolves sibling links from documents while refusing traversal above the pro
   host.files.mockClear();
   await expect(documentBlob({ root: '/project', path: '/project/../private.md', sessionId: null })).rejects.toThrow('inside');
   expect(host.files).not.toHaveBeenCalled();
+});
+
+it('lists dotfiles through the editor on the computer', async () => {
+  host.edit.mockResolvedValue({ scope: 2, files: [{ name: '.env', is_dir: false }] });
+  expect((await listDir('/project', '', true)).map((e) => e.name)).toEqual(['.env']);
+  expect(host.files).not.toHaveBeenCalled();
+});
+
+it('lets a phone read Office files only: no editor listing', async () => {
+  host.remote = true;
+  vi.resetModules();
+  const phone = await import('./explorer');
+  host.files.mockResolvedValue({ scope: 1, files: [] });
+  expect(phone.canEditFiles).toBe(false);
+  expect(await phone.listDir('/project', '', true)).toEqual([]);
+  expect(host.files).toHaveBeenCalledWith('/project', '');
 });

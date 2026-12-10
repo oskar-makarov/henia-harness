@@ -17,6 +17,10 @@ export const reconnectSpace = (id: string) => dispatchEvent(new CustomEvent('hen
 /** The device has no network at all, as the browser reports it. Unknown counts as online. */
 const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
+function requestId(data: string): number | null {
+  try { const { id } = JSON.parse(data) as { id?: unknown }; return Number.isSafeInteger(id) ? (id as number) : null; } catch { return null; }
+}
+
 /** The trusted client has separate UI storage and no access to desktop commands. */
 export function SpaceRuntime({ space }: { space: Space }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -272,7 +276,16 @@ export function SpaceRuntime({ space }: { space: Space }) {
             if (Number.isSafeInteger(message.id)) waiting.set(message.id, setTimeout(() => { if (live && connection === id) fail(t('space.loadingTimedOut')); }, 60000));
           } catch { /* The core validates each command. */ }
         }
-        void transport.request({ type: 'SpaceCoreSend', space_id: space.id, connection_id: id, data: data.data }).catch((e) => { if (live && connection === id && !failed) fail(e); });
+        const sent: string = data.data;
+        void transport.request({ type: 'SpaceCoreSend', space_id: space.id, connection_id: id, data: sent }).catch((e) => {
+          if (!live || connection !== id || failed) return;
+          // A command the computer does not let a phone run is that command's answer, not a
+          // broken connection: the page gets the refusal and the workspace stays open.
+          const refused = remoteClient && String(e).includes('Not allowed') ? requestId(sent) : null;
+          if (refused === null) { fail(e); return; }
+          clearTimeout(waiting.get(refused)); waiting.delete(refused);
+          post({ type: 'data', connection_id: id, data: JSON.stringify({ kind: 'response', id: refused, result: null, error: e instanceof Error ? e.message : String(e) }) });
+        });
       } else if (data.type === 'close' && id === connection) {
         connection = null;
         closeRuntime(id);

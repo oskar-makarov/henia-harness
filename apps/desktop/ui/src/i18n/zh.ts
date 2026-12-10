@@ -358,6 +358,9 @@ export const zh: Dictionary = {
   'mode.plan.note': '只读取和规划，从不写入',
   'mode.full': '完全访问',
   'mode.full.note': '什么都不询问',
+  'mode.fullAsk': '开启完全访问权限？',
+  'mode.fullAskText': '电脑上的智能体将直接运行命令、修改和删除文件，不再征求你的同意。',
+  'mode.fullYes': '开启',
 
   'model.choose': '选择模型',
   'model.loading': '正在加载模型',
