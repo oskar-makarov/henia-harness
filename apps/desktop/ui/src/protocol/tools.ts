@@ -123,6 +123,7 @@ export function permissionText(r: PermissionRequest): { title: Key; subject: str
   if (r.kind === 'tool') return { title: 'perm.title.tool', subject: r.tool, always: r.can_always ? { prefix: null } : null };
   if (r.kind === 'scope') return { title: 'perm.title.scope', subject: r.path ?? '', always: r.can_always ? { prefix: null } : null };
   if (r.kind === 'secret') return { title: 'perm.title.secret', subject: r.command ?? '', always: r.can_always ? { prefix: null } : null };
+  if (r.kind === 'promise') return { title: 'perm.title.promise', subject: r.command ?? '', always: null };
   if (r.kind === 'budget') return { title: 'perm.title.budget', subject: r.command ?? '', always: null };
   if (r.kind === 'internet') return { title: 'perm.title.internet', subject: r.command ?? '', always: r.can_always ? { prefix: null } : null };
   if (r.kind === 'site') return { title: 'perm.title.site', subject: r.command ?? '', always: r.can_always ? { prefix: null } : null };

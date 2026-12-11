@@ -2698,6 +2698,8 @@ export const zh: Dictionary = {
   'perm.wantsMerge': '代理想操作合并队列：它会向分支提交并运行项目的命令。',
   'perm.title.budget': '超出会话预算',
   'perm.wantsBudget': '下一个请求会超出本会话的预算。允许后才能继续。',
+  'perm.title.promise': '保存项目约定',
+  'perm.wantsPromise': '此项目之后的每个会话都会被要求遵守它。仅当这是你的要求时才允许。',
 
   // Hardware
   'panel.serial': '串口',

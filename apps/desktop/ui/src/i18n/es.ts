@@ -2698,6 +2698,8 @@ export const es: Dictionary = {
   'perm.wantsMerge': 'El agente quiere actuar en la cola de fusión: confirma commits en una rama y ejecuta los comandos del proyecto.',
   'perm.title.budget': 'Superar el presupuesto de la sesión',
   'perm.wantsBudget': 'La siguiente petición supera el presupuesto de esta sesión. Permítelo para continuar.',
+  'perm.title.promise': 'Guardar un compromiso del proyecto',
+  'perm.wantsPromise': 'Todas las sesiones posteriores de este proyecto deberán cumplirlo. Permítelo solo si es tu requisito.',
 
   // Hardware
   'panel.serial': 'Serie',

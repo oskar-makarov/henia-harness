@@ -230,7 +230,7 @@ Before a release check each one and record it with {tool}.\n",
 pub(crate) fn tool_def() -> ToolDef {
     ToolDef {
         name: NAME.into(),
-        description: "The project's standing requirements (promises), kept across sessions. add: when the owner states a rule that must always hold (\"a loader everywhere\", \"never publish this commit\"), not a one-off task; `check` says how to verify it (a command or what to look at). list: all with status; a passed mark goes stale after new commits. check: record the result of a verification you actually did, with `evidence`. Before a release check every promise.".into(),
+        description: "The project's standing requirements (promises), kept across sessions. add: when the owner states a rule that must always hold (\"a loader everywhere\", \"never publish this commit\"), not a one-off task; `check` says how to verify it (a command or what to look at). The user confirms each one before it is saved. list: all with status; a passed mark goes stale after new commits. check: record the result of a verification you actually did, with `evidence`. Before a release check every promise.".into(),
         parameters: json!({
             "type": "object",
             "properties": {

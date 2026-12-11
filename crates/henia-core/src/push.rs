@@ -245,9 +245,49 @@ pub(crate) fn concerns(event: &Event) -> bool {
 }
 
 pub(crate) fn on_event(shared: &Arc<Shared>, info: &SessionInfo, event: &Event) {
-    let Some(reason) = reason(info, event) else {
-        return;
-    };
+    if let Some(reason) = reason(info, event) {
+        wake(shared, reason);
+    }
+}
+
+/// Whether a message of a workspace's core says an agent there waits for the owner. Its
+/// ended turns are left out: what they belong to is not known here.
+fn asks_in_workspace(data: &str) -> bool {
+    if !data.contains("PermissionRequested") && !data.contains("QuestionAsked") {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(data).is_ok_and(|message| {
+        message["kind"] == "event"
+            && matches!(
+                message["event"]["type"].as_str(),
+                Some("PermissionRequested" | "QuestionAsked")
+            )
+    })
+}
+
+/// Wakes the phones for questions asked in a workspace. This computer hears of them only
+/// while it is connected to that workspace.
+pub(crate) async fn watch_workspaces(
+    shared: std::sync::Weak<Shared>,
+    mut events: tokio::sync::broadcast::Receiver<(String, Event)>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        let asking = match events.recv().await {
+            Ok((_, Event::SpaceCoreMessage { data, .. })) => asks_in_workspace(&data),
+            Ok(_) | Err(RecvError::Lagged(_)) => false,
+            Err(RecvError::Closed) => return,
+        };
+        if asking {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            wake(&shared, Reason::Asking);
+        }
+    }
+}
+
+fn wake(shared: &Arc<Shared>, reason: Reason) {
     let devices: Vec<_> = shared
         .store
         .push_subscriptions()
@@ -283,6 +323,23 @@ pub(crate) fn on_event(shared: &Arc<Shared>, info: &SessionInfo, event: &Event) 
 mod tests {
     use super::*;
     use aws_lc_rs::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
+
+    #[test]
+    fn a_workspace_wakes_the_phone_only_when_it_asks() {
+        for kind in ["PermissionRequested", "QuestionAsked"] {
+            assert!(asks_in_workspace(
+                &json!({"kind":"event","session_id":"s","event":{"type":kind}}).to_string()
+            ));
+        }
+        for data in [
+            json!({"kind":"event","event":{"type":"TextDelta","text":"QuestionAsked"}}),
+            json!({"kind":"response","id":1,"result":{"type":"PermissionRequested"}}),
+            json!({"kind":"event","event":{"type":"TurnFinished"}}),
+        ] {
+            assert!(!asks_in_workspace(&data.to_string()), "{data}");
+        }
+        assert!(!asks_in_workspace("QuestionAsked, not JSON"));
+    }
 
     #[test]
     fn only_known_push_services_are_called() {

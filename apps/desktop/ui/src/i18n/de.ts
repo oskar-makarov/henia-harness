@@ -2693,6 +2693,8 @@ export const de: Dictionary = {
   'perm.wantsMerge': 'Der Agent will in der Merge-Warteschlange handeln: Sie committet auf einen Branch und führt die Befehle des Projekts aus.',
   'perm.title.budget': 'Das Sitzungsbudget überschreiten',
   'perm.wantsBudget': 'Die nächste Anfrage überschreitet das Budget dieser Sitzung. Erlaube es, um weiterzumachen.',
+  'perm.title.promise': 'Eine Projektzusage speichern',
+  'perm.wantsPromise': 'Jede spätere Sitzung dieses Projekts wird angewiesen, sie einzuhalten. Nur erlauben, wenn es deine Vorgabe ist.',
 
   // Hardware
   'panel.serial': 'Seriell',

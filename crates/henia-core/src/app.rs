@@ -957,6 +957,10 @@ impl App {
             tokio::spawn(schedule::run(shared.clone()));
             crate::merge_queue::resume(&shared);
             tokio::spawn(crate::review::run(shared.clone()));
+            tokio::spawn(crate::push::watch_workspaces(
+                Arc::downgrade(&shared),
+                shared.events.subscribe(),
+            ));
             // Usage data goes out a minute after start and then every fifteen minutes.
             let sender = Arc::downgrade(&shared);
             tokio::spawn(async move {

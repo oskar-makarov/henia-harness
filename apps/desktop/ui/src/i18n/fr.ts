@@ -2689,6 +2689,8 @@ export const fr: Dictionary = {
   'perm.wantsMerge': 'L’agent veut agir sur la file de fusion : elle valide des commits sur une branche et exécute les commandes du projet.',
   'perm.title.budget': 'Dépasser le budget de la session',
   'perm.wantsBudget': 'La prochaine requête dépasse le budget de cette session. Autorisez-la pour continuer.',
+  'perm.title.promise': 'Enregistrer un engagement du projet',
+  'perm.wantsPromise': 'Toutes les prochaines sessions de ce projet devront le respecter. Autorisez seulement si c’est votre exigence.',
 
   // Hardware
   'panel.serial': 'Série',

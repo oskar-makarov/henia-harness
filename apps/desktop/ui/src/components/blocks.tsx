@@ -963,7 +963,7 @@ function Permission({ item }: { item: Item<'permission'> }) {
             {r.secret.outside_scope && <p className="xs warnc">{t('perm.secretOutside')}</p>}
           </>
         )}
-        <p className="xs">{r.kind === 'secret' ? t('perm.secretNote') : r.kind === 'hardware' ? t('perm.wantsHardware') : isCommand ? t('perm.wantsRun', { tool: r.tool }) : merge ? t('perm.wantsMerge') : r.kind === 'budget' ? t('perm.wantsBudget') : r.kind === 'tool' ? t('perm.wantsTool', { tool: r.tool }) : r.kind === 'site' ? t('perm.wantsSite'): r.kind === 'internet' ? t(r.tool === 'web_search' ? 'perm.wantsSearch' : 'perm.wantsFetch') : t('perm.wantsEdit', { tool: r.tool })}</p>
+        <p className="xs">{r.kind === 'secret' ? t('perm.secretNote') : r.kind === 'hardware' ? t('perm.wantsHardware') : isCommand ? t('perm.wantsRun', { tool: r.tool }) : merge ? t('perm.wantsMerge') : r.kind === 'budget' ? t('perm.wantsBudget') : r.kind === 'promise' ? t('perm.wantsPromise') : r.kind === 'tool' ? t('perm.wantsTool', { tool: r.tool }) : r.kind === 'site' ? t('perm.wantsSite'): r.kind === 'internet' ? t(r.tool === 'web_search' ? 'perm.wantsSearch' : 'perm.wantsFetch') : t('perm.wantsEdit', { tool: r.tool })}</p>
       </div>
       <div className="perm-f">
         <button

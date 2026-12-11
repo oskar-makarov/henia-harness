@@ -4027,6 +4027,9 @@ pub enum PermissionKind {
     /// Hardware: writing to a serial port, flashing a board, a camera shot, starting a
     /// simulator. `command` says what; "always" allows it for the rest of the session.
     Hardware,
+    /// The agent saving a standing requirement of the project, which later sessions get in
+    /// their instructions. `command` is its text.
+    Promise,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

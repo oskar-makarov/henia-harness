@@ -192,7 +192,7 @@ pub(crate) fn for_session(command: &mut tokio::process::Command, session_id: &st
 /// The variables a program of a session gets. Makes its temporary folder.
 pub(crate) fn session_env(session_id: &str) -> [(String, String); 2] {
     let tmp = session_tmp(session_id);
-    let _ = std::fs::create_dir_all(&tmp);
+    make_private(&tmp);
     [
         (SESSION_VAR.to_string(), session_id.to_string()),
         (TMP_VAR.to_string(), tmp.display().to_string()),
@@ -205,9 +205,42 @@ pub(crate) fn session_tmp(session_id: &str) -> std::path::PathBuf {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    std::env::temp_dir()
-        .join("henia-session")
-        .join(if name.is_empty() { "unnamed" } else { &name })
+    tmp_base().join(if name.is_empty() { "unnamed" } else { &name })
+}
+
+/// Where the sessions' temporary folders are. The system's temporary folder is each user's
+/// own on Windows.
+#[cfg(not(unix))]
+fn tmp_base() -> std::path::PathBuf {
+    std::env::temp_dir().join("henia-session")
+}
+
+/// `/tmp` is shared by every user of a server, who could take a name there first: the
+/// folders go into the user's own cache.
+#[cfg(unix)]
+fn tmp_base() -> std::path::PathBuf {
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    match absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache"))) {
+        Some(cache) => cache.join("henia-session"),
+        // No home to keep it in: a name nobody can guess.
+        None => {
+            static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            std::env::temp_dir().join(NAME.get_or_init(|| format!("henia-{}", crate::new_id())))
+        }
+    }
+}
+
+/// Makes the folder and, on Unix, its parents the user's alone.
+fn make_private(folder: &std::path::Path) {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let _ = builder.create(folder);
 }
 
 /// An agent's turn begins: from now on what it starts is its work.
@@ -1283,6 +1316,17 @@ mod tests {
         let gone_now = wait_for(|| left(&ids).is_empty());
         let others_stayed = !left(&HashSet::from([other.clone()])).is_empty();
         stop_left(&others.iter().collect::<Vec<_>>());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(!session_tmp(&session).starts_with(std::env::temp_dir()));
+            session_env(&session);
+            let mode = std::fs::metadata(session_tmp(&session))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
         let _ = std::fs::remove_dir_all(session_tmp(&session));
         let _ = std::fs::remove_dir_all(session_tmp(&other));
         assert!(!found.is_empty(), "the left child was not found");

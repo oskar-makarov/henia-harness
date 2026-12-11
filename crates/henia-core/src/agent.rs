@@ -2495,7 +2495,8 @@ impl Session {
                 | PermissionKind::Scope
                 | PermissionKind::Secret
                 | PermissionKind::Budget
-                | PermissionKind::Hardware => false,
+                | PermissionKind::Hardware
+                | PermissionKind::Promise => false,
             },
             command: command.clone(),
             path,

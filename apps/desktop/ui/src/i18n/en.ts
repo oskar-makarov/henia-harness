@@ -2667,6 +2667,8 @@ export const en = {
   'perm.wantsMerge': 'The agent wants to act on the merge queue: it lands commits on a branch and runs the project’s commands.',
   'perm.title.budget': 'Go over the session budget',
   'perm.wantsBudget': 'The next request goes over this session’s budget. Allow it to go on.',
+  'perm.title.promise': 'Save a project promise',
+  'perm.wantsPromise': 'Every later session of this project will be told to keep it. Allow only if these are your words.',
 
   // Hardware
   'panel.serial': 'Serial',

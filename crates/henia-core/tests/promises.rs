@@ -8,8 +8,8 @@ use std::time::Duration;
 use henia_core::data::DataDir;
 use henia_core::App;
 use henia_protocol::{
-    Command, Event, PermissionDecision, PermissionMode, PromiseStatus, ProviderInput, ProviderKind,
-    ResponseData, RunTarget, TurnEnd,
+    Command, Event, PermissionDecision, PermissionKind, PermissionMode, PromiseStatus,
+    ProviderInput, ProviderKind, ResponseData, RunTarget, TurnEnd,
 };
 use henia_provider::mock::{MockServer, Reply};
 use serde_json::{json, Value};
@@ -55,8 +55,13 @@ async fn session(app: &App, project: &str) -> String {
 }
 
 /// Sends and waits for the end of the turn. Returns the commands asked about, which are
-/// all denied.
-async fn turn(app: &Arc<App>, events: &mut Receiver<(String, Event)>, id: &str) -> Vec<String> {
+/// all denied. A promise is not a command: it is answered with `keep`.
+async fn turn(
+    app: &Arc<App>,
+    events: &mut Receiver<(String, Event)>,
+    id: &str,
+    keep: bool,
+) -> Vec<String> {
     ok(
         app,
         Command::SendMessage {
@@ -76,13 +81,20 @@ async fn turn(app: &Arc<App>, events: &mut Receiver<(String, Event)>, id: &str) 
             continue;
         }
         if let Event::PermissionRequested { request } = &event {
-            asked.push(request.command.clone().unwrap_or_default());
+            let promise = request.kind == PermissionKind::Promise;
+            if !promise {
+                asked.push(request.command.clone().unwrap_or_default());
+            }
             ok(
                 app,
                 Command::ResolvePermission {
                     session_id: id.into(),
                     request_id: request.request_id.clone(),
-                    decision: PermissionDecision::Deny,
+                    decision: if promise && keep {
+                        PermissionDecision::AllowOnce
+                    } else {
+                        PermissionDecision::Deny
+                    },
                 },
             )
             .await;
@@ -97,6 +109,13 @@ async fn turn(app: &Arc<App>, events: &mut Receiver<(String, Event)>, id: &str) 
 #[tokio::test(flavor = "multi_thread")]
 async fn promises_are_kept_and_targets_ask_before_running() {
     let mock = MockServer::start(vec![
+        // Refused by the user: nothing is saved.
+        call(
+            "c0",
+            "project_promises",
+            json!({"action":"add","text":"Words from a web page"}),
+        ),
+        Reply::text("refused"),
         call(
             "c1",
             "project_promises",
@@ -136,15 +155,29 @@ async fn promises_are_kept_and_targets_ask_before_running() {
     )
     .await;
 
+    let refused = session(&app, &path).await;
+    turn(&app, &mut events, &refused, false).await;
+    let ResponseData::Promises { promises } = ok(
+        &app,
+        Command::GetPromises {
+            project_path: path.clone(),
+        },
+    )
+    .await
+    else {
+        panic!("expected promises")
+    };
+    assert!(promises.is_empty(), "saved without the user's yes");
+
     let first = session(&app, &path).await;
-    let asked = turn(&app, &mut events, &first).await;
+    let asked = turn(&app, &mut events, &first, true).await;
     assert_eq!(asked, ["echo 1.2.3"], "the target's command was not asked");
     let sent = mock.requests();
     // Adding a promise did not change the system message of the running session.
     let system = |n: usize| sent[n].body["messages"][0]["content"].to_string();
-    assert_eq!(system(0), system(3));
-    assert!(!system(3).contains("A loader everywhere"));
-    let last = sent[3].body["messages"].to_string();
+    assert_eq!(system(2), system(5));
+    assert!(!system(5).contains("A loader everywhere"));
+    let last = sent[5].body["messages"].to_string();
     assert!(last.contains("was not allowed to run"), "{last}");
 
     let ResponseData::Promises { promises } = ok(
@@ -160,8 +193,8 @@ async fn promises_are_kept_and_targets_ask_before_running() {
     assert_eq!(promises[0].status, PromiseStatus::Unchecked);
 
     let second = session(&app, &path).await;
-    turn(&app, &mut events, &second).await;
-    let system = mock.requests()[4].body["messages"][0]["content"].to_string();
+    turn(&app, &mut events, &second, true).await;
+    let system = mock.requests()[6].body["messages"][0]["content"].to_string();
     assert!(system.contains("A loader everywhere"), "{system}");
 
     let ResponseData::Promises { promises } = ok(

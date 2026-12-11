@@ -66,6 +66,29 @@ impl Session {
         .map_err(|e| format!("The arguments are not valid JSON ({e})."))?;
         let project = self.info().project_path;
         if call.name == promises::NAME {
+            // Later sessions read a promise as the owner's requirement, so the owner says
+            // yes first, whatever the access mode: the words may come from a file or a page.
+            if args["action"] == "add" {
+                let mut shown = args["text"].as_str().unwrap_or_default().trim().to_string();
+                if let Some(check) = args["check"].as_str().map(str::trim) {
+                    if !check.is_empty() {
+                        shown.push_str(&format!("\n{check}"));
+                    }
+                }
+                let allowed = !shown.is_empty()
+                    && self
+                        .ask_once(
+                            henia_protocol::PermissionKind::Promise,
+                            promises::NAME,
+                            call.id.clone(),
+                            &shown,
+                            cancel,
+                        )
+                        .await?;
+                if !allowed && !shown.is_empty() {
+                    return Err("The user did not allow saving this promise.".into());
+                }
+            }
             return promises::run(&self.shared.store, &project, &args);
         }
         if let Some(done) = targets::edit(&self.shared.store, &project, &args) {

@@ -1824,7 +1824,8 @@ impl Session {
             | PermissionKind::Scope
             | PermissionKind::Secret
             | PermissionKind::Budget
-            | PermissionKind::Hardware => false,
+            | PermissionKind::Hardware
+            | PermissionKind::Promise => false,
         };
         let decision = match auto {
             Some(true) => Some(PermissionDecision::AllowOnce),
@@ -2043,7 +2044,8 @@ impl Session {
                         | PermissionKind::Scope
                         | PermissionKind::Secret
                         | PermissionKind::Budget
-                        | PermissionKind::Hardware => false,
+                        | PermissionKind::Hardware
+                        | PermissionKind::Promise => false,
                     }
             });
             matching.map(|i| grants.remove(i)).is_some()
@@ -2117,7 +2119,8 @@ impl Session {
                 | PermissionKind::Scope
                 | PermissionKind::Secret
                 | PermissionKind::Budget
-                | PermissionKind::Hardware => "fs/read_text_file",
+                | PermissionKind::Hardware
+                | PermissionKind::Promise => "fs/read_text_file",
             }
             .into(),
             kind,
