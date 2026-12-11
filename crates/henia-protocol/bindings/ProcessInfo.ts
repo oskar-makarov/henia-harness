@@ -16,4 +16,12 @@ memory_bytes: number,
 /**
  * Processes in the tree, this one included.
  */
-processes: number, started_at: number, };
+processes: number, started_at: number, 
+/**
+ * The session that started it.
+ */
+session_id?: string, 
+/**
+ * TCP ports the tree listens on.
+ */
+ports?: Array<number>, };

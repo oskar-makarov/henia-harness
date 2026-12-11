@@ -427,6 +427,7 @@ pub(crate) fn revoke(shared: &Shared, device_id: &str) -> Result<RemoteStatus, S
             stop.cancel();
         }
     }
+    shared.store.set_push_subscription(device_id, None)?;
     send_relay(shared, json!({ "t": "revoke", "device_id": device_id }));
     changed(shared);
     Ok(status(shared))
@@ -449,6 +450,9 @@ pub(crate) async fn forget(shared: &Arc<Shared>) -> Result<RemoteStatus, String>
         for (_, stop) in lock(&shared.remote.device_stops).drain() {
             stop.cancel();
         }
+    }
+    for (device_id, _) in shared.store.push_subscriptions()? {
+        shared.store.set_push_subscription(&device_id, None)?;
     }
     apply(shared)?;
     shared.secrets.set(IDENTITY, None)?;

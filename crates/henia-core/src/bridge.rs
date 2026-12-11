@@ -39,7 +39,8 @@ const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", 
 
 /// The tools an agent gets, and the Henia tool each one runs. Nothing else is reachable
 /// through the bridge: no file tools or plain shell.
-pub(crate) const TOOLS: [(&str, &str); 34] = [
+pub(crate) const TOOLS: [(&str, &str); 39] = [
+    ("henia_ask_owner", crate::questions::NAME),
     ("henia_search_skills", crate::skills::SEARCH_SKILLS),
     ("henia_load_skill", crate::skills::LOAD_SKILL),
     ("henia_review_feedback", crate::review::FEEDBACK),
@@ -74,6 +75,10 @@ pub(crate) const TOOLS: [(&str, &str); 34] = [
     ("henia_board_post", crate::board::POST),
     ("henia_board_claim", crate::board::CLAIM),
     ("henia_board_release", crate::board::RELEASE),
+    ("henia_footprint", "session_footprint"),
+    ("henia_rehearse_delete", "rehearse_delete"),
+    ("henia_promises", crate::promises::NAME),
+    ("henia_where_is_my_change", crate::targets::NAME),
 ];
 
 /// The tool that reaches the tools left out of the list.
@@ -84,7 +89,7 @@ pub(crate) const DESCRIBE: &str = "describe_tool";
 /// Tools not in the list an agent gets: few sessions use them and their definitions go into
 /// the agent's context on every request. `MORE` describes and calls them, and a call by
 /// their own name still works.
-pub(crate) const UNLISTED: [&str; 19] = [
+pub(crate) const UNLISTED: [&str; 21] = [
     "henia_computer",
     "henia_browser_navigate",
     "henia_browser_click",
@@ -104,6 +109,8 @@ pub(crate) const UNLISTED: [&str; 19] = [
     "henia_mqtt",
     "henia_devices",
     "henia_simulator",
+    "henia_rehearse_delete",
+    "henia_where_is_my_change",
 ];
 
 /// The tool and arguments a call of `MORE` stands for: `Ok(None)` when it asks for the

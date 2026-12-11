@@ -240,6 +240,7 @@ impl Session {
             }),
             scope: None,
             secret: None,
+            removal: None,
         };
         match self.ask_user(request).await {
             Some(PermissionDecision::AllowOnce) => Ok(()),

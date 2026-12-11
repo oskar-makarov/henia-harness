@@ -961,8 +961,8 @@ async fn system_message_is_sent_exactly_as_shown() {
     assert!(tools.iter().any(|t| t["function"]["name"] == "load_tools"));
     assert_eq!(
         tools.len() - browser - eyes - quality - hardware,
-        21,
-        "nine tools, delegate, child_sessions, schedule, generate_image, web_fetch, list_secrets, wait_for, merge_queue, my_budget and load_tools, besides the browser's, the app's and the quality tools"
+        26,
+        "nine tools, delegate, child_sessions, schedule, generate_image, web_fetch, list_secrets, wait_for, ask_owner, merge_queue, my_budget, load_tools, session_footprint, rehearse_delete, project_promises and where_is_my_change, besides the browser's, the app's and the quality tools"
     );
     assert!(!prompt.text.contains("old_string"));
     assert_eq!(

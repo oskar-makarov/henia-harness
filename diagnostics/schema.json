@@ -29,7 +29,9 @@
     "os_error",
     "exit_code",
     "process_id",
-    "close_code"
+    "close_code",
+    "up_bytes",
+    "down_bytes"
   ],
   "record_required": [
     "schema",
@@ -303,13 +305,18 @@
     "tls_certificate",
     "tls_error",
     "dns_error",
-    "candidate_rejected"
+    "candidate_rejected",
+    "client_closed",
+    "core_closed",
+    "client_io",
+    "core_io"
   ],
   "names": [
     "AcceptVisual",
     "AddCardDecision",
     "AddReviewComment",
     "AgentSignInUpdated",
+    "AnswerQuestion",
     "AppLogsUpdated",
     "ApplyAttempt",
     "ApplyCardSpread",
@@ -332,6 +339,7 @@
     "CaptureReview",
     "CheckSpaceRuntimeUpdate",
     "CleanOrphanWorkspaces",
+    "CleanSessionFootprint",
     "CleanWorkspaceBuild",
     "CloseSerial",
     "CloseSpace",
@@ -350,6 +358,7 @@
     "DeleteMcpServer",
     "DeletePermissionRule",
     "DeleteProjectGroup",
+    "DeletePromise",
     "DeleteSecret",
     "DeleteSession",
     "DeleteSpace",
@@ -388,11 +397,14 @@
     "GetLimitSettings",
     "GetLimits",
     "GetLimitsPanel",
+    "GetLook",
     "GetMcpPrompt",
     "GetMemory",
     "GetModelCatalog",
     "GetNetworkSettings",
     "GetProjectCard",
+    "GetPromises",
+    "GetPushKey",
     "GetQuality",
     "GetRemote",
     "GetRewindPreview",
@@ -454,8 +466,6 @@
     "ListSessions",
     "ListSkills",
     "ListSpaceSessions",
-    "GetLook",
-    "SetLook",
     "ListSpaces",
     "ListWorkspaces",
     "LocalApp",
@@ -480,6 +490,8 @@
     "PreviewCardSpread",
     "PreviewDeleteSession",
     "PromoteSubagent",
+    "QuestionAsked",
+    "QuestionClosed",
     "QueueMerge",
     "ReadImage",
     "ReadMcpResource",
@@ -549,6 +561,7 @@
     "SetGenerationSettings",
     "SetKnowledge",
     "SetLimitSettings",
+    "SetLook",
     "SetMemoryInPrompt",
     "SetMemoryPrompt",
     "SetModel",
@@ -556,6 +569,7 @@
     "SetNetworkSettings",
     "SetPermissionMode",
     "SetProjectGroupCollapsed",
+    "SetPushSubscription",
     "SetRemote",
     "SetRemoteRecoveryKey",
     "SetRoles",
@@ -678,6 +692,14 @@
     "close_code": [
       1000,
       4999
+    ],
+    "up_bytes": [
+      0,
+      9007199254740991
+    ],
+    "down_bytes": [
+      0,
+      9007199254740991
     ]
   },
   "ui": {

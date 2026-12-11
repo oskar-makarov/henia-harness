@@ -48,6 +48,7 @@ import type { PermissionRule } from "./PermissionRule";
 import type { ProcessInfo } from "./ProcessInfo";
 import type { ProjectCard } from "./ProjectCard";
 import type { ProjectGroup } from "./ProjectGroup";
+import type { ProjectPromise } from "./ProjectPromise";
 import type { ProviderInfo } from "./ProviderInfo";
 import type { ProviderPreset } from "./ProviderPreset";
 import type { QualityView } from "./QualityView";
@@ -90,7 +91,7 @@ import type { WorkspaceDiff } from "./WorkspaceDiff";
 import type { WorkspaceSize } from "./WorkspaceSize";
 import type { WorkspaceStatus } from "./WorkspaceStatus";
 
-export type ResponseData = { "type": "Look", look: Look | null, } | { "type": "Spaces", spaces: Array<Space>, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
+export type ResponseData = { "type": "PushKey", public_key: string, } | { "type": "Look", look: Look | null, } | { "type": "Spaces", spaces: Array<Space>, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
 /**
  * The project has roles of its own.
  */
@@ -135,7 +136,7 @@ card: ProjectCard | null,
 /**
  * Built from the rule files and the repository while there is no card.
  */
-draft: ProjectCard | null, } | { "type": "CardSpread", files: Array<SpreadFile>, } | { "type": "Knowledge", knowledge: KnowledgeView, } | { "type": "Hooks", hooks: HooksView, } | { "type": "Styles", styles: StylesView, } | { "type": "ProjectGroups", groups: Array<ProjectGroup>, } | { "type": "AgentSignIn", sign_in: AgentSignIn, } | { "type": "ImageData", data_url: string, } | { "type": "MediaData", data: string, mime: string, total_size: number, } | { "type": "Attachment", path: string, } | { "type": "Secrets", secrets: Array<SecretInfo>, } | { "type": "MergeQueue", items: Array<MergeItem>, 
+draft: ProjectCard | null, } | { "type": "CardSpread", files: Array<SpreadFile>, } | { "type": "Knowledge", knowledge: KnowledgeView, } | { "type": "Promises", promises: Array<ProjectPromise>, } | { "type": "Hooks", hooks: HooksView, } | { "type": "Styles", styles: StylesView, } | { "type": "ProjectGroups", groups: Array<ProjectGroup>, } | { "type": "AgentSignIn", sign_in: AgentSignIn, } | { "type": "ImageData", data_url: string, } | { "type": "MediaData", data: string, mime: string, total_size: number, } | { "type": "Attachment", path: string, } | { "type": "Secrets", secrets: Array<SecretInfo>, } | { "type": "MergeQueue", items: Array<MergeItem>, 
 /**
  * The session's children's copies are queued by themselves.
  */

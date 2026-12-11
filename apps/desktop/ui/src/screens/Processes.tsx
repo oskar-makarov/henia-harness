@@ -9,6 +9,9 @@ import { t, type Key } from '../i18n';
 import { fmtNumber } from '../i18n';
 import { Icon, Modal } from '../components/ui';
 import { Page } from './Settings';
+import { fmtMemory } from '../lib/memorySize';
+
+export { fmtMemory };
 
 const KIND: Record<ProcessKind, { icon: string; cat: string; label: Key }> = {
   browser: { icon: 'globe', cat: 'k-sky', label: 'proc.kind.browser' },
@@ -18,12 +21,6 @@ const KIND: Record<ProcessKind, { icon: string; cat: string; label: Key }> = {
   command: { icon: 'play', cat: 'k-clay', label: 'proc.kind.command' },
   other: { icon: 'cpu', cat: 'k-sea', label: 'proc.kind.other' },
 };
-
-/** Memory as people read it: MB below a gigabyte, GB above. */
-export function fmtMemory(bytes: number): string {
-  const mb = bytes / 1_048_576;
-  return mb >= 1024 ? t('proc.gb', { n: fmtNumber(Math.round((mb / 1024) * 10) / 10) }) : t('proc.mb', { n: fmtNumber(Math.round(mb)) });
-}
 
 const fail = (e: unknown) => useApp.getState().fail(e);
 const PROCESS_TIMEOUT = { timeoutMs: 30_000 };
@@ -62,6 +59,24 @@ export function Processes() {
     }
     setStopping(null);
   };
+  const summaries = useApp((s) => s.summaries);
+  const [cleaning, setCleaning] = useState<string | null>(null);
+  const clean = async (session_id: string) => {
+    setCleaning(session_id);
+    try {
+      setList((await transport.request({ type: 'CleanSessionFootprint', session_id }, PROCESS_TIMEOUT)).processes);
+    } catch (e) {
+      fail(e);
+    }
+    setCleaning(null);
+  };
+  const name = (id: string) => {
+    const found = summaries.find((s) => s.id === id);
+    return found ? found.title || t('cmd.untitled') : t('proc.goneSession');
+  };
+  // Henia's own programs first, then what each session started.
+  const groups = [...(list ?? []).reduce((all, p) => all.set(p.session_id ?? '', [...(all.get(p.session_id ?? '') ?? []), p]), new Map<string, ProcessInfo[]>())]
+    .sort(([a], [b]) => Number(a !== '') - Number(b !== ''));
   const total = (list ?? []).reduce((a, p) => a + p.memory_bytes, 0);
   return (
     <Page title="proc.title" note="proc.note">
@@ -80,23 +95,35 @@ export function Processes() {
       ) : (
         <>
           <p className="xs t2">{t('proc.total', { count: list.length, memory: fmtMemory(total) })}</p>
-          <div className="glist proc-list" role="table" aria-label={t('proc.title')}>
-            {list.map((p) => (
-              <div key={p.pid} className="gi" role="row">
-                <span className={`tool-ic ${KIND[p.kind].cat}`}><Icon name={KIND[p.kind].icon} /></span>
-                <span className="gi-t" role="cell">
-                  <span className="trunc">{p.label}</span>
-                  <small>{t(KIND[p.kind].label)} · {t('proc.pid', { pid: String(p.pid) })}{p.processes > 1 ? ` · ${t('proc.children', { count: p.processes - 1 })}` : ''}</small>
-                </span>
-                <span className="val" role="cell">
-                  <span className="tnum sm">{fmtMemory(p.memory_bytes)}</span>
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={stopping === p.pid} onClick={() => void stop(p.pid)}>
-                    {stopping === p.pid ? <span className="spin" /> : <Icon name="stop" size="sm" />}{t('proc.stop')}
+          {groups.map(([session, rows]) => (
+            <section key={session} aria-label={session ? name(session) : t('proc.title')}>
+              {session && (
+                <div className="proc-session">
+                  <span className="grow trunc sm" dir="auto">{t('proc.session', { name: name(session) })}</span>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={cleaning !== null} onClick={() => void clean(session)}>
+                    {cleaning === session && <span className="spin" />}{t('proc.cleanSession')}
                   </button>
-                </span>
+                </div>
+              )}
+              <div className="glist proc-list" role="table" aria-label={session ? name(session) : t('proc.title')}>
+                {rows.map((p) => (
+                  <div key={p.pid} className="gi" role="row">
+                    <span className={`tool-ic ${KIND[p.kind].cat}`}><Icon name={KIND[p.kind].icon} /></span>
+                    <span className="gi-t" role="cell">
+                      <span className="trunc">{p.label}</span>
+                      <small>{t(KIND[p.kind].label)} · {t('proc.pid', { pid: String(p.pid) })}{p.processes > 1 ? ` · ${t('proc.children', { count: p.processes - 1 })}` : ''}{p.ports?.length ? ` · ${t('proc.ports', { ports: p.ports.join(', ') })}` : ''}</small>
+                    </span>
+                    <span className="val" role="cell">
+                      <span className="tnum sm">{fmtMemory(p.memory_bytes)}</span>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={stopping === p.pid} onClick={() => void stop(p.pid)}>
+                        {stopping === p.pid ? <span className="spin" /> : <Icon name="stop" size="sm" />}{t('proc.stop')}
+                      </button>
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </section>
+          ))}
         </>
       )}
     </Page>

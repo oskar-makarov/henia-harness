@@ -22,7 +22,7 @@ import { usableAgents } from '../lib/agentPrefs';
 const restored = loadWorkspace();
 const PANEL_TABS: PanelTab[] = ['plan', 'changes', 'terminal', 'agents', 'board', 'schedules', 'browser', 'preview', 'files', 'serial'];
 
-export type View = 'session' | 'welcome' | 'general' | 'appearance' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
+export type View = 'session' | 'welcome' | 'general' | 'appearance' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'promises' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
 export type PanelTab = 'plan' | 'changes' | 'terminal' | 'agents' | 'board' | 'schedules' | 'browser' | 'preview' | 'files' | 'serial';
 
 export type Theme = 'dark' | 'light';
@@ -153,6 +153,8 @@ interface AppState {
   cancelQueued(queueId: string): void;
   /** `owner`: the session that asked, when not the active one (a subagent). */
   resolvePermission(requestId: string, decision: Decision, command?: string, owner?: string): Promise<void>;
+  /** Answers a question of the agent in the open session; `null` skips it. */
+  answerQuestion(questionId: string, answer: string | null): Promise<void>;
   /** Loads a session's history without opening it: a subagent's own feed. */
   loadSession(id: string): void;
   setModel(providerId: string, model: string): void;
@@ -825,6 +827,17 @@ export const useApp = create<AppState>((set, get) => {
     cancelQueued(queue_id) {
       const id = active();
       if (id) void call(() => transport.request({ type: 'CancelQueued', session_id: id, queue_id }));
+    },
+    async answerQuestion(question_id, answer) {
+      const id = active();
+      if (!id) return;
+      try {
+        await transport.request({ type: 'AnswerQuestion', session_id: id, question_id, answer });
+        set((st) => st.sessions[id] ? ({ sessions: { ...st.sessions, [id]: reduce(st.sessions[id], { type: 'QuestionClosed', question_id }, Date.now()) } }) : st);
+      } catch (error) {
+        get().fail(error);
+        throw error;
+      }
     },
     async resolvePermission(request_id, decision, command, owner) {
       if (get().historyPaging[owner ?? get().activeId ?? '']?.livePending) throw Error(t('feed.historyLivePending'));

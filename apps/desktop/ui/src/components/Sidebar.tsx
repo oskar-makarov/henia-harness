@@ -32,7 +32,7 @@ const GROUPS: { id: Group; label: Key; counted: boolean }[] = [
 ];
 
 function groupOf(s: SessionInfo, childAsks: boolean): Group {
-  if (s.state === 'waiting_for_user' || s.state === 'needs_balance' || childAsks) return 'needs';
+  if (s.state === 'waiting_for_user' || s.state === 'needs_balance' || childAsks || s.open_questions) return 'needs';
   if (s.state === 'running' || s.state === 'waiting_for_limit') return 'running';
   if (isToday(s.updated_at)) return 'today';
   return Date.now() - s.updated_at < 7 * 86_400_000 ? 'week' : 'earlier';
@@ -64,7 +64,9 @@ const Row = memo(function Row({ s, active, nested, childAsks, dragged }: { s: Se
   }
   return (
     <button type="button" className={cx('ses', active && 'on', nested && 'sub', dragged && 'is-drag')} aria-current={active || undefined} data-sid={s.id} data-title={s.title} onClick={() => void open(s.id)}>
-      {s.state === 'done' ? (
+      {s.open_questions ? (
+        <span className="st wait" />
+      ) : s.state === 'done' ? (
         <span className="st ok"><Icon name="check" /></span>
       ) : s.state === 'error' ? (
         <span className="st bad"><Icon name="alert" /></span>
@@ -81,6 +83,8 @@ const Row = memo(function Row({ s, active, nested, childAsks, dragged }: { s: Se
       </span>
       <span className="mt">
         {nested && <span className="ses-model mono" data-tip={t('sessions.subsessionOn', { model: runsOn(s) })}>{runsOn(s)}</span>}
+        {!!s.open_questions && <><span className="hl">{t('status.question')}</span><span>{fmtAgo(s.updated_at)}</span></>}
+        {!s.open_questions && <>
         {s.state === 'waiting_for_user' && <><span className="hl">{t('status.approval')}</span><span>{fmtAgo(s.updated_at)}</span></>}
         {s.state === 'running' && !childAsks && <span className="trunc">{nested ? t('status.running') : t('sessions.runningOn', { model: runsOn(s) })}</span>}
         {s.state === 'running' && childAsks && <><span className="hl">{t('status.approval')}</span><span className="trunc">{t('sessions.subagentAsks')}</span></>}
@@ -89,6 +93,7 @@ const Row = memo(function Row({ s, active, nested, childAsks, dragged }: { s: Se
         {s.state === 'idle' && <span className="trunc">{t('sessions.idleAt', { when: fmtWhen(s.updated_at) })}</span>}
         {s.state === 'waiting_for_limit' && <><span className="hl">{t(s.limit_wait?.kind === 'offline' ? 'status.offline' : 'status.limit')}</span><WaitText s={s} /></>}
         {s.state === 'needs_balance' && <><span className="hl">{t('status.balance')}</span><span className="trunc">{t('sessions.needsBalance')}</span></>}
+        </>}
       </span>
     </button>
   );

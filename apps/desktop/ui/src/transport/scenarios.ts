@@ -1344,3 +1344,9 @@ export const COMPARE_ANSWERS = [
   'An append-only JSONL file per session is enough below a few thousand events. Move to SQLite only when you need queries across sessions.',
   'Keep events in memory and snapshot every second. Fast, but up to a second of events can be lost on a crash.',
 ];
+
+/** Open questions of `ask_owner` for the preview. */
+export const DEMO_QUESTIONS: import('@protocol/OwnerQuestion').OwnerQuestion[] = [
+  { id: 'q1', call_id: 'ask1', question: 'The export has two date formats. Which one should the report use?', options: ['ISO 8601 (2026-12-11)', 'Local, as in the old report', 'Keep both columns'], wait: false, created_at: Date.now() - 12 * 60_000 },
+  { id: 'q2', call_id: 'ask2', question: 'May I remove the old migration folder? Nothing imports it, but it was changed last week.', options: ['Remove it', 'Keep it'], wait: true, created_at: Date.now() - 60_000 },
+];

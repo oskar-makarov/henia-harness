@@ -23,6 +23,8 @@ use crate::app::Shared;
 
 #[path = "agent_acp.rs"]
 mod acp;
+#[path = "agent_ask.rs"]
+mod ask_side;
 #[path = "agent_branch.rs"]
 mod branch;
 #[path = "agent_bridge.rs"]
@@ -39,6 +41,10 @@ mod delegate_tool;
 mod eyes_tool;
 #[path = "agent_hardware.rs"]
 pub(crate) mod hardware_tool;
+#[path = "agent_hygiene.rs"]
+mod hygiene_side;
+#[path = "agent_promises.rs"]
+mod promises_side;
 #[path = "agent_quality.rs"]
 mod quality_side;
 #[path = "agent_relay.rs"]
@@ -92,6 +98,10 @@ pub struct Session {
     /// One permission question shown at a time: there is a single answer slot, and a
     /// second question must wait rather than cancel the first.
     ask_lock: tokio::sync::Mutex<()>,
+    /// `ask_owner` calls that wait for their answer, by question.
+    waiting_answers: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+    /// Held while an answer is taken.
+    answering: Mutex<()>,
     /// Imported history is stored once, not also sent as live streamed tokens.
     importing_history: AtomicBool,
 }
@@ -165,6 +175,8 @@ struct Data {
     tools_block: Option<henia_protocol::PromptBlock>,
     /// The environment block as the first request had it, see `prompt::keep_environment`.
     frozen_env: Option<(PermissionMode, String)>,
+    /// The promises block as the first request had it.
+    frozen_promises: Option<Option<henia_protocol::PromptBlock>>,
     /// Budget routing sent the last request to the cheap model: that model and its prices.
     routed: Option<(String, Option<ModelInfo>)>,
     /// The wait ends because the task moved to another engine, not because the user
@@ -251,6 +263,7 @@ impl Session {
                 text_tools: false,
                 tools_block: None,
                 frozen_env: None,
+                frozen_promises: None,
                 routed: None,
                 handed_off: false,
                 chain: None,
@@ -267,6 +280,8 @@ impl Session {
             vault: Mutex::default(),
             bridge_lock: tokio::sync::Mutex::new(()),
             ask_lock: tokio::sync::Mutex::new(()),
+            waiting_answers: Default::default(),
+            answering: Default::default(),
         }
     }
 
@@ -334,6 +349,11 @@ impl Session {
             plan: data.plan.clone(),
             queued: data.queue.iter().cloned().collect(),
             pending_permission: data.pending.as_ref().map(|(request, _)| request.clone()),
+            questions: self
+                .shared
+                .store
+                .open_questions(&self.id)
+                .unwrap_or_default(),
             history: Vec::new(),
             forks: Vec::new(),
         }
@@ -732,6 +752,7 @@ impl Session {
         self.emit(Event::InputCancelled {
             queue_id: queue_id.to_string(),
         });
+        self.reopen_question(queue_id);
         Ok(())
     }
 
@@ -1024,6 +1045,7 @@ impl Session {
             title: None,
             scope: None,
             secret: None,
+            removal: None,
         };
         // One question at a time: the answer slot is shared with an external agent's.
         let _one_at_a_time = tokio::select! {
@@ -1072,12 +1094,19 @@ impl Session {
             event,
             Event::TextDelta { .. } | Event::ReasoningDelta { .. } | Event::ToolCallOutput { .. }
         );
-        if !fragment {
+        let question = matches!(
+            event,
+            Event::QuestionAsked { .. } | Event::QuestionClosed { .. }
+        );
+        if !fragment && !question {
             let _ = self.shared.store.append_event(&self.id, &event);
         }
         if !self.importing_history.load(Ordering::Relaxed) {
             if !fragment {
                 self.shared.diagnostics.event(&event, &self.id);
+            }
+            if crate::push::concerns(&event) {
+                crate::push::on_event(&self.shared, &self.info(), &event);
             }
             let _ = self.shared.events.send((self.id.clone(), event));
         }
@@ -1218,6 +1247,9 @@ impl Session {
             data.messages.is_empty()
         };
         self.append(message.clone())?;
+        if let Some(queue_id) = &queue_id {
+            self.shared.store.question_delivered(queue_id)?;
+        }
         if first
             && !matches!(message.origin, Some(MessageOrigin::ChildReport { .. }))
             && !self.info().title_by_user
@@ -1378,8 +1410,9 @@ impl Session {
             self.shared.schedules_changed.notify_one();
             for input in dropped {
                 self.emit(Event::InputCancelled {
-                    queue_id: input.queue_id,
+                    queue_id: input.queue_id.clone(),
                 });
+                self.reopen_question(&input.queue_id);
             }
             self.arm_agent_idle_cleanup();
             return;
@@ -1812,7 +1845,17 @@ impl Session {
             );
         }
         tools.extend(
+            promises_side::defs()
+                .into_iter()
+                .filter(|def| allowed.as_ref().is_none_or(|a| a.contains(&def.name))),
+        );
+        tools.extend(
             quality_side::defs()
+                .into_iter()
+                .filter(|def| allowed.as_ref().is_none_or(|a| a.contains(&def.name))),
+        );
+        tools.extend(
+            hygiene_side::defs()
                 .into_iter()
                 .filter(|def| allowed.as_ref().is_none_or(|a| a.contains(&def.name))),
         );
@@ -1844,6 +1887,13 @@ impl Session {
                 .into_iter()
                 .filter(|def| allowed.as_ref().is_none_or(|a| a.contains(&def.name))),
         );
+        if lock(&self.data).info.kind != SessionKind::Subagent
+            && allowed
+                .as_ref()
+                .is_none_or(|a| a.iter().any(|t| t == ask_side::NAME))
+        {
+            tools.push(crate::questions::def());
+        }
         // Text mode: the tools are a block of the system message instead of a field.
         let tools_block =
             (text_mode && !tools.is_empty()).then(|| text_tools::prompt_block(&tools));
@@ -2130,6 +2180,9 @@ impl Session {
         if call.name == wait_side::NAME {
             return self.run_wait(call, cancel).await;
         }
+        if call.name == ask_side::NAME {
+            return self.run_ask_owner(call, cancel).await;
+        }
         if call.name == delegate_tool::NAME {
             return self.run_delegate(call, cancel).await;
         }
@@ -2203,6 +2256,12 @@ impl Session {
                 result = self.run_quality(call) => result,
                 _ = cancel.cancelled() => failed(STOPPED.into()),
             };
+        }
+        if hygiene_side::NAMES.contains(&call.name.as_str()) {
+            return self.run_hygiene(call, cancel).await;
+        }
+        if promises_side::NAMES.contains(&call.name.as_str()) {
+            return self.run_promises(call, cancel).await;
         }
         if call.name == delegate_tool::SCHEDULE {
             return self.run_schedule(call).await;
@@ -2371,6 +2430,19 @@ impl Session {
         let (verdict, command, path) = self.verdict(tool, args);
         let mode = lock(&self.data).info.permission_mode;
         let project = lock(&self.data).info.project_path.clone();
+        // What a deletion would take: shown on the card, and where no card is shown, a
+        // command that would reach through a link does not run.
+        let removal = match command.clone().filter(|_| tool.kind() == ToolKind::Command) {
+            Some(line) => {
+                let folder = PathBuf::from(&project);
+                tokio::task::spawn_blocking(move || crate::removal::rehearse(&line, &folder))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            None => None,
+        };
+        let refusal = removal.as_ref().and_then(crate::removal::refusal);
+        let unasked = || refusal.clone().map_or(Ok(None), Err);
         let ordinary_edit = verdict == Verdict::Ask(PermissionKind::Edit)
             && path
                 .as_ref()
@@ -2390,7 +2462,7 @@ impl Session {
                     )
                     .await?
                 {
-                    return Ok(None);
+                    return unasked();
                 }
                 match tool.kind() {
                     ToolKind::Read => PermissionKind::ReadOutside,
@@ -2398,7 +2470,7 @@ impl Session {
                     _ => PermissionKind::Command,
                 }
             }
-            Verdict::Allow => return Ok(None),
+            Verdict::Allow => return unasked(),
             Verdict::Deny(reason) => return Err(reason),
             Verdict::Ask(kind) => kind,
         };
@@ -2430,6 +2502,7 @@ impl Session {
             title: None,
             scope: None,
             secret: None,
+            removal,
         };
         // One question at a time: the answer slot is shared with an external agent's.
         let _one_at_a_time = tokio::select! {
@@ -2560,6 +2633,7 @@ impl Session {
                     title: Some("Generate images with the generation model".into()),
                     scope: None,
                     secret: None,
+                    removal: None,
                 };
                 match self.ask_user(request).await {
                     Some(PermissionDecision::AllowOnce) => true,

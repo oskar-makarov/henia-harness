@@ -31,6 +31,11 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 /// Set on every supervised child, inherited by what it starts: `<pid>-<start time>` of
 /// the Henia process that started it.
 pub const OWNER_VAR: &str = "HENIA_OWNER";
+/// Set on what a session starts, inherited like the owner marker: the session's id. It
+/// finds a dev server or a headless browser whose parent has already exited.
+pub const SESSION_VAR: &str = "HENIA_SESSION";
+/// The session's folder for temporary files, removed with what the session left.
+pub const TMP_VAR: &str = "HENIA_TMP";
 
 /// Keeps a tokio child process from opening a console window. No effect outside Windows.
 pub(crate) fn hide_window(command: &mut tokio::process::Command) {
@@ -122,6 +127,10 @@ struct Entry {
     kind: ProcessKind,
     label: String,
     started_at: u64,
+    session: Option<String>,
+    /// For an agent: when its first turn began, in seconds. What it starts after that is
+    /// its work; what it started before is part of the agent itself.
+    working_since: Option<u64>,
 }
 
 fn registry() -> &'static Mutex<HashMap<u32, Entry>> {
@@ -160,11 +169,52 @@ pub(crate) fn spawn(
 ) -> std::io::Result<tokio::process::Child> {
     hide_window(command);
     supervise(command);
+    let session = command
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == SESSION_VAR)
+        .and_then(|(_, value)| value?.to_str().map(str::to_string));
     let child = command.spawn()?;
     if let Some(pid) = child.id() {
         register(pid, kind, label);
+        if let Some(entry) = lock(registry()).get_mut(&pid) {
+            entry.session = session;
+        }
     }
     Ok(child)
+}
+
+/// Marks a command as started by a session, before `spawn`.
+pub(crate) fn for_session(command: &mut tokio::process::Command, session_id: &str) {
+    command.envs(session_env(session_id));
+}
+
+/// The variables a program of a session gets. Makes its temporary folder.
+pub(crate) fn session_env(session_id: &str) -> [(String, String); 2] {
+    let tmp = session_tmp(session_id);
+    let _ = std::fs::create_dir_all(&tmp);
+    [
+        (SESSION_VAR.to_string(), session_id.to_string()),
+        (TMP_VAR.to_string(), tmp.display().to_string()),
+    ]
+}
+
+pub(crate) fn session_tmp(session_id: &str) -> std::path::PathBuf {
+    // The id names a folder: nothing but what ids are made of.
+    let name: String = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    std::env::temp_dir()
+        .join("henia-session")
+        .join(if name.is_empty() { "unnamed" } else { &name })
+}
+
+/// An agent's turn begins: from now on what it starts is its work.
+pub(crate) fn working(pid: u32) {
+    if let Some(entry) = lock(registry()).get_mut(&pid) {
+        entry.working_since.get_or_insert(now_ms() / 1000);
+    }
 }
 
 /// Lists a child started elsewhere (the terminals of the desktop app) on the Processes page.
@@ -175,6 +225,8 @@ pub fn register(pid: u32, kind: ProcessKind, label: &str) {
             kind,
             label: label.to_string(),
             started_at: now_ms(),
+            session: None,
+            working_since: None,
         },
     );
 }
@@ -235,6 +287,8 @@ pub fn spawn_detached(
 ) -> std::io::Result<std::process::Child> {
     // Intentional handovers and user programs must not inherit a previous owner's marker.
     command.env_remove(OWNER_VAR);
+    command.env_remove(SESSION_VAR);
+    command.env_remove(TMP_VAR);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -406,47 +460,381 @@ fn alive(system: &System, pid: u32, entry: &Entry) -> bool {
     })
 }
 
-/// Supervised children that still run, with the memory of their trees.
+/// The owner and session markers of a process, if it has them.
+type Mark = Option<(String, String)>;
+
+/// Reading the environment of every process is slow, so each process is read once.
+fn marks(system: &System) -> HashMap<Pid, (String, String)> {
+    static SEEN: OnceLock<Mutex<HashMap<(Pid, u64), Mark>>> = OnceLock::new();
+    let mut seen = lock(SEEN.get_or_init(Default::default));
+    let now = now_ms() / 1000;
+    let processes: Vec<(Pid, u64)> = system
+        .processes()
+        .iter()
+        // Linux lists threads too.
+        .filter(|(_, p)| p.thread_kind().is_none())
+        .map(|(pid, p)| (*pid, p.start_time()))
+        .collect();
+    let unknown: Vec<Pid> = processes
+        .iter()
+        .filter(|key| !seen.contains_key(key))
+        .map(|(pid, _)| *pid)
+        .collect();
+    let mut read = HashMap::new();
+    if !unknown.is_empty() {
+        if let Ok(mut fresh) = System::new() {
+            fresh.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&unknown),
+                false,
+                ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+            );
+            for pid in &unknown {
+                let Some(process) = fresh.process(*pid) else {
+                    continue;
+                };
+                let var = |name: &str| {
+                    process
+                        .environ()
+                        .iter()
+                        .filter_map(|v| v.to_str())
+                        .find_map(|v| v.strip_prefix(name)?.strip_prefix('='))
+                        .map(str::to_string)
+                };
+                read.insert(*pid, var(OWNER_VAR).zip(var(SESSION_VAR)));
+            }
+        }
+    }
+    let alive: HashSet<(Pid, u64)> = processes.iter().copied().collect();
+    seen.retain(|key, _| alive.contains(key));
+    let mut out = HashMap::new();
+    for key in processes {
+        let mark = match seen.get(&key) {
+            Some(mark) => mark.clone(),
+            None => {
+                let mark = read.remove(&key.0).flatten();
+                // A process that has only just started may not show its own environment
+                // yet: an empty answer is asked for again.
+                if mark.is_some() || key.1.saturating_add(5) < now {
+                    seen.insert(key, mark.clone());
+                }
+                mark
+            }
+        };
+        if let Some(mark) = mark {
+            out.insert(key.0, mark);
+        }
+    }
+    out
+}
+
+/// Did this run of Henia, or one that has ended, start it?
+fn ours(system: &System, owner_marker: &str) -> bool {
+    owner_marker == owner() || owner_gone(system, owner_marker)
+}
+
+/// Programs the user works in themselves. A command that opened one (a link in a browser
+/// that was not running yet) does not make it the session's to stop.
+fn users_program(name: &str, cmd: &[std::ffi::OsString]) -> bool {
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    if name == "explorer" {
+        return true;
+    }
+    let browser = [
+        "chrome", "msedge", "firefox", "brave", "opera", "chromium", "safari",
+    ]
+    .contains(&name);
+    browser
+        && !cmd.iter().filter_map(|a| a.to_str()).any(|a| {
+            a.starts_with("--headless")
+                || a.starts_with("-headless")
+                || a.starts_with("--remote-debugging-")
+                || a.strip_prefix("--user-data-dir=")
+                    .is_some_and(|dir| in_temp(Path::new(dir)))
+        })
+}
+
+fn in_temp(path: &Path) -> bool {
+    let temp = std::env::temp_dir();
+    let (path, temp) = if cfg!(windows) {
+        (
+            std::path::PathBuf::from(path.to_string_lossy().to_lowercase().replace('/', "\\")),
+            std::path::PathBuf::from(temp.to_string_lossy().to_lowercase()),
+        )
+    } else {
+        (path.to_path_buf(), temp)
+    };
+    path != temp
+        && path.starts_with(&temp)
+        && !path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+}
+
+/// What a session started and still runs.
+pub(crate) struct Left {
+    pub pid: u32,
+    pub started: u64,
+    pub parent: Option<u32>,
+    pub name: String,
+    pub memory_bytes: u64,
+    pub ports: Vec<u16>,
+    /// One of the user's own programs: listed, never stopped with the rest.
+    pub users: bool,
+    /// A browser profile it uses in the temporary folder.
+    pub temp: Option<std::path::PathBuf>,
+}
+
+/// The processes of these sessions, found by their markers and by the trees of what they
+/// started. The agents and servers themselves are not among them.
+fn left_pids(system: &System, ids: Option<&HashSet<String>>) -> HashMap<Pid, String> {
+    let marks = marks(system);
+    let wanted = |s: &str| ids.is_none_or(|ids| ids.contains(s));
+    let mut out: HashMap<Pid, String> = marks
+        .iter()
+        .filter(|(_, (by, session))| wanted(session) && ours(system, by))
+        .map(|(pid, (_, session))| (*pid, session.clone()))
+        .collect();
+    let mut itself: HashSet<Pid> = HashSet::from([Pid::from_u32(std::process::id())]);
+    let registry = lock(registry());
+    for (pid, entry) in registry.iter() {
+        if !alive(system, *pid, entry) {
+            continue;
+        }
+        let members = tree(system, Pid::from_u32(*pid));
+        match entry.kind {
+            ProcessKind::Command | ProcessKind::Terminal => {
+                if let Some(session) = entry.session.as_ref().filter(|s| wanted(s)) {
+                    for member in members {
+                        out.entry(member).or_insert_with(|| session.clone());
+                    }
+                }
+            }
+            ProcessKind::Agent => itself.extend(members.into_iter().filter(|member| {
+                member.as_u32() == *pid
+                    || entry.working_since.is_none_or(|since| {
+                        system
+                            .process(*member)
+                            .is_some_and(|p| p.start_time() <= since)
+                    })
+            })),
+            _ => itself.extend(members),
+        }
+    }
+    out.retain(|pid, _| {
+        !itself.contains(pid)
+            && system.process(*pid).is_some_and(|p| {
+                p.thread_kind().is_none() && !p.name().eq_ignore_ascii_case("conhost.exe")
+            })
+    });
+    out
+}
+
+/// The listening TCP ports of each process. Empty where the system will not say.
+fn ports() -> HashMap<u32, Vec<u16>> {
+    let mut out: HashMap<u32, Vec<u16>> = HashMap::new();
+    for socket in listeners::get_all().into_iter().flatten() {
+        if socket.protocol == listeners::Protocol::TCP
+            && matches!(
+                socket.state,
+                listeners::SocketState::Listen | listeners::SocketState::Unknown
+            )
+        {
+            out.entry(socket.process.pid)
+                .or_default()
+                .push(socket.socket.port());
+        }
+    }
+    for list in out.values_mut() {
+        list.sort_unstable();
+        list.dedup();
+    }
+    out
+}
+
+/// What the sessions left running, parents before their children.
+pub(crate) fn left(ids: &HashSet<String>) -> Vec<Left> {
+    let Some(system) = scan(false) else {
+        return Vec::new();
+    };
+    let found = left_pids(&system, Some(ids));
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let pids: Vec<Pid> = found.keys().copied().collect();
+    let mut details = System::new().ok();
+    if let Some(details) = &mut details {
+        details.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            false,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+        );
+    }
+    let ports = ports();
+    let mut out: Vec<Left> = found
+        .into_keys()
+        .filter_map(|pid| {
+            let process = system.process(pid)?;
+            let name = process.name().to_string_lossy().into_owned();
+            let cmd = details
+                .as_ref()
+                .and_then(|d| d.process(pid))
+                .map(|p| p.cmd().to_vec())
+                .unwrap_or_default();
+            Some(Left {
+                pid: pid.as_u32(),
+                started: process.start_time(),
+                parent: process.parent().map(|p| p.as_u32()),
+                users: users_program(&name, &cmd),
+                temp: cmd
+                    .iter()
+                    .filter_map(|a| a.to_str()?.strip_prefix("--user-data-dir="))
+                    .map(std::path::PathBuf::from)
+                    .find(|dir| in_temp(dir)),
+                memory_bytes: process.memory(),
+                ports: ports.get(&pid.as_u32()).cloned().unwrap_or_default(),
+                name,
+            })
+        })
+        .collect();
+    out.sort_by_key(|p| (p.started, p.pid));
+    out
+}
+
+/// Stops these of what `left` found, only while each is still the same process.
+pub(crate) fn stop_left(found: &[&Left]) {
+    let identities: Vec<(Pid, u64)> = found
+        .iter()
+        .rev()
+        .map(|p| (Pid::from_u32(p.pid), p.started))
+        .collect();
+    kill_identities(&identities);
+    for p in found {
+        unregister(p.pid);
+    }
+}
+
+/// Which of these are the user's own programs.
+fn users_among<'a>(system: &System, pids: impl Iterator<Item = &'a Pid>) -> HashSet<Pid> {
+    let pids: Vec<Pid> = pids.copied().collect();
+    let Ok(mut details) = System::new() else {
+        return HashSet::new();
+    };
+    details.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        false,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    pids.into_iter()
+        .filter(|pid| {
+            system.process(*pid).is_some_and(|p| {
+                let cmd = details.process(*pid).map_or(&[][..], |d| d.cmd());
+                users_program(&p.name().to_string_lossy(), cmd)
+            })
+        })
+        .collect()
+}
+
+/// Supervised children that still run, with the memory of their trees, and what sessions
+/// left running after the command that started it ended.
 pub fn list() -> Vec<ProcessInfo> {
     let Some(system) = scan(false) else {
         return Vec::new();
     };
+    let found = left_pids(&system, None);
+    let users = users_among(&system, found.keys());
+    let ports = ports();
     let mut registry = lock(registry());
     registry.retain(|pid, entry| alive(&system, *pid, entry));
+    let mut covered: HashSet<Pid> = HashSet::new();
+    let info = |pid: Pid,
+                kind: ProcessKind,
+                label: String,
+                started_at: u64,
+                session_id: Option<String>,
+                members: &[Pid]| {
+        let mut listening: Vec<u16> = members
+            .iter()
+            .filter_map(|p| ports.get(&p.as_u32()))
+            .flatten()
+            .copied()
+            .collect();
+        listening.sort_unstable();
+        listening.dedup();
+        ProcessInfo {
+            pid: pid.as_u32(),
+            kind,
+            label,
+            memory_bytes: members
+                .iter()
+                .filter_map(|p| system.process(*p))
+                .map(|p| p.memory())
+                .sum(),
+            processes: members.len() as u32,
+            started_at,
+            session_id,
+            ports: listening,
+        }
+    };
     let mut out: Vec<ProcessInfo> = registry
         .iter()
         .map(|(pid, entry)| {
-            let tree = tree(&system, Pid::from_u32(*pid));
-            ProcessInfo {
-                pid: *pid,
-                kind: entry.kind,
-                label: entry.label.clone(),
-                memory_bytes: tree
-                    .iter()
-                    .filter_map(|p| system.process(*p))
-                    .map(|p| p.memory())
-                    .sum(),
-                processes: tree.len() as u32,
-                started_at: entry.started_at,
+            let mut members = tree(&system, Pid::from_u32(*pid));
+            // What an agent started in its turns is listed by itself, under its session.
+            if entry.kind == ProcessKind::Agent {
+                members.retain(|m| !found.contains_key(m));
             }
+            covered.extend(members.iter().copied());
+            // A session is named only where cleaning up after it stops the row.
+            let session = entry
+                .session
+                .clone()
+                .filter(|_| matches!(entry.kind, ProcessKind::Command | ProcessKind::Terminal));
+            info(
+                Pid::from_u32(*pid),
+                entry.kind,
+                entry.label.clone(),
+                entry.started_at,
+                session,
+                &members,
+            )
         })
         .collect();
+    drop(registry);
+    for (pid, session) in &found {
+        let Some(process) = system.process(*pid) else {
+            continue;
+        };
+        let top = !process
+            .parent()
+            .is_some_and(|parent| found.contains_key(&parent));
+        if covered.contains(pid) || !top {
+            continue;
+        }
+        let members = tree(&system, *pid);
+        out.push(info(
+            *pid,
+            ProcessKind::Command,
+            process.name().to_string_lossy().into_owned(),
+            process.start_time().saturating_mul(1000),
+            (!users.contains(pid)).then(|| session.clone()),
+            &members,
+        ));
+    }
     out.sort_by_key(|p| p.started_at);
     out
 }
 
-/// Stops a supervised child and its tree. Any other pid is refused.
+/// Stops a supervised child, or something a session left running, and its tree. Any other
+/// pid is refused.
 pub fn stop(pid: u32) -> Result<(), String> {
-    // Not ours, or already stopped: no need to read every process of the system.
-    if !lock(registry()).contains_key(&pid) {
-        return Err("Henia did not start this process.".into());
-    }
+    let refused = || "Henia did not start this process.".to_string();
     let system = scan(false).ok_or("Cannot read the list of processes.")?;
     let known = lock(registry())
         .get(&pid)
         .is_some_and(|entry| alive(&system, pid, entry));
-    if !known {
-        return Err("Henia did not start this process.".into());
+    if !known && !left_pids(&system, None).contains_key(&Pid::from_u32(pid)) {
+        return Err(refused());
     }
     kill_tree(&system, Pid::from_u32(pid));
     unregister(pid);
@@ -856,6 +1244,71 @@ mod tests {
         kill_tree(&system, Pid::from_u32(left_pid));
         let _ = left.wait().await;
         let _ = stop(mine_pid);
+    }
+
+    /// A command that starts something and ends: the child it leaves has no parent left.
+    fn leaver(session: &str) -> tokio::process::Command {
+        #[cfg(windows)]
+        let mut command = crate::tools::shell_command(
+            "Start-Process -WindowStyle Hidden \"$env:SystemRoot\\System32\\PING.EXE\" \
+             -ArgumentList '-n 90 127.0.0.1'",
+        );
+        #[cfg(not(windows))]
+        let mut command = crate::tools::shell_command("/bin/sleep 90 >/dev/null 2>&1 &");
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for_session(&mut command, session);
+        command
+    }
+
+    #[tokio::test]
+    async fn what_a_finished_command_left_running_is_found_and_stopped() {
+        let session = crate::new_id();
+        let other = crate::new_id();
+        let ids = HashSet::from([session.clone()]);
+        let mut child = spawn(&mut leaver(&session), ProcessKind::Command, "shell").unwrap();
+        let mut stranger = spawn(&mut leaver(&other), ProcessKind::Command, "shell").unwrap();
+        let (shell, other_shell) = (child.id().unwrap(), stranger.id().unwrap());
+        child.wait().await.unwrap();
+        stranger.wait().await.unwrap();
+        unregister(shell);
+        unregister(other_shell);
+        let found = left(&ids);
+        let listed = list();
+        let others = left(&HashSet::from([other.clone()]));
+        let refused = stop(std::process::id());
+        stop_left(&found.iter().collect::<Vec<_>>());
+        let gone_now = wait_for(|| left(&ids).is_empty());
+        let others_stayed = !left(&HashSet::from([other.clone()])).is_empty();
+        stop_left(&others.iter().collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(session_tmp(&session));
+        let _ = std::fs::remove_dir_all(session_tmp(&other));
+        assert!(!found.is_empty(), "the left child was not found");
+        assert!(!found.iter().any(|p| others.iter().any(|o| o.pid == p.pid)));
+        assert!(listed
+            .iter()
+            .any(|p| p.session_id.as_deref() == Some(session.as_str())));
+        assert!(refused.is_err());
+        assert!(gone_now, "the left child is still running");
+        assert!(others_stayed, "another session's process was stopped");
+    }
+
+    #[test]
+    fn the_users_own_browser_is_not_the_sessions_to_stop() {
+        let temp = std::env::temp_dir().join("profile-x");
+        let arg = |a: &str| std::ffi::OsString::from(a);
+        assert!(users_program("chrome.exe", &[arg("chrome.exe")]));
+        assert!(users_program("explorer.exe", &[]));
+        assert!(!users_program("chrome.exe", &[arg("--headless=new")]));
+        assert!(!users_program(
+            "msedge",
+            &[arg(&format!("--user-data-dir={}", temp.display()))]
+        ));
+        assert!(!users_program("node.exe", &[]));
+        assert!(!in_temp(&std::env::temp_dir()));
+        assert!(!in_temp(&temp.join("..").join("..")));
     }
 
     /// The owner's rule: the user never sees a console window flash. A `Command` that is

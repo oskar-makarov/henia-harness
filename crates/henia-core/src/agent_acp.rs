@@ -179,6 +179,7 @@ impl Session {
             launch.env.retain(|(key, _)| key != "CODEX_CONFIG");
             launch.env.push(("CODEX_CONFIG".into(), config));
         }
+        launch.env.extend(crate::process::session_env(&self.id));
         let admission_cancel = {
             let data = lock(&self.data);
             data.cancel
@@ -684,6 +685,9 @@ impl Session {
                 ..AgentTurn::default()
             };
             lock(&link.grants).clear();
+            if let Some(pid) = link.conn.pid() {
+                crate::process::working(pid);
+            }
             let session = link.acp_session.clone();
             let prompt = link.conn.request(
                 "session/prompt",
@@ -1733,6 +1737,22 @@ impl Session {
                         .iter()
                         .all(|p| tools::resolve_within(Path::new(&project), &roots, p).1)
             };
+        let removal = match command.clone() {
+            Some(line) if permission_kind == PermissionKind::Command => {
+                let folder = tools::resolve(
+                    Path::new(&project),
+                    raw_input["cwd"].as_str().unwrap_or(&project),
+                )
+                .0;
+                tokio::task::spawn_blocking(move || crate::removal::rehearse(&line, &folder))
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => None,
+        };
+        // The agent takes only "allow" or "reject" and no reason, so a deletion that would
+        // reach through a link goes to the user whatever the mode would allow.
+        let through_link = removal.as_ref().and_then(crate::removal::refusal).is_some();
         let auto = match (mode, permission_kind) {
             (PermissionMode::FullAccess, _) => Some(true),
             (_, PermissionKind::ReadOutside) if read_inside => Some(true),
@@ -1773,6 +1793,7 @@ impl Session {
             }
             _ => None,
         };
+        let auto = auto.filter(|allow| !(*allow && through_link));
         // Only a call declared as an edit or a command can cover Henia's write or terminal.
         let grant = matches!(
             (permission_kind, kind),
@@ -1830,6 +1851,7 @@ impl Session {
                     title: Some(title),
                     scope: None,
                     secret: None,
+                    removal,
                 };
                 let decision = self.ask_user(request).await;
                 if let Some(PermissionDecision::AllowAlways { prefix }) = &decision {
@@ -2026,6 +2048,20 @@ impl Session {
             });
             matching.map(|i| grants.remove(i)).is_some()
         };
+        let removal = match (&command, &cwd) {
+            (Some(line), Some(folder)) if kind == PermissionKind::Command => {
+                let (line, folder) = (line.clone(), folder.clone());
+                tokio::task::spawn_blocking(move || crate::removal::rehearse(&line, &folder))
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => None,
+        };
+        let refusal = removal.as_ref().and_then(crate::removal::refusal);
+        // The user already saw this deletion on the card of the agent's request.
+        if refusal.is_some() && inside && mode != PermissionMode::Plan && granted() {
+            return Ok(());
+        }
         let rules = self.shared.store.rules(&project).unwrap_or_default();
         let allowed = match (mode, kind) {
             (PermissionMode::FullAccess, _) => true,
@@ -2063,7 +2099,10 @@ impl Session {
             _ => false,
         };
         if allowed {
-            return Ok(());
+            return match refusal {
+                Some(why) => Err(rpc(-32000, why)),
+                None => Ok(()),
+            };
         }
         let request = PermissionRequest {
             request_id: new_id(),
@@ -2090,6 +2129,7 @@ impl Session {
             title: None,
             scope: None,
             secret: None,
+            removal,
         };
         match self.ask_user(request).await {
             Some(PermissionDecision::AllowOnce | PermissionDecision::AllowAlways { .. }) => Ok(()),
@@ -2234,6 +2274,7 @@ impl Session {
             crate::process::hide_window(&mut command);
             command
         };
+        crate::process::for_session(&mut command, &self.id);
         command
             .current_dir(&run_in)
             .envs(env)

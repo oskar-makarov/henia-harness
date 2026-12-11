@@ -73,8 +73,12 @@ impl Store {
         crate::search::create(&conn).map_err(err)?;
         conn.execute_batch(crate::branches::SCHEMA).map_err(err)?;
         conn.execute_batch(crate::groups::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::questions::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::push::SCHEMA).map_err(err)?;
         conn.execute_batch(crate::checkpoints::SCHEMA)
             .map_err(err)?;
+        conn.execute_batch(crate::promises::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::targets::SCHEMA).map_err(err)?;
         Ok(Self {
             conn: Mutex::new(conn),
             purged: Mutex::default(),
@@ -295,7 +299,13 @@ impl Store {
             params![session_id],
         )
         .map_err(err)?;
-        for table in ["messages", "events", "forks", "checkpoints"] {
+        for table in [
+            "messages",
+            "events",
+            "forks",
+            "checkpoints",
+            "owner_questions",
+        ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session_id = ?1"),
                 params![session_id],

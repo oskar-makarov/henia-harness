@@ -11,6 +11,8 @@ import type { VerifyCommand } from '@protocol/VerifyCommand';
 import type { KnowledgeMode } from '@protocol/KnowledgeMode';
 import type { KnowledgeView } from '@protocol/KnowledgeView';
 import type { ProjectCard } from '@protocol/ProjectCard';
+import type { ProjectPromise } from '@protocol/ProjectPromise';
+import type { PromiseStatus } from '@protocol/PromiseStatus';
 import type { ResponseStyle } from '@protocol/ResponseStyle';
 import type { RuleFile } from '@protocol/RuleFile';
 import type { SpreadFile } from '@protocol/SpreadFile';
@@ -270,6 +272,42 @@ export function RulesPage() {
 }
 
 // ---------- Knowledge ----------
+
+const PROMISE_BADGE: Record<PromiseStatus, string> = { unchecked: '', passed: 'ok', failed: 'bad', stale: 'warn' };
+
+export function PromisesPage() {
+  const project = useProject();
+  const fail = useApp((s) => s.fail);
+  const [items, setItems] = useState<ProjectPromise[] | null>(null);
+  useEffect(() => {
+    if (project) transport.request({ type: 'GetPromises', project_path: project }).then((r) => setItems(r.promises), fail);
+  }, [project, fail]);
+  if (!project) return <Page title="project.promises" note="promises.note"><NoProject /></Page>;
+  if (!items) return <Page title="project.promises" note="promises.note"><div className="skel w55" /></Page>;
+  const remove = (id: number) => transport.request({ type: 'DeletePromise', project_path: project, id }).then((r) => setItems(r.promises), fail);
+  return (
+    <Page title="project.promises" note="promises.note">
+      {!items.length ? (
+        <div className="empty nest set-empty"><span className="ic"><Icon name="check" /></span><b>{t('promises.none')}</b><p>{t('promises.noneText')}</p></div>
+      ) : (
+        <div className="glist nest">
+          {items.map((p) => (
+            <div key={p.id} className="gi kn">
+              <span className="tool-ic k-sky"><Icon name="list" /></span>
+              <span className="gi-t">
+                <span className="wrap-any">{p.text}</span>
+                {p.check && <small className="wrap-any">{t('promises.how', { text: p.check })}</small>}
+                {p.evidence && <small className="wrap-any">{t('promises.evidence', { text: p.evidence })}</small>}
+              </span>
+              <span className={cx('badge', PROMISE_BADGE[p.status])}>{t(`promises.status.${p.status}`)}</span>
+              <button type="button" className="xbtn" aria-label={t('promises.remove', { text: p.text })} data-tip={t('promises.removeTip')} onClick={() => void remove(p.id)}><Icon name="x" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Page>
+  );
+}
 
 export function KnowledgePage() {
   const project = useProject();

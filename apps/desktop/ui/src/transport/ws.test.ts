@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { WsTransport, type SocketLike } from './ws';
+import { t } from '../i18n';
 
 afterEach(() => vi.useRealTimers());
 
@@ -86,4 +87,19 @@ it('bounds an optional60s Hello deadline without resetting it for intermediate m
     expect(transport.state).toBe('closed');
   } finally { transport.close(); }
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('says a message cut off by a lost connection was not delivered, also one on its way to Office', async () => {
+  const { transport, socket } = fixture();
+  const sent = transport.request({ type: 'SendMessage', session_id: 's', text: 'hi' });
+  const relayed = transport.request({ type: 'SpaceCoreSend', space_id: 'o', connection_id: 'c', data: JSON.stringify({ id: 1, command: { type: 'SendMessage', session_id: 's', text: 'hi' } }) });
+  const other = transport.request({ type: 'ListSessions' });
+  const failures = Promise.all([
+    expect(sent).rejects.toThrow(t('core.notDelivered')),
+    expect(relayed).rejects.toThrow(t('core.notDelivered')),
+    expect(other).rejects.toThrow('The connection to the core was lost.'),
+  ]);
+  socket.onclose?.({ code: 1006 } as CloseEvent);
+  await failures;
+  transport.close();
 });

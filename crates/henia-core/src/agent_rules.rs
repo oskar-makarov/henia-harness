@@ -153,6 +153,7 @@ impl Session {
             rules::block(&self.rules(project, base)),
             crate::card::block(store, &path),
             crate::knowledge::block(store, &path),
+            self.promises_block(&path),
             crate::styles::block(store, style.as_deref()),
         ]
         .into_iter()
@@ -179,6 +180,10 @@ impl Session {
             rules::block(&rules),
             crate::card::block(store, &path),
             crate::knowledge::block(store, &path),
+            // Only with Henia's tools can the agent record a check.
+            (info.engine.henia_tools == Some(true))
+                .then(|| crate::promises::block(store, &path, "henia_promises"))
+                .flatten(),
             crate::styles::block(store, info.style.as_deref()),
         ]
         .into_iter()
@@ -275,6 +280,7 @@ impl Session {
             title: None,
             scope: Some(breach.clone()),
             secret: None,
+            removal: None,
         };
         let (answer, answered) = oneshot::channel();
         lock(&self.data).pending = Some((request.clone(), answer));

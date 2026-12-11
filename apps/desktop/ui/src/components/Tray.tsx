@@ -108,6 +108,7 @@ export function Tray() {
   // Notifications: a session that starts to need you, and a finished turn.
   useEffect(() => {
     if (!shell) return;
+    const asked = new Set<string>();
     return transport.subscribe((sessionId, e) => {
       const before = useApp.getState().summaries.find((s) => s.id === sessionId);
       // A subagent's turn is part of its parent's; its questions reach the parent's feed.
@@ -124,6 +125,12 @@ export function Tray() {
         void shell!.notify(t(n.outcome === 'needs_user' ? 'notify.taskNeedsYou' : n.outcome === 'error' ? 'notify.taskFailed' : 'notify.taskDone', { name: n.name }), n.text);
       }
       if (tasked) return;
+      // A question the turn waits for changes the state, which says so below.
+      // The same question is sent again when it changes: it notifies once.
+      if (e.type === 'QuestionAsked' && !asked.has(e.question.id)) {
+        asked.add(e.question.id);
+        if (!e.question.wait) void shell!.notify(t('notify.needsYou'), title);
+      }
       if (e.type === 'TurnFinished') void shell!.notify(t('notify.finished'), title);
       if (e.type === 'SessionUpdated' && NEEDS_YOU.has(e.session.state) && before?.state !== e.session.state) void shell!.notify(t('notify.needsYou'), e.session.title);
     });

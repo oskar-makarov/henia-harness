@@ -31,7 +31,8 @@
 .space-runtime-details p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:var(--space-2)}
 .space-runtime-history{padding:var(--space-3);margin:0 var(--pad) var(--pad);color:var(--color-text-secondary);overflow-wrap:anywhere}
 .win-body.workspace-runtime-host { padding:0; }
-.space-client,.space-client body { background:transparent; }
+/* The phone page colours its own <html> (.remote-page): inside an Office frame that must not cover the host's background. */
+.space-client,.space-client body,.space-client.remote-page,.space-client.remote-page body { background:transparent; }
 .win.space-embedded { grid-template-rows:minmax(0,1fr); padding:0; border:0; box-shadow:none; background:transparent; }
 .win.space-embedded::before { display:none; }
 .space-embedded > .win-bar { display:none; }

@@ -9,6 +9,7 @@ import { Icon } from './ui';
 import { onFollowFeed } from '../lib/feedScroll';
 import { groupFeed } from '../lib/feedGroups';
 import { MessageNav } from './MessageNav';
+import { Question } from './Question';
 import { queuedChildReport } from '../lib/childReport';
 
 /** How close to the bottom still counts as "following the stream". */
@@ -21,6 +22,7 @@ export function Feed() {
   const paging = useApp(s => sessionId ? s.historyPaging[sessionId] : undefined);
   const anchor = useRef<{ session: string; id: string | null; top: number; height: number; scroll: number } | null>(null);
   const summary = useActive((s) => s.summary);
+  const questions = useActive((s) => s.questions) ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -93,7 +95,7 @@ export function Feed() {
   }, []);
 
   const loaded = items !== undefined;
-  const empty = items?.length === 0 && reports.length === 0 && !paging?.livePending && !paging?.refs.length && !paging?.cursor;
+  const empty = items?.length === 0 && questions.length === 0 && reports.length === 0 && !paging?.livePending && !paging?.refs.length && !paging?.cursor;
   useJump(loaded && !empty);
 
   useEffect(() => onFollowFeed((id) => {
@@ -198,6 +200,8 @@ export function Feed() {
                   : <FeedItemView item={row.item} />}
               </div>
             ))}
+            {/* Open questions stay at the end, however far the work has gone since. */}
+            {questions.map((question) => <div className="fi" key={question.id}><Question question={question} /></div>)}
             <MemoryFeedLine />
           </div>
         )}

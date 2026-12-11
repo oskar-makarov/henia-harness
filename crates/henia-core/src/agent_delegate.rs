@@ -682,6 +682,7 @@ impl Session {
                         title: Some("Run a prompt later".into()),
                         scope: None,
                         secret: None,
+                        removal: None,
                     };
                     matches!(
                         self.ask_user(request).await,
@@ -841,6 +842,7 @@ impl Session {
                     title: Some(tool.description.chars().take(200).collect()),
                     scope: None,
                     secret: None,
+                    removal: None,
                 };
                 match self.ask_user(request).await {
                     Some(PermissionDecision::AllowOnce) => true,

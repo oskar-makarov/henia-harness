@@ -1291,6 +1291,9 @@ html.quick-win #root{height:100vh}
 .fx-bar{gap:var(--space-1)}
 .fx-tree{flex:1;min-height:var(--space-16);overflow:auto;padding-block:0 var(--space-2);padding-inline:var(--space-2) var(--pad)}
 .fx.with-view .fx-tree{flex:0 1 40%}
+.fx-split{flex:none;display:flex;align-items:center;justify-content:center;height:var(--space-2);margin:0 var(--pad);cursor:row-resize;touch-action:none;outline:0}
+.fx-split::after{content:"";width:var(--space-8);height:3px;border-radius:2px;background:var(--color-border-subtle)}
+.fx-split:hover::after,.fx-split:active::after,.fx-split:focus-visible::after{background:var(--color-accent)}
 .fx-conf{display:flex;flex-direction:column;gap:var(--space-1-5);margin:0 var(--pad) var(--space-2) var(--space-2);padding:var(--space-2) var(--space-3);border-radius:var(--radius-card);border:var(--border-width) solid var(--color-warning-border);background:var(--color-warning-subtle)}
 .fx-conf p{margin:0}
 .fx-conf .warn-c{color:var(--color-warning)}
@@ -1362,6 +1365,10 @@ html.quick-win #root{height:100vh}
 .search-in{margin-top:var(--space-1)}
 .fi.found{border-radius:var(--radius-card);box-shadow:0 0 0 var(--ring-width) var(--color-accent-border);transition:box-shadow var(--duration-slow) var(--ease-out)}
 .proc-list .val .tnum{min-width:7ch;text-align:end}
+.proc-session{display:flex;align-items:center;gap:var(--space-2);margin:var(--space-4) 0 var(--space-2)}
+.perm-removal{margin-block:var(--space-2);overflow-wrap:anywhere}
+.perm-removal p.del{color:var(--color-danger)}
+.perm-removal p.warnc{color:var(--color-warning)}
 .proc-orphans{display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-3)}
 .proc-orphan-list{margin:0;padding-inline-start:var(--space-4)}
 /* ---------- Rules, project card, knowledge, scope, hooks and styles ---------- */
@@ -1382,6 +1389,7 @@ html.quick-win #root{height:100vh}
 .rule-b{margin:0 var(--pad) var(--space-2);padding:var(--space-2) var(--space-3);font-size:var(--text-xs);white-space:pre-wrap;background:var(--color-bg-sunken);border-radius:var(--radius-xs);color:var(--color-text-secondary)}
 .rule-n{padding:0 var(--pad) var(--space-2)}
 .gi.kn{grid-template-columns:var(--size-plate) minmax(0,1fr) auto auto}
+.wrap-any{overflow-wrap:anywhere}
 .sel-sm{height:var(--size-control-sm);width:auto;font-size:var(--text-xs)}
 .w-num{width:96px}
 .w-matcher{width:150px}
@@ -1696,3 +1704,10 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 .bgt-ln.short{width:62%}
 .bgt-field{align-self:end;height:auto!important;min-height:var(--space-3);border-radius:var(--radius-xs)!important;background:var(--color-field-bg);box-shadow:inset 0 0 0 var(--border-width) var(--color-border-default)}
 .bgt-name{padding-inline:var(--space-0-5)}
+.ask-q{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text-primary)}
+.perm-b p.ask-q{color:var(--color-text-primary)}
+.ask-options{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-3);padding:0 var(--space-2)}
+.ask .ask-options .btn{height:auto;min-height:var(--size-control-md);max-width:100%;padding-block:var(--space-1);white-space:normal;text-align:start;overflow-wrap:anywhere}
+@media (max-width:640px){.ask .ask-options .btn{min-height:var(--size-touch)}}
+.ask textarea.input{margin-top:var(--space-3)}
+.push-note{max-width:var(--size-menu,18rem);padding:var(--space-1) var(--space-3);white-space:normal}

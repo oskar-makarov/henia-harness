@@ -442,6 +442,19 @@ pub enum Command {
         request_id: String,
         decision: PermissionDecision,
     },
+    /// The owner's answer to a question of `ask_owner`. `answer: None` skips it.
+    AnswerQuestion {
+        session_id: String,
+        question_id: String,
+        answer: Option<String>,
+    },
+    /// The public key a phone subscribes to push notifications with.
+    GetPushKey,
+    /// Where to wake this phone; `None` turns its notifications off. Taken only from a
+    /// phone of remote access, for its own device.
+    SetPushSubscription {
+        endpoint: Option<String>,
+    },
     SetPermissionMode {
         session_id: String,
         mode: PermissionMode,
@@ -733,6 +746,11 @@ pub enum Command {
     StopProcess {
         pid: u32,
     },
+    /// Stops everything a session and its children left running and removes their
+    /// temporary files. Answers with the list of processes.
+    CleanSessionFootprint {
+        session_id: String,
+    },
     /// Processes left behind by an earlier run of Henia that ended without stopping them.
     ListOrphanProcesses,
     StopOrphanProcesses,
@@ -820,6 +838,14 @@ pub enum Command {
     SetKnowledge {
         project_path: String,
         knowledge: ProjectKnowledge,
+    },
+    /// The project's standing requirements and when each was last checked.
+    GetPromises {
+        project_path: String,
+    },
+    DeletePromise {
+        project_path: String,
+        id: u32,
     },
     /// The files a session may change and how many lines. `None` removes the scope.
     SetSessionScope {
@@ -1177,6 +1203,9 @@ pub enum ServerMessage {
 #[ts(export)]
 #[serde(tag = "type")]
 pub enum ResponseData {
+    PushKey {
+        public_key: String,
+    },
     Look {
         look: Option<Look>,
     },
@@ -1497,6 +1526,9 @@ pub enum ResponseData {
     Knowledge {
         knowledge: KnowledgeView,
     },
+    Promises {
+        promises: Vec<ProjectPromise>,
+    },
     Hooks {
         hooks: HooksView,
     },
@@ -1678,6 +1710,15 @@ pub enum Event {
     /// The turn waits until the client answers with `ResolvePermission`.
     PermissionRequested {
         request: PermissionRequest,
+    },
+    /// The agent asked the owner something (`ask_owner`), or a queued answer was dropped
+    /// and the question is open again. Answered with `AnswerQuestion`.
+    QuestionAsked {
+        question: OwnerQuestion,
+    },
+    /// The question is closed: answered or skipped.
+    QuestionClosed {
+        question_id: String,
     },
     PlanUpdated {
         plan: Vec<PlanItem>,
@@ -1946,6 +1987,30 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// A question the agent asked the owner with `ask_owner`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OwnerQuestion {
+    pub id: String,
+    /// The tool call that asked.
+    pub call_id: String,
+    pub question: String,
+    pub options: Vec<String>,
+    /// The turn is stopped until the answer comes.
+    pub wait: bool,
+    /// An answer given earlier that did not reach the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<String>,
+    /// Unix time in milliseconds.
+    #[ts(type = "number")]
+    pub created_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SessionInfo {
@@ -2024,6 +2089,10 @@ pub struct SessionInfo {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub task_id: Option<String>,
+    /// How many questions of `ask_owner` wait for the owner.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub open_questions: u32,
     /// Set while the session is archived: hidden from the lists, kept as it is.
     #[serde(default)]
     #[ts(optional = nullable, type = "number | null")]
@@ -3325,6 +3394,10 @@ pub struct SessionSnapshot {
     pub plan: Vec<PlanItem>,
     pub queued: Vec<QueuedInput>,
     pub pending_permission: Option<PermissionRequest>,
+    /// Questions of `ask_owner` still without an answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<OwnerQuestion>>", optional)]
+    pub questions: Vec<OwnerQuestion>,
     /// Stored events in order, without streaming fragments (text, reasoning, tool output).
     /// With `messages` they let a client redraw the whole session after reconnecting.
     pub history: Vec<TimedEvent>,
@@ -4095,6 +4168,46 @@ pub struct PermissionRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub secret: Option<SecretUse>,
+    /// For a command that deletes folders: what would go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub removal: Option<RemovalPreview>,
+}
+
+/// What a recursive deletion would take with it, worked out before it runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RemovalPreview {
+    /// What the command names, as found on disk.
+    pub targets: Vec<String>,
+    #[ts(type = "number")]
+    pub files: u64,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Files git cannot bring back: untracked, ignored, changed or outside a repository.
+    #[ts(type = "number")]
+    pub unrecoverable: u64,
+    /// Folder links (junctions, symlinks) that lead out of what is deleted.
+    pub links: Vec<RemovalLink>,
+    /// A git repository goes with its history.
+    pub history: bool,
+    /// Some of what the command deletes could not be worked out.
+    pub unknown: bool,
+    /// Too much to count: there is at least this much.
+    pub truncated: bool,
+    /// A command that goes through links could not be looked through to the end.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<_>", optional)]
+    pub unchecked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RemovalLink {
+    pub path: String,
+    pub target: String,
+    /// The command goes through the link and deletes what is behind it.
+    pub followed: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -4646,6 +4759,14 @@ pub struct ProcessInfo {
     pub processes: u32,
     #[ts(type = "number")]
     pub started_at: u64,
+    /// The session that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
+    /// TCP ports the tree listens on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub ports: Vec<u16>,
 }
 
 /// A process an earlier run of Henia left running. Found by Henia's own marker only.
@@ -4838,6 +4959,34 @@ pub struct RuleFile {
     pub skipped: Option<String>,
     /// The beginning of the text.
     pub preview: String,
+}
+
+/// Whether a promise held when it was last checked. `Stale`: it passed, and there are
+/// newer commits since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PromiseStatus {
+    Unchecked,
+    Passed,
+    Failed,
+    Stale,
+}
+
+/// A standing requirement of a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectPromise {
+    pub id: u32,
+    pub text: String,
+    /// How to verify it: a command or a description.
+    pub check: Option<String>,
+    pub status: PromiseStatus,
+    pub evidence: Option<String>,
+    /// The commit the last check was made at.
+    pub commit: Option<String>,
+    #[ts(type = "number | null")]
+    pub checked_at: Option<u64>,
 }
 
 /// What the agent and the user agreed about the project, as short lines.

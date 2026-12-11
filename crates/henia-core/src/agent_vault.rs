@@ -254,6 +254,7 @@ impl Session {
                     names: used.iter().map(|i| i.name.clone()).collect(),
                     outside_scope: outside,
                 }),
+                removal: None,
             };
             match self.ask_user(request).await {
                 Some(PermissionDecision::AllowOnce) | Some(PermissionDecision::Modify { .. }) => {}

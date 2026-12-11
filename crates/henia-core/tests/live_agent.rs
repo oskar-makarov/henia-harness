@@ -331,6 +331,7 @@ fn fixture_edit_request() -> PermissionRequest {
         title: None,
         scope: None,
         secret: None,
+        removal: None,
     }
 }
 

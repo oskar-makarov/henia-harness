@@ -6,6 +6,7 @@ import type { BudgetNotice } from '@protocol/BudgetNotice';
 import type { Review } from '@protocol/Review';
 import type { WaitInfo } from '@protocol/WaitInfo';
 import type { GateRun } from '@protocol/GateRun';
+import type { OwnerQuestion } from '@protocol/OwnerQuestion';
 import type { Compaction, Event, Fork, LimitWait, Message, PermissionRequest, PlanItem, SessionInfo, SessionSnapshot, ToolResult, TurnEnd, Usage } from '../protocol/types';
 import { t, type Key } from '../i18n';
 import type { LocalEvent, QueueState } from './view';
@@ -112,6 +113,8 @@ export interface SessionState {
   fired: boolean;
   /** Places where the conversation has more than one branch. */
   forks: Fork[];
+  /** Questions of the agent still without an answer. */
+  questions?: OwnerQuestion[];
   /** What the open app logged that nobody looked at yet, for the badge. */
   appLogs: { errors: number; warnings: number; url: string | null } | null;
   fragmentPending?: Event[];
@@ -371,6 +374,12 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
       if (state.items.some((it) => it.type === 'permission' && it.id === event.request.request_id)) return state;
       return { ...state, items: [...settle(state.items), { type: 'permission', id: event.request.request_id, request: event.request, decision: null }] };
     }
+
+    case 'QuestionAsked':
+      return { ...state, questions: [...(state.questions ?? []).filter((q) => q.id !== event.question.id), event.question] };
+
+    case 'QuestionClosed':
+      return { ...state, questions: (state.questions ?? []).filter((q) => q.id !== event.question_id) };
 
     case 'PermissionAnswered':
       return { ...state, items: closePermissions(state.items, (r) => r.request_id === event.request_id, () => event.decision) };
@@ -673,7 +682,7 @@ export function fromSnapshot(snapshot: SessionSnapshot, buffered: Event[] = [], 
       if (!stored.has(JSON.stringify(event))) state = replay(state, event, snapshot.info.updated_at, messages);
     }
   }
-  state = { ...state, forks: snapshot.forks ?? [], summary: seedStreaming && state.summary.updated_at > snapshot.info.updated_at ? state.summary : snapshot.info, plan: snapshot.plan, queued: snapshot.queued.map((q) => ({ queue_id: q.queue_id, text: q.text, origin: q.origin, report: childReport(q.text, q.origin, true) ?? undefined, state: 'queued' as const })) };
+  state = { ...state, forks: snapshot.forks ?? [], questions: snapshot.questions ?? [], summary: seedStreaming && state.summary.updated_at > snapshot.info.updated_at ? state.summary : snapshot.info, plan: snapshot.plan, queued: snapshot.queued.map((q) => ({ queue_id: q.queue_id, text: q.text, origin: q.origin, report: childReport(q.text, q.origin, true) ?? undefined, state: 'queued' as const })) };
   // The live request wins over a missing or already settled event in stored history.
   if (snapshot.pending_permission) {
     const request = snapshot.pending_permission;

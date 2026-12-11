@@ -115,6 +115,54 @@ export function FilesPane() {
 interface Shown { open: Set<string>; showHidden: boolean; selected: string | null; viewing: string | null; editing: { path: string; isNew: boolean } | null }
 const shown = new Map<string, Shown>();
 
+const TREE_KEY = 'henia.filesTree';
+const MIN_TREE = 64, MIN_VIEW = 160;
+
+/** The edge between the tree and the open file: drag it, or use the arrow keys; a double click resets it. */
+function SplitGrip({ height, onHeight }: { height: number | null; onHeight: (h: number | null) => void }) {
+  const tree = (grip: HTMLElement) => grip.previousElementSibling as HTMLElement;
+  const clamp = (grip: HTMLElement, h: number) => {
+    const bottom = grip.parentElement!.getBoundingClientRect().bottom;
+    const max = bottom - tree(grip).getBoundingClientRect().top - MIN_VIEW;
+    return Math.round(Math.max(MIN_TREE, Math.min(h, max)));
+  };
+  return (
+    <div
+      className="fx-split"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={t('files.resize')}
+      aria-valuenow={height ?? undefined}
+      aria-valuemin={MIN_TREE}
+      tabIndex={0}
+      onDoubleClick={() => onHeight(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const now = tree(e.currentTarget).getBoundingClientRect().height;
+          onHeight(clamp(e.currentTarget, now + (e.key === 'ArrowDown' ? 24 : -24)));
+        }
+        if (e.key === 'Home') onHeight(null);
+      }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const grip = e.currentTarget;
+        grip.setPointerCapture(e.pointerId);
+        const top = tree(grip).getBoundingClientRect().top;
+        const move = (m: PointerEvent) => onHeight(clamp(grip, m.clientY - top));
+        const up = () => {
+          grip.removeEventListener('pointermove', move);
+          grip.removeEventListener('pointerup', up);
+          grip.removeEventListener('pointercancel', up);
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', up);
+      }}
+    />
+  );
+}
+
 function FilesTree() {
   const project = useApp((s) => s.projectPath);
   const conflict = useConflicts((s) => s.folder);
@@ -135,6 +183,12 @@ function FilesTree() {
     if (root) shown.set(root, { open, showHidden, selected, viewing, editing });
   }, [root, open, showHidden, selected, viewing, editing]);
   const [creating, setCreating] = useState<{ kind: 'file' | 'dir'; name: string } | null>(null);
+  const [treeHeight, setTreeHeight] = useState<number | null>(() => Number(localStorage.getItem(TREE_KEY)) || null);
+  const resizeTree = (h: number | null) => {
+    setTreeHeight(h);
+    if (h === null) localStorage.removeItem(TREE_KEY);
+    else localStorage.setItem(TREE_KEY, String(h));
+  };
   const tree = useRef<HTMLDivElement>(null);
   const openRef = useRef(open);
   useEffect(() => {
@@ -292,7 +346,7 @@ function FilesTree() {
         </form>
       )}
       {conflict && <ConflictBar folder={conflict} onOpen={(path) => { setSelected(path); setViewing(path); }} />}
-      <div className="fx-tree scroll" role="tree" aria-label={t('files.tree')} ref={tree} onKeyDown={onKey}>
+      <div className="fx-tree scroll" role="tree" aria-label={t('files.tree')} ref={tree} onKeyDown={onKey} style={(viewing || editing) && treeHeight ? { flexBasis: treeHeight } : undefined}>
         {Object.entries(errors).map(([dir, error]) => <p key={dir} className="xs del fx-note" role="alert">{dir ? `${dir}: ` : ''}{error}</p>)}
         {errors[''] ? null : !children[''] ? (
           <div className="skel w55" />
@@ -327,6 +381,7 @@ function FilesTree() {
           })
         )}
       </div>
+      {(viewing || editing) && <SplitGrip height={treeHeight} onHeight={resizeTree} />}
       {editing ? (
         <FileEditor key={editing.path} root={root} path={editing.path} isNew={editing.isNew} onClose={() => setEditing(null)} onSaved={refresh} />
       ) : viewing && <Viewer root={root} path={viewing} onClose={() => setViewing(null)} onEdit={canEditFiles ? () => setEditing({ path: viewing, isNew: false }) : undefined} />}

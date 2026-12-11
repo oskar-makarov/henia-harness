@@ -452,6 +452,7 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
   const state = useActive((s) => s.summary.state);
   const hasModel = useActive((s) => !!s.summary.model || s.summary.engine.kind === 'agent') ?? false;
   const wait = useActive((s) => s.summary.limit_wait);
+  const asked = useActive((s) => s.questions?.some((q) => q.wait));
   const isAgent = useActive((s) => s.summary.engine.kind === 'agent') ?? false;
   const { send, sendTextNow, stop, fail } = useApp.getState();
   const canSendNow = busy;
@@ -615,7 +616,7 @@ export function Composer({ onResize }: { onResize: (height: number) => void }) {
             {busy ? (
               <>
                 {wait ? <Icon name="hourglass" size="sm" className="pz" /> : <span className="reins" aria-hidden="true"><i /><i /><i /></span>}
-                <span role="status" className="trunc">{wait ? <PausedText wait={wait} /> : <>{state === 'waiting_for_user' ? t('composer.pausedApproval') : t('composer.working')} · <Elapsed since={startedAt} /></>}</span>
+                <span role="status" className="trunc">{wait ? <PausedText wait={wait} /> : <>{state === 'waiting_for_user' ? t(asked ? 'composer.pausedQuestion' : 'composer.pausedApproval') : t('composer.working')} · <Elapsed since={startedAt} /></>}</span>
               </>
             ) : (
               !hasModel && <span role="status" className="warnc">{t('composer.chooseModel')}</span>

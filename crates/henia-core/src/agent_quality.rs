@@ -462,7 +462,14 @@ impl Session {
                 // Commands of the trusted verify file were allowed with the file; any other
                 // runs the way the agent's own shell call would: allowed, or asked.
                 if planned.command.source != henia_protocol::VerifySource::File
-                    && !self.gate_may_run(&planned.command.command, cancel).await
+                    && !self
+                        .command_allowed(
+                            &planned.command.command,
+                            "Run a check before the agent finishes",
+                            false,
+                            cancel,
+                        )
+                        .await
                 {
                     if cancel.is_cancelled() {
                         return None;
@@ -723,9 +730,17 @@ impl Session {
         ))
     }
 
-    /// Whether a found or card command may run: the session's mode and rules allow it, or
+    /// Whether a command Henia runs by itself may run: the session's mode and rules allow it, or
     /// the user says so now. "Always" keeps a rule for the command (any crate or package).
-    async fn gate_may_run(&self, command: &str, cancel: &CancellationToken) -> bool {
+    pub(super) async fn command_allowed(
+        &self,
+        command: &str,
+        title: &str,
+        // A command stored earlier, perhaps by another session, that the user has not
+        // seen: full access does not cover it, only a question or a rule of the user's.
+        stored: bool,
+        cancel: &CancellationToken,
+    ) -> bool {
         use crate::permissions::{self, Verdict};
         let info = self.info();
         let rules = self
@@ -733,8 +748,12 @@ impl Session {
             .store
             .rules(&info.project_path)
             .unwrap_or_default();
+        let mode = match info.permission_mode {
+            PermissionMode::FullAccess if stored => PermissionMode::Ask,
+            mode => mode,
+        };
         match permissions::check(
-            info.permission_mode,
+            mode,
             crate::tools::ToolKind::Command,
             true,
             Some(command),
@@ -757,17 +776,23 @@ impl Session {
             paths: Vec::new(),
             paths_incomplete: false,
             can_always: true,
-            title: Some("Run a check before the agent finishes".into()),
+            title: Some(title.into()),
             scope: None,
             secret: None,
+            removal: None,
         };
         match self.ask_user(request).await {
             Some(henia_protocol::PermissionDecision::AllowOnce) => true,
             Some(henia_protocol::PermissionDecision::AllowAlways { prefix }) => {
                 // The rule the user saw in the question, else the runner of the command.
-                let rule = prefix
-                    .filter(|p| !p.trim().is_empty())
-                    .unwrap_or_else(|| gate::rule_for(command));
+                // For a stored command only the command itself, never its program.
+                let rule = if stored {
+                    command.to_string()
+                } else {
+                    prefix
+                        .filter(|p| !p.trim().is_empty())
+                        .unwrap_or_else(|| gate::rule_for(command))
+                };
                 let _ = self.shared.store.add_rule(&info.project_path, &rule);
                 true
             }

@@ -78,6 +78,7 @@ impl Session {
             title: Some(format!("Let the agent use {origin} in the browser")),
             scope: None,
             secret: None,
+            removal: None,
         };
         match self.ask_user(request).await {
             Some(PermissionDecision::AllowOnce) => Ok(()),
@@ -281,6 +282,7 @@ impl Session {
                     title: Some("Use the screen, mouse and keyboard of this computer".into()),
                     scope: None,
                     secret: None,
+                    removal: None,
                 };
                 match self.ask_user(request).await {
                     Some(PermissionDecision::AllowOnce) => true,

@@ -24,7 +24,7 @@ import { Web } from './Web';
 import { Secrets } from './Secrets';
 import { Processes } from './Processes';
 import { DataPage } from './DataFolder';
-import { CardPage, HooksPage, KnowledgePage, QualityPage, RulesPage, StylesPage } from './Project';
+import { CardPage, HooksPage, KnowledgePage, PromisesPage, QualityPage, RulesPage, StylesPage } from './Project';
 import { Relay } from './Relay';
 
 // The QR encoder is loaded only when Remote access opens.
@@ -74,6 +74,7 @@ const GROUPS: { title: Key; items: Item[] }[] = [
       { id: 'knowledge', icon: 'folder', label: 'project.knowledge', needsProject: true },
       { id: 'hooks', icon: 'repeat', label: 'project.hooks', needsProject: true },
       { id: 'quality', icon: 'shield', label: 'project.quality', needsProject: true },
+      { id: 'promises', icon: 'check', label: 'project.promises', needsProject: true },
     ],
   },
   {
@@ -225,6 +226,7 @@ export function Settings({ view }: { view: Section }) {
       {view === 'knowledge' && <KnowledgePage />}
       {view === 'hooks' && <HooksPage />}
       {view === 'quality' && <QualityPage />}
+      {view === 'promises' && <PromisesPage />}
       {view === 'styles' && <StylesPage />}
       {view === 'relay' && <Relay />}
       {view === 'tasks' && <Tasks />}

@@ -54,7 +54,7 @@ pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
 
 /// The session and everything started from it, the session first. Found in the store:
 /// children that are not loaded count too.
-fn family(all: &[SessionInfo], id: &str) -> Vec<SessionInfo> {
+pub(crate) fn family(all: &[SessionInfo], id: &str) -> Vec<SessionInfo> {
     let Some(root) = all.iter().find(|s| s.id == id) else {
         return Vec::new();
     };
@@ -207,12 +207,8 @@ async fn delete(shared: &Arc<Shared>, id: &str, force: bool) -> Result<u64, Stri
 /// What the sessions started and left running: background commands, the app the agent
 /// looked at, the browser it worked in.
 async fn stop_processes(shared: &Arc<Shared>, ids: &HashSet<String>) {
-    let jobs = ids.clone();
-    let _ = tokio::task::spawn_blocking(move || crate::wait::stop_jobs_of(&jobs)).await;
+    crate::footprint::clean(shared, ids.clone()).await;
     crate::hardware::release(ids);
-    if shared.eyes.owner().is_some_and(|s| ids.contains(&s)) {
-        shared.eyes.close().await;
-    }
     if shared.browser.user().is_some_and(|s| ids.contains(&s)) {
         shared.browser.stop().await;
     }
@@ -282,6 +278,7 @@ pub(crate) fn purge(shared: &Arc<Shared>, id: &str, stamp: Option<u64>, force: b
     lock(&shared.claims).retain(|_, owner| !ids.contains(owner));
     for info in &family {
         let _ = std::fs::remove_dir_all(crate::attachments::folder(&shared.data_dir, &info.id));
+        let _ = std::fs::remove_dir_all(crate::process::session_tmp(&info.id));
         let _ = store.purge_session(&info.id);
         if let Some(parent) = info
             .parent_id

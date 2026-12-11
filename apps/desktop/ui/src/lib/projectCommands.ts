@@ -15,11 +15,12 @@ const active = () => {
 const inSession = () => localControlsAvailable() && app().view === 'session' && !!active();
 const hasProject = () => !!app().projectPath && localControlsAvailable();
 
-const views: { id: 'card' | 'rules' | 'knowledge' | 'hooks' | 'styles'; title: 'cmd.card' | 'cmd.rules' | 'cmd.knowledge' | 'cmd.hooks' | 'cmd.styles'; keywords?: 'cmd.cardKeywords' | 'cmd.rulesKeywords' | 'cmd.knowledgeKeywords' | 'cmd.hooksKeywords'; icon: string }[] = [
+const views: { id: 'card' | 'rules' | 'knowledge' | 'hooks' | 'promises' | 'styles'; title: 'cmd.card' | 'cmd.rules' | 'cmd.knowledge' | 'cmd.hooks' | 'cmd.promises' | 'cmd.styles'; keywords?: 'cmd.cardKeywords' | 'cmd.rulesKeywords' | 'cmd.knowledgeKeywords' | 'cmd.hooksKeywords' | 'cmd.promisesKeywords'; icon: string }[] = [
   { id: 'card', title: 'cmd.card', keywords: 'cmd.cardKeywords', icon: 'list' },
   { id: 'rules', title: 'cmd.rules', keywords: 'cmd.rulesKeywords', icon: 'file' },
   { id: 'knowledge', title: 'cmd.knowledge', keywords: 'cmd.knowledgeKeywords', icon: 'layers' },
   { id: 'hooks', title: 'cmd.hooks', keywords: 'cmd.hooksKeywords', icon: 'repeat' },
+  { id: 'promises', title: 'cmd.promises', keywords: 'cmd.promisesKeywords', icon: 'check' },
   { id: 'styles', title: 'cmd.styles', icon: 'pencil' },
 ];
 
@@ -72,7 +73,7 @@ export const PROJECT_COMMANDS: AppCommand[] = [
       title: () => t(v.title),
       group: 'actions',
       icon: v.icon,
-      slash: v.id === 'card' || v.id === 'rules' || v.id === 'hooks' ? v.id : undefined,
+      slash: v.id === 'card' || v.id === 'rules' || v.id === 'hooks' || v.id === 'promises' ? v.id : undefined,
       keywords: v.keywords ? () => t(v.keywords!) : undefined,
       when: v.id === 'styles' ? localControlsAvailable : hasProject,
       run: () => app().setView(v.id),

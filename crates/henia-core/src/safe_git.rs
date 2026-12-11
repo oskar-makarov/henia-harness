@@ -64,11 +64,18 @@ fn plain(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// `git diff HEAD` with `extra` arguments, `None` outside a repository.
-pub fn diff(project: &Path, extra: &[&str]) -> Option<String> {
+/// A read-only git query (`rev-parse`, `merge-base`, `rev-list`, `log`), `None` when it
+/// fails. Nothing the repository's config names runs for these.
+pub fn read(project: &Path, args: &[&str]) -> Option<String> {
+    let mut command = base(project);
+    command.args(["-c", "log.showSignature=false"]).args(args);
+    output(command)
+}
+
+/// `base` with the repository's filter drivers switched off. `None` when one cannot be.
+fn guarded(project: &Path) -> Option<Command> {
     let mut command = base(project);
     let names = filters(project);
-    // A driver that cannot be switched off for sure: no diff at all.
     if !names.iter().all(|n| plain(n)) {
         return None;
     }
@@ -84,6 +91,19 @@ pub fn diff(project: &Path, extra: &[&str]) -> Option<String> {
                 .arg(format!("filter.{name}.{key}={value}"));
         }
     }
+    Some(command)
+}
+
+/// The output of a git command that only reads, `None` where it fails.
+pub fn query(folder: &Path, args: &[&str]) -> Option<String> {
+    let mut command = guarded(folder)?;
+    command.args(args);
+    output(command)
+}
+
+/// `git diff HEAD` with `extra` arguments, `None` outside a repository.
+pub fn diff(project: &Path, extra: &[&str]) -> Option<String> {
+    let mut command = guarded(project)?;
     command
         // Submodules have configs of their own: git does not go into them.
         .args([

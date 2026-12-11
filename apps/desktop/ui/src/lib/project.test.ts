@@ -84,7 +84,7 @@ describe('feed', () => {
 describe('commands', () => {
   it('offers scope, style, card, rules and hooks after a slash, and nothing as a button', () => {
     const slash = PROJECT_COMMANDS.map((c) => c.slash).filter(Boolean).sort();
-    expect(slash).toEqual(['card', 'hooks', 'rules', 'scope', 'style']);
+    expect(slash).toEqual(['card', 'hooks', 'promises', 'rules', 'scope', 'style']);
     expect(PROJECT_COMMANDS.map((c) => c.id)).toContain('view.knowledge');
   });
 });

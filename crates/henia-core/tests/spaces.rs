@@ -230,6 +230,7 @@ async fn browser_connection_loads_projects_history_and_attaches_the_same_termina
                 space_id: id.clone(),
                 url: String::new(),
                 token: String::new(),
+                restart: false,
             })
             .await
             .unwrap()
@@ -287,6 +288,7 @@ async fn browser_connection_loads_projects_history_and_attaches_the_same_termina
                 space_id: id.clone(),
                 url: String::new(),
                 token: String::new(),
+                restart: false,
             })
             .await
             .unwrap_err();
@@ -301,6 +303,7 @@ async fn browser_connection_loads_projects_history_and_attaches_the_same_termina
                 space_id: id.clone(),
                 url: space.url.clone(),
                 token: "cat /home/dev/.cache/henia-office/connection-key".into(),
+                restart: false,
             })
             .await
             .unwrap_err();
@@ -310,6 +313,7 @@ async fn browser_connection_loads_projects_history_and_attaches_the_same_termina
                 space_id: id.clone(),
                 url: space.url.clone(),
                 token: format!(" \n{}\r\n", "a".repeat(43)),
+                restart: false,
             })
             .await
             .unwrap()

@@ -1,6 +1,7 @@
 import type { ClientMessage, Command, ConnectionState, Event, ServerMessage, Transport } from '../protocol/types';
 import { expectAnswer, type Answer } from '../protocol/types';
 import { diagnosticCode, diagnosticOperation, recordDiagnostic } from '../lib/diagnostics';
+import { t } from '../i18n';
 
 /** The protocol version this UI speaks. */
 export const PROTOCOL_VERSION = 1;
@@ -20,6 +21,12 @@ export interface SocketLike {
   close(): void;
   onmessage: ((e: MessageEvent) => void) | null;
   onclose: ((e: CloseEvent) => void) | null;
+}
+
+/** A message to the agent cut off without an answer may or may not have arrived: say so. */
+function cutOff(command: Command, otherwise: string): Error {
+  const message = command.type === 'SendMessage' || (command.type === 'SpaceCoreSend' && command.data.includes('"type":"SendMessage"'));
+  return new Error(message ? t('core.notDelivered') : otherwise);
 }
 
 /** Talks to the core over its local WebSocket. Reconnects on its own after a drop. */
@@ -76,7 +83,7 @@ export class WsTransport implements Transport {
       if (this.helloTimer) clearTimeout(this.helloTimer);
       this.socket = null;
       // Answers to commands in flight are lost with the connection.
-      for (const id of this.pending.keys()) this.fail(id, new Error('The connection to the core was lost.'));
+      for (const [id, p] of this.pending) this.fail(id, cutOff(p.command, 'The connection to the core was lost.'));
       this.outbox = [];
       if (this.closed) return;
       this.setState('closed');
@@ -96,7 +103,7 @@ export class WsTransport implements Transport {
     const old = this.socket;
     this.socket = null;
     old?.close();
-    for (const id of this.pending.keys()) this.fail(id, new Error('The connection to the core was restarted.'));
+    for (const [id, p] of this.pending) this.fail(id, cutOff(p.command, 'The connection to the core was restarted.'));
     this.outbox = [];
     this.setState('connecting');
     this.connect();
@@ -168,7 +175,7 @@ export class WsTransport implements Transport {
         reject(error);
       };
       const abort = () => this.fail(id, new DOMException('Cancelled.', 'AbortError'));
-      const timer = options?.timeoutMs ? setTimeout(() => this.fail(id, new Error('The core did not acknowledge the request in time. Check the conversation before retrying.')), options.timeoutMs) : null;
+      const timer = options?.timeoutMs ? setTimeout(() => this.fail(id, cutOff(command, 'The core did not acknowledge the request in time. Check the conversation before retrying.')), options.timeoutMs) : null;
       this.pending.set(id, { command, resolve: accepted as (v: never) => void, reject: refused, cleanup: () => {
         if (timer) clearTimeout(timer);
         options?.signal?.removeEventListener('abort', abort);
@@ -197,7 +204,7 @@ export class WsTransport implements Transport {
 
   close() {
     this.closed = true;
-    for (const id of this.pending.keys()) this.fail(id, new Error('The connection to the core is closed.'));
+    for (const [id, p] of this.pending) this.fail(id, cutOff(p.command, 'The connection to the core is closed.'));
     if (this.timer) clearTimeout(this.timer);
     if (this.helloTimer) clearTimeout(this.helloTimer);
     this.socket?.close();

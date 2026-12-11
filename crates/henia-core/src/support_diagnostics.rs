@@ -593,6 +593,11 @@ mod tests {
         proxy["action"] = json!("forward");
         proxy["tcp_bytes"] = json!(65536);
         assert!(valid_record(&proxy));
+        // What the bridge says about a closed connection.
+        proxy["code"] = json!("core_closed");
+        proxy["up_bytes"] = json!(12);
+        proxy["down_bytes"] = json!(34);
+        assert!(valid_record(&proxy));
         let good = json!({"kind":"office","status":"ready","records":[proxy.clone()]});
         assert!(matches!(office_source(good.clone()).status, Status::Ready));
         for key in ["payload", "token", "path"] {

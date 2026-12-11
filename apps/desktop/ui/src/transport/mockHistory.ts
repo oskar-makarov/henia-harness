@@ -51,7 +51,8 @@ export class HistoryMock {
       { pid: 20112, kind: 'agent', label: 'Claude Code', memory_bytes: 238_000_000, processes: 3, started_at: now - 25 * 60_000 },
       { pid: 20488, kind: 'mcp', label: 'github', memory_bytes: 64_000_000, processes: 2, started_at: now - 24 * 60_000 },
       { pid: 21960, kind: 'terminal', label: 'powershell', memory_bytes: 81_000_000, processes: 2, started_at: now - 9 * 60_000 },
-      { pid: 22704, kind: 'command', label: 'shell', memory_bytes: 1_310_000_000, processes: 4, started_at: now - 2 * 60_000 },
+      { pid: 22704, kind: 'command', label: 'shell', memory_bytes: 1_310_000_000, processes: 4, started_at: now - 2 * 60_000, session_id: 'demo-1', ports: [5173] },
+      { pid: 23016, kind: 'command', label: 'chrome.exe', memory_bytes: 284_000_000, processes: 5, started_at: now - 60_000, session_id: 'demo-1' },
     ];
     this.orphans = params.has('leftovers')
       ? [
@@ -187,6 +188,11 @@ export class HistoryMock {
   stop(pid: number): ProcessInfo[] {
     if (!this.running.some((p) => p.pid === pid)) throw new Error('Henia did not start this process.');
     this.running = this.running.filter((p) => p.pid !== pid);
+    return this.running;
+  }
+
+  cleanSession(session: string): ProcessInfo[] {
+    this.running = this.running.filter((p) => p.session_id !== session);
     return this.running;
   }
 

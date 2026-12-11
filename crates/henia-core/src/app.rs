@@ -102,6 +102,7 @@ pub(crate) struct Shared {
     /// Woken when schedules change or a turn ends.
     pub schedules_changed: tokio::sync::Notify,
     pub schedules_lock: Mutex<()>,
+    pub push: crate::push::Push,
     /// Tasks whose run is being started, so a wake in between does not start it twice.
     pub firing: Mutex<std::collections::HashSet<String>>,
     /// Access from phones over the local network.
@@ -510,6 +511,7 @@ impl Shared {
                 .unwrap_or_default(),
             title_by_user: false,
             task_id: None,
+            open_questions: 0,
             archived_at: None,
             deleted_at: None,
         };
@@ -883,6 +885,7 @@ impl App {
         // Nothing survives a restart mid-turn: sessions that were busy are idle now. Limit
         // waits are kept and picked up below.
         report(Starting::Sessions);
+        store.questions_stop_waiting(None)?;
         let mut waits = Vec::new();
         for mut info in store.load_sessions()? {
             if let (SessionState::WaitingForLimit | SessionState::NeedsBalance, Some(wait)) =
@@ -928,6 +931,7 @@ impl App {
             sign_ins: Default::default(),
             schedules_changed: tokio::sync::Notify::new(),
             schedules_lock: Mutex::new(()),
+            push: Default::default(),
             firing: Mutex::default(),
             network: Default::default(),
             remote: Default::default(),
@@ -1426,7 +1430,9 @@ impl App {
                 Ok(ResponseData::Ok)
             }
             Command::Stop { session_id } => {
-                self.session(&session_id)?.stop();
+                let session = self.session(&session_id)?;
+                session.withdraw_waiting_questions();
+                session.stop();
                 Ok(ResponseData::Ok)
             }
             Command::PromoteSubagent { session_id } => {
@@ -1440,6 +1446,22 @@ impl App {
             } => {
                 self.session(&session_id)?
                     .resolve_permission(&request_id, decision)?;
+                Ok(ResponseData::Ok)
+            }
+            Command::GetPushKey => Ok(ResponseData::PushKey {
+                public_key: crate::push::public_key(&shared.data_dir)?,
+            }),
+            // Answered by the phone's own connection, which knows the device.
+            Command::SetPushSubscription { .. } => {
+                Err("Only a phone of remote access asks for notifications.".into())
+            }
+            Command::AnswerQuestion {
+                session_id,
+                question_id,
+                answer,
+            } => {
+                self.session(&session_id)?
+                    .answer_question(&question_id, answer)?;
                 Ok(ResponseData::Ok)
             }
             Command::SetPermissionMode { session_id, mode } => {
@@ -1986,6 +2008,15 @@ impl App {
             } => Ok(ResponseData::CardSpread {
                 files: crate::card::apply(store, &project_path, &files)?,
             }),
+            Command::GetPromises { project_path } => Ok(ResponseData::Promises {
+                promises: crate::promises::list(store, &project_path)?,
+            }),
+            Command::DeletePromise { project_path, id } => {
+                crate::promises::delete(store, &project_path, id)?;
+                Ok(ResponseData::Promises {
+                    promises: crate::promises::list(store, &project_path)?,
+                })
+            }
             Command::GetKnowledge { project_path } => Ok(ResponseData::Knowledge {
                 knowledge: crate::knowledge::view(store, &project_path),
             }),
@@ -2398,6 +2429,14 @@ impl App {
                 processes: blocking(crate::process::list).await,
                 system_load: Some(shared.pool.snapshot()),
             }),
+            Command::CleanSessionFootprint { session_id } => {
+                let ids = crate::footprint::family(shared, &session_id);
+                crate::footprint::clean(shared, ids).await;
+                Ok(ResponseData::Processes {
+                    processes: blocking(crate::process::list).await,
+                    system_load: None,
+                })
+            }
             Command::StopProcess { pid } => {
                 tokio::task::spawn_blocking(move || crate::process::stop(pid))
                     .await

@@ -19,6 +19,7 @@ import { hasEngines, targetKey } from '../lib/engines';
 import { targetLabel } from '../lib/appTarget';
 import { useChildren } from '../state/children';
 import { fmtList, t, type Key } from '../i18n';
+import { fmtMemory } from '../lib/memorySize';
 import { coreText } from '../i18n/core';
 import { isSignInError, startSignIn } from '../lib/signin';
 import { cx, fmtClock, fmtDecimal, fmtCost, fmtDuration, fmtMessageTime, fmtSpan, fmtTokens } from '../lib/format';
@@ -833,6 +834,28 @@ const DECISION: Record<Decision, Key> = {
   stopped: 'perm.decision.stopped',
 };
 
+/** What the command would delete, as Henia counted it before asking. */
+function Removal({ removal }: { removal: NonNullable<Item<'permission'>['request']['removal']> }) {
+  return (
+    <div className="perm-removal" role="note">
+      {removal.targets.length > 0 && (
+        <p className="xs">
+          {t('perm.removal', { count: removal.files, size: fmtMemory(removal.bytes) })}
+          {removal.unrecoverable > 0 && ` ${t('perm.removalLost', { count: removal.unrecoverable })}`}
+        </p>
+      )}
+      {removal.history && <p className="xs warnc">{t('perm.removalHistory')}</p>}
+      {removal.truncated && <p className="xs">{t('perm.removalAtLeast')}</p>}
+      {removal.unknown && <p className="xs">{t('perm.removalUnknown')}</p>}
+      {removal.links.map((l) => (
+        <p key={l.path} className={cx('xs', l.followed && 'del')}>
+          {t(l.followed ? 'perm.removalThrough' : 'perm.removalLinkOnly', { path: l.path, target: l.target })}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function Permission({ item }: { item: Item<'permission'> }) {
   const resolvePermission = useApp((s) => s.resolvePermission);
   const [answering, setAnswering] = useState(false);
@@ -927,6 +950,7 @@ function Permission({ item }: { item: Item<'permission'> }) {
         )}
         {r.title && <p className="perm-agent">{t('perm.agentSays', { text: r.title })}</p>}
         {r.paths_incomplete && <p className="xs">{t('perm.pathsIncomplete')}</p>}
+        {r.removal && <Removal removal={r.removal} />}
         {r.kind === 'scope' && r.scope && (
           <p className="xs">{r.scope.outside ? t('perm.scopeOutside') : t('perm.scopeLines', { lines: r.scope.lines, used: r.scope.used, limit: r.scope.limit ?? 0 })}</p>
         )}

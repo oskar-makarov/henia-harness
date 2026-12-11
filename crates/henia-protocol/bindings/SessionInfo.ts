@@ -88,6 +88,10 @@ title_by_user: boolean,
  */
 task_id?: string | null, 
 /**
+ * How many questions of `ask_owner` wait for the owner.
+ */
+open_questions?: number, 
+/**
  * Set while the session is archived: hidden from the lists, kept as it is.
  */
 archived_at?: number | null, 

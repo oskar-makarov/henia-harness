@@ -23,6 +23,7 @@ import { showcaseTray } from './lib/showcase';
 import { Icon, IconButton, Mark, Menu, Tooltips, useNow } from './components/ui';
 import { isMac, ownControls, WindowControls } from './components/WindowControls';
 import { isDesktop, remoteClient } from './transport';
+import { PushMenu } from './remote/PushMenu';
 import { Onboarding } from './screens/Onboarding';
 import { setContext, track, usePrivacy } from './lib/privacy';
 import { useUpdates } from './lib/updates';
@@ -106,7 +107,8 @@ function Countdown({ until }: { until: number }) {
   return <span className="num">{fmtSpan(until - now)}</span>;
 }
 
-function StatusBadge({ state, wait }: { state: SessionState; wait: LimitWait | null }) {
+function StatusBadge({ state, wait, questions }: { state: SessionState; wait: LimitWait | null; questions?: number }) {
+  if (questions && state !== 'running') return <span className="badge wait"><Icon name="chat" />{t('status.question')}</span>;
   if (state === 'running') return <span className="badge run"><span className="spin" />{t('status.running')}</span>;
   if (state === 'waiting_for_user') return <span className="badge wait"><Icon name="shield" />{t('status.approval')}</span>;
   if (state === 'done') return <span className="badge ok"><Icon name="check" />{t('status.done')}</span>;
@@ -205,6 +207,7 @@ function SessionMenu({ title, id, onReview }: { title: string; id: string; onRev
           )}
           {!remoteClient && <SessionStyles id={id} close={close} />}
           {!remoteClient && <SessionAutoContinue id={id} close={close} />}
+          {remoteClient && !spaceClient && <PushMenu />}
           <div className="mh caps">{t('cmd.export')}</div>
           <button type="button" role="menuitem" className="mi" onClick={() => save('md', close)}>
             <Icon name="file" size="sm" /><span className="trunc">{t('export.asMarkdown')}</span>
@@ -261,7 +264,7 @@ function Main() {
       <div className="main-h">
         <span className="m-only"><IconButton label={t('mobile.sessions')} icon="left" onClick={() => useApp.getState().showList()} /></span>
         {summary ? <SessionMenu title={summary.title} id={summary.id} onReview={() => setReviewOpen(true)} /> : <h3 className="trunc" />}
-        {summary && <StatusBadge state={summary.state} wait={summary.limit_wait} />}
+        {summary && <StatusBadge state={summary.state} wait={summary.limit_wait} questions={summary.open_questions} />}
         {/* A phone in a workspace may not move the session to another engine: its name only. */}
         {summary && remoteClient && spaceClient && summary.engine.kind === 'agent' && (
           <span className="chip engine-chip"><Icon name="term" /><span className="trunc">{summary.engine.agent_name}</span></span>

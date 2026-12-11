@@ -12,6 +12,7 @@ import { checkPin, createPasskey, discoverRecovery, IDLE_MS, makePin, MAX_PIN_TR
 import { forkRestored, restoreRecovery, saveRecovery } from './recovery';
 import { generateKeyPair, type KeyPair } from './noise';
 import { setConfirmer } from './presence';
+import { syncPush } from './push';
 
 type Screen = 'loading' | 'welcome' | 'pairing' | 'setup' | 'locked' | 'forgotten' | 'unsupported' | 'storage_error' | 'open';
 
@@ -298,6 +299,10 @@ export function Gate({ children }: { children: ReactNode }) {
       addEventListener('online', now);
       addEventListener('pageshow', now);
       setRemoteTransport(transport);
+      // A computer older than notifications refuses; there is nothing to tell the user.
+      transport.onState((state) => {
+        if (state === 'open') void syncPush(transport).catch(() => undefined);
+      });
       persistRecovery(transport);
       void becomeOwnDevice(transport);
     },

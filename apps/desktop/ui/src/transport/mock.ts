@@ -1,5 +1,6 @@
 // A stand-in for the core for development and tests. It speaks the real protocol:
 // the same commands, answers and events, played with a realistic streaming tempo.
+import type { OwnerQuestion } from '@protocol/OwnerQuestion';
 import type {
   Command,
   ConnectionState,
@@ -56,7 +57,7 @@ import type { WaitCondition } from '@protocol/WaitCondition';
 import type { WaitInfo } from '@protocol/WaitInfo';
 import { GroupsMock } from './mockGroups';
 import { SignInMock } from './signinMock';
-import { PROJECT, BROWSER_FRAME, BY_PURPOSE, MCP_PROMPTS, MCP_RESOURCES, MCP_SERVERS, MCP_TOOLS, SKILLS, AGENT_TYPES, APP_INFO, DEVICES, BY_MODEL, byDay, INVENTORY, PRESETS, REGISTRY, SETUP_SCENARIO, AGENTS, BY_ENGINE, LIMITS, MAIN_SESSION, QUEUE_LANES, HANDOFF_PACKAGE, COMPARE_ANSWERS, compareHistory, limitsPanel, MODELS, MODELS_BY_PROVIDER, PROVIDERS, SCHEDULE_USAGE, USAGE_SUMMARY, buildPrompt, buildSchedules, buildSessions, lastRequest, output, task } from './scenarios';
+import { PROJECT, BROWSER_FRAME, BY_PURPOSE, MCP_PROMPTS, MCP_RESOURCES, MCP_SERVERS, MCP_TOOLS, SKILLS, AGENT_TYPES, APP_INFO, DEVICES, BY_MODEL, byDay, INVENTORY, PRESETS, REGISTRY, SETUP_SCENARIO, AGENTS, BY_ENGINE, DEMO_QUESTIONS, LIMITS, MAIN_SESSION, QUEUE_LANES, HANDOFF_PACKAGE, COMPARE_ANSWERS, compareHistory, limitsPanel, MODELS, MODELS_BY_PROVIDER, PROVIDERS, SCHEDULE_USAGE, USAGE_SUMMARY, buildPrompt, buildSchedules, buildSessions, lastRequest, output, task } from './scenarios';
 import type { UsageTotals } from '@protocol/UsageTotals';
 import type { ReviewDraft } from '@protocol/ReviewDraft';
 
@@ -456,6 +457,8 @@ export class Ctx {
     const askAs = new URLSearchParams(globalThis.location?.search ?? '').get('ask');
     if (askAs === 'budget' && tool === 'shell') return this.ask({ request_id: this.mock.id('p'), call_id: '', tool: 'my_budget', kind: 'budget', command: '10.00 USD', path: null, can_always: false, title: null });
     if (askAs === 'merge' && tool === 'shell') return this.ask({ request_id: this.mock.id('p'), call_id, tool: 'merge_queue', kind: 'command', command: 'merge queue: merge "Queue limits" into main, run the project’s verify command and commit', path: null, can_always: false, title: null });
+    // `?ask=delete`: the pending question is a deletion, with what it would take.
+    if (askAs === 'delete' && tool === 'shell') return this.ask({ request_id: this.mock.id('p'), call_id, tool, kind: 'command', command: 'Remove-Item -Recurse -Force ..\\worktree\\release', path: null, can_always: true, title: null, removal: { targets: ['C:\\work\\worktree\\release'], files: 18240, bytes: 642_000_000, unrecoverable: 17102, links: [{ path: 'C:\\work\\worktree\\release\\node_modules', target: 'C:\\work\\app\\node_modules', followed: true }], history: false, unknown: false, truncated: false } });
     const breach = scopeBreach(this.s.info.scope ?? null, tool, args);
     if (breach) return this.ask({ request_id: this.mock.id('p'), call_id, tool, kind: 'scope', command: null, path: String(args.path ?? ''), can_always: true, title: null, scope: breach });
     if (web && (mode === 'full_access' || this.s.rules.includes(`tool:${tool}`))) return { type: 'AllowOnce' };
@@ -608,6 +611,8 @@ export class MockTransport implements Transport {
   /** Silences broadcasting while history is replayed. */
   private quiet = false;
   private groups: GroupsMock;
+  /** `?question`: the first session has open questions of the agent. */
+  private questions = new Map<string, OwnerQuestion[]>();
 
   /** `speed` scales every delay: 1 is realistic. `perf` adds a long transcript. */
   constructor(
@@ -616,6 +621,11 @@ export class MockTransport implements Transport {
   ) {
     this.memory = new MockMemory(speed);
     for (const s of buildSessions(perf)) this.add(s);
+    if (new URLSearchParams(globalThis.location?.search ?? '').has('question')) {
+      const first = [...this.sessions.values()][0];
+      this.questions.set(first.info.id, DEMO_QUESTIONS);
+      first.info = { ...first.info, open_questions: DEMO_QUESTIONS.length };
+    }
     this.groups = new GroupsMock(new URLSearchParams(globalThis.location?.search ?? ''), {
       sessions: () => [...this.sessions.values()].map((x) => x.info),
       update: (info, quiet) => {
@@ -851,6 +861,7 @@ export class MockTransport implements Transport {
       plan: s.plan,
       queued: s.queue.slice(),
       pending_permission: null,
+      questions: this.questions.get(s.info.id) ?? [],
       history: s.events.slice(),
       forks: this.history.forksOf(s),
     };
@@ -1037,6 +1048,23 @@ export class MockTransport implements Transport {
 
       case 'Stop':
         s!.ctx?.stop();
+        return { type: 'Ok' };
+
+      case 'AnswerQuestion': {
+        const open = this.questions.get(cmd.session_id) ?? [];
+        if (!open.some((q) => q.id === cmd.question_id)) throw new Error('This question is already closed.');
+        const rest = open.filter((q) => q.id !== cmd.question_id);
+        this.questions.set(cmd.session_id, rest);
+        s!.info = { ...s!.info, open_questions: rest.length, updated_at: Date.now() };
+        this.emit(s!, { type: 'QuestionClosed', question_id: cmd.question_id }, Date.now());
+        this.emit(s!, { type: 'SessionUpdated', session: s!.info }, Date.now());
+        return { type: 'Ok' };
+      }
+
+      case 'GetPushKey':
+        return { type: 'PushKey', public_key: '' };
+
+      case 'SetPushSubscription':
         return { type: 'Ok' };
 
       case 'ResolvePermission': {
@@ -1898,6 +1926,9 @@ export class MockTransport implements Transport {
       case 'StopProcess':
         return { type: 'Processes', processes: this.history.stop(cmd.pid) };
 
+      case 'CleanSessionFootprint':
+        return { type: 'Processes', processes: this.history.cleanSession(cmd.session_id) };
+
       case 'ListOrphanProcesses':
         return { type: 'OrphanProcesses', processes: this.history.leftovers() };
 
@@ -1927,6 +1958,8 @@ export class MockTransport implements Transport {
       case 'AddCardDecision':
       case 'PreviewCardSpread':
       case 'ApplyCardSpread':
+      case 'GetPromises':
+      case 'DeletePromise':
       case 'GetKnowledge':
       case 'SetKnowledge':
       case 'GetHooks':

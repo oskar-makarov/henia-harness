@@ -19,6 +19,7 @@ import type { Message } from "./Message";
 import type { MessageOrigin } from "./MessageOrigin";
 import type { MqttMessage } from "./MqttMessage";
 import type { OutputStream } from "./OutputStream";
+import type { OwnerQuestion } from "./OwnerQuestion";
 import type { PermissionRequest } from "./PermissionRequest";
 import type { PlanItem } from "./PlanItem";
 import type { ProviderLimits } from "./ProviderLimits";
@@ -54,7 +55,7 @@ arguments: string,
 /**
  * What the call does, as worded by an external agent.
  */
-title: string | null, kind: ToolCallKind | null, } | { "type": "ToolCallOutput", call_id: string, stream: OutputStream, chunk: string, } | { "type": "ToolCallFinished", call_id: string, result: ToolResult, is_error: boolean, } | { "type": "LocalApp", pid: number, url: string, running: boolean, } | { "type": "PermissionRequested", request: PermissionRequest, } | { "type": "PlanUpdated", plan: Array<PlanItem>, } | { "type": "InputQueued", queue_id: string, text: string, origin?: MessageOrigin, } | { "type": "InputDelivered", queue_id: string | null, message: Message, } | { "type": "InputCancelled", queue_id: string, } | { "type": "InputWithdrawn", message_id: string, } | { "type": "ContextTrimmed", trimmed_results: number, } | { "type": "HistoryCompacted", compaction: Compaction, } | { "type": "TurnFinished", reason: TurnEnd, usage: Usage, 
+title: string | null, kind: ToolCallKind | null, } | { "type": "ToolCallOutput", call_id: string, stream: OutputStream, chunk: string, } | { "type": "ToolCallFinished", call_id: string, result: ToolResult, is_error: boolean, } | { "type": "LocalApp", pid: number, url: string, running: boolean, } | { "type": "PermissionRequested", request: PermissionRequest, } | { "type": "QuestionAsked", question: OwnerQuestion, } | { "type": "QuestionClosed", question_id: string, } | { "type": "PlanUpdated", plan: Array<PlanItem>, } | { "type": "InputQueued", queue_id: string, text: string, origin?: MessageOrigin, } | { "type": "InputDelivered", queue_id: string | null, message: Message, } | { "type": "InputCancelled", queue_id: string, } | { "type": "InputWithdrawn", message_id: string, } | { "type": "ContextTrimmed", trimmed_results: number, } | { "type": "HistoryCompacted", compaction: Compaction, } | { "type": "TurnFinished", reason: TurnEnd, usage: Usage, 
 /**
  * USD, when the model has known pricing.
  */

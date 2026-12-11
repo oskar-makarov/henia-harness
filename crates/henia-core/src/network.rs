@@ -168,6 +168,7 @@ pub fn phone_session_may(command: &Command) -> bool {
         | Command::GetLimits
         | Command::GetUsageSummary
         | Command::SendMessage { .. }
+        | Command::AnswerQuestion { .. }
         | Command::SendNow { .. }
         | Command::CancelQueued { .. }
         | Command::Stop { .. }
@@ -564,6 +565,11 @@ mod tests {
         }));
         for command in [
             Command::ListSessions,
+            Command::AnswerQuestion {
+                session_id: "s".into(),
+                question_id: "q".into(),
+                answer: Some("yes".into()),
+            },
             Command::ResolvePermission {
                 session_id: "s".into(),
                 request_id: "r".into(),
@@ -577,6 +583,10 @@ mod tests {
         ] {
             assert!(network_may(&wrap(command)));
         }
+        // Notifications are the phone's business with this computer, never a workspace's.
+        assert!(!network_may(&wrap(Command::SetPushSubscription {
+            endpoint: None
+        })));
         // The access mode is chosen in a workspace too; the model and engine are not.
         let mode = Command::SetPermissionMode {
             session_id: "s".into(),

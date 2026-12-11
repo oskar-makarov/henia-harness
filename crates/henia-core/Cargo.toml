@@ -35,6 +35,8 @@ henia-protocol.workspace = true
 henia-provider.workspace = true
 henia-eyes.workspace = true
 async-trait = "0.1"
+# Signs the Web Push requests to the phones (already there for rustls).
+aws-lc-rs = "1"
 axum.workspace = true
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

@@ -64,6 +64,7 @@ const FILL = [{ fill: '#support-name', text: 'Ann Example' }, { fill: '#support-
 const SHOTS = [
   { name: 'h1-header-settings', session: 'demo-5', steps: [{ click: '.win-ctl button:has(use[href="#i-gear"])' }, { wait: '.set-nav' }] },
   { name: 'h2-header-updates', session: 'demo-5', steps: [{ click: '.win-ctl button:has(use[href="#i-gear"])' }, { wait: '.set-nav' }, { click: '.set-nav .nav:has(use[href="#i-down-to"])' }, { wait: '.set-nav .nav.on:has(use[href="#i-down-to"])' }] },
+  { name: 'p1-settings-promises', session: 'demo-5', steps: [{ click: '.win-ctl button:has(use[href="#i-gear"])' }, { wait: '.set-nav' }, { click: '.set-group-h', nth: 3 }, { click: '.set-nav .nav:has(use[href="#i-check"])' }, { wait: '.gi.kn .badge' }], full: true },
   { name: '01-onboarding-welcome', view: 'welcome', steps: [{ wait: '.onb-welcome' }], narrow: true },
   { name: '02-onboarding-how-agent-found', view: 'welcome', params: { consent: 'off' }, steps: [{ wait: '.onb-welcome' }, { click: '.onb-f .btn-primary' }, { wait: '.consent-btns' }, { click: '.consent-btns .btn-secondary' }, { wait: '.onb-found' }] },
   { name: '03-onboarding-nothing-found', view: 'welcome', params: { consent: 'off', setup: 'none' }, steps: [{ wait: '.onb-welcome' }, { click: '.onb-f .btn-primary' }, { wait: '.consent-btns' }, { click: '.consent-btns .btn-secondary' }, { wait: '.onb-path' }, { sleep: 600 }] },
@@ -91,6 +92,7 @@ const SHOTS = [
   { name: '20-session-mid-turn', session: 'demo-1', steps: [{ wait: '.perm' }, { sleep: 400 }], narrow: true },
   { name: '21-tool-cards-expanded', session: 'demo-1', steps: [{ wait: '.perm' }, { click: 'button.tool-h', nth: 0 }, { click: 'button.tool-h', nth: 1 }, { scroll: '.tool.open' }] },
   { name: '22-permission-request', session: 'demo-1', steps: [{ wait: '.perm' }, { scroll: '.perm' }] },
+  { name: '22b-permission-delete', session: 'demo-1', params: { ask: 'delete' }, steps: [{ wait: '.perm-removal' }, { scroll: '.perm' }] },
   { name: '23-queue-send-now', session: 'demo-1', steps: [{ wait: '.perm' }, { type: 'also update the changelog' }, { type: 'and push when green' }] },
   { name: '23a-drop-files', session: 'demo-1', steps: [{ wait: '.perm' }, { dragFiles: true }, { wait: '.drop-hint' }] },
   { name: '24-subagents', session: 'demo-3', steps: [{ wait: '.subs' }, { wait: '.perm' }, { sleep: 300 }] },

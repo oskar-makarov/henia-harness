@@ -361,7 +361,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
       <div className="empty island nest">
         <span className="ic"><Icon name={error ? 'offline' : 'globe'} /></span>
         <h2>{t(error ? 'space.connectionFailedTitle' : loadingSessions ? 'space.loadingSessionsTitle' : 'space.connectingTitle')}</h2>
-        <p>{error.includes('office_history_update_required') ? t('feed.historyUpdateRequired') : t(error ? 'space.connectionFailedText' : loadingSessions ? 'space.loadingSessionsText' : 'space.connectingText', { name: space.name })}</p>
+        <p>{error.includes(t('core.notDelivered')) ? t('core.notDelivered') : error.includes('office_history_update_required') ? t('feed.historyUpdateRequired') : t(error ? 'space.connectionFailedText' : loadingSessions ? 'space.loadingSessionsText' : 'space.connectingText', { name: space.name })}</p>
         {error ? <>
           <button type="button" className="btn btn-primary btn-lg" onClick={() => reconnectSpace(space.id)}>{t('space.retryConnection')}</button>
           {!remoteClient && <button type="button" className="btn btn-ghost" onClick={() => useSpaces.setState({ dialogId: space.id })}>{t('space.connection')}</button>}

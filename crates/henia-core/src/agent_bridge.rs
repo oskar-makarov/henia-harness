@@ -16,11 +16,12 @@ use crate::{bridge, lock, new_id, vault};
 /// How long a call waits for the agent's report of it, which may come a moment later.
 const REPORT_WAIT: Duration = Duration::from_millis(800);
 
-const MORE_DESCRIPTION: &str = "More Henia tools, named in `tool` and left out until needed: the embedded browser, the app being built (screenshot with element outline, act, layout and visual checks, logs), hardware (serial, firmware, camera, MQTT, network devices, simulators) and screen control. Leave out `arguments` to get the tool's description and parameters first.";
+const MORE_DESCRIPTION: &str = "More Henia tools, named in `tool` and left out until needed: the embedded browser, the app being built (screenshot with element outline, act, layout and visual checks, logs), hardware (serial, firmware, camera, MQTT, network devices, simulators), screen control, a delete rehearsal (what removing a folder would take) and where a commit is already deployed. Leave out `arguments` to get the tool's description and parameters first.";
 
 /// Short descriptions: every word goes into the agent's context on every request.
 fn description(name: &str) -> &'static str {
     match name {
+        "henia_ask_owner" => "Ask the owner a question only they can answer, instead of ending your turn or your own question tool. They may be away and get a notification. wait: true (default) blocks until the answer; if your tool call times out the answer still arrives as a message. wait: false returns at once: go on with other work, the answer comes later as a message.",
         "henia_search_skills" => "Find skills by name or topic. Returns metadata only. Load relevant instructions with henia_load_skill using the returned id.",
         "henia_load_skill" => "Load one enabled skill by its id or name, only when the task needs it or the user selects it.",
         "henia_review_feedback" => "List the user's submitted app feedback for this session, including screenshots and ids. After fixing a note, resolve it by comment_id; resolved:false reopens it. Unsent drafts are private to the user.",
@@ -55,6 +56,10 @@ fn description(name: &str) -> &'static str {
         "henia_board_post" => "Post to the shared board for the other sessions: `kind` done, note or handover, `text`, `paths` it is about.",
         "henia_board_claim" => "Claim files, folders or globs you are about to change; other sessions are warned when they edit them. Ends with your turn. Returns other sessions' claims on the same files.",
         "henia_board_release" => "Release your claims on the board: `paths`, or all.",
+        "henia_footprint" => "What this session left running (dev servers, headless browsers and other processes with their ports) and its temporary files. action stop ends `pids`, or everything. Check before you finish a task that started something.",
+        "henia_rehearse_delete" => "Before deleting a folder: files and megabytes that would go, what git cannot restore, and junctions or symlinks leading out of it. Deletes nothing.",
+        "henia_promises" => "The project's standing requirements (promises), kept across sessions. add: when the owner states a rule that must always hold, not a one-off task; `check` says how to verify it. list: all with status; a passed mark goes stale after new commits. check: record a verification you actually did, with `evidence`. Before a release check every promise.",
+        "henia_where_is_my_change" => "Which commits each deployment target of the project already has. status (default; `commits` asks about particular ones), set a target (`name` with `command`, `url`, `builtin` or none), mark what it got after a deployment, remove.",
         _ => "",
     }
 }
@@ -105,7 +110,11 @@ impl Session {
             .chain(super::browser_tool::defs())
             .map(|d| (d.name, d.parameters))
             .collect();
-        for def in super::quality_side::defs() {
+        for def in super::quality_side::defs()
+            .into_iter()
+            .chain(super::hygiene_side::defs())
+            .chain(super::promises_side::defs())
+        {
             schemas.push((def.name, def.parameters));
         }
         for def in [
@@ -115,6 +124,7 @@ impl Session {
             children_tool::definition(),
             crate::computer::def(),
             crate::wait::def(),
+            crate::questions::def(),
             crate::budget::tool_def(),
             crate::merge_queue::tool_def(),
             self.schedule_def(),
@@ -194,8 +204,9 @@ impl Session {
             return failed(&error);
         }
         // A persistent child may outlive this call. Keep parent controls available while
-        // it runs instead of holding the bridge lock until all children finish.
-        if inner == "delegate" {
+        // it runs instead of holding the bridge lock until all children finish. The owner
+        // may take hours to answer, so the other tools stay available too.
+        if inner == "delegate" || inner == crate::questions::NAME {
             drop(_one_at_a_time);
         }
         // Stopping the turn stops the call, and so does the agent's cancel.

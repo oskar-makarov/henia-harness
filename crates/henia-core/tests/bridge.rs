@@ -19,6 +19,7 @@ use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 
 const NAMES: &[&str] = &[
+    "henia_ask_owner",
     "henia_search_skills",
     "henia_load_skill",
     "henia_review_feedback",
@@ -34,6 +35,8 @@ const NAMES: &[&str] = &[
     "henia_board_post",
     "henia_board_claim",
     "henia_board_release",
+    "henia_footprint",
+    "henia_promises",
     "henia_more_tools",
 ];
 const SECRET: &str = "brg-Tok3n/value+42";
@@ -719,6 +722,50 @@ async fn a_call_only_titled_like_a_henia_tool_still_asks_the_user() {
         matches!(e, Event::ToolCallStarted { call_id, name, .. } if call_id == "s9" && name == "Bash")
     });
     assert!(card);
+}
+
+#[tokio::test]
+async fn an_agents_question_waits_or_answers_by_message() {
+    let mut b = Bench::new();
+    let (session, _) = b.session(&["--mcp-http"], PermissionMode::Ask).await;
+    for (wait, text) in [(true, "yes"), (false, "later")] {
+        b.send(
+            &session,
+            &format!(r#"bridge henia_ask_owner {{"question":"Ship it?","wait":{wait}}}"#),
+        )
+        .await;
+        let Event::QuestionAsked { question } = b
+            .until(&session, |e| matches!(e, Event::QuestionAsked { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        assert_eq!(question.call_id, "b1");
+        if !wait {
+            assert_eq!(b.turn_end(&session).await, TurnEnd::Finished);
+        }
+        let answer = Command::AnswerQuestion {
+            session_id: session.clone(),
+            question_id: question.id,
+            answer: Some(text.into()),
+        };
+        request(&b.app, answer).await;
+        assert_eq!(b.turn_end(&session).await, TurnEnd::Finished);
+        let all: String = b
+            .of(&session)
+            .iter()
+            .filter_map(|e| match e {
+                Event::TextDelta { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        if wait {
+            assert!(all.contains("The owner answered: yes"), "{all}");
+        } else {
+            assert!(all.contains("echo: > Ship it?"), "{all}");
+        }
+        b.seen.clear();
+    }
 }
 
 #[tokio::test]

@@ -63,6 +63,11 @@ impl Rights {
                 Command::ForkRemoteDevice { device_id, .. },
             ) => own == device_id,
             (_, Command::ForkRemoteDevice { .. }) => false,
+            // Notifications need the installed app on https: remote access only.
+            (Rights::Remote { .. }, Command::GetPushKey | Command::SetPushSubscription { .. }) => {
+                true
+            }
+            (_, Command::GetPushKey | Command::SetPushSubscription { .. }) => false,
             _ => network_may(command),
         }
     }
@@ -836,6 +841,18 @@ async fn serve_with_handler_traced<F, Fut>(
                 continue;
             }
         }
+        // The device is the one this connection proved, never one named in the command.
+        if let (Rights::Remote { device_id, .. }, Command::SetPushSubscription { endpoint }) =
+            (&rights, &command)
+        {
+            let saved = crate::push::subscribe(&shared, device_id, endpoint.as_deref());
+            let _ = out.send(ServerMessage::Response {
+                id,
+                result: saved.is_ok().then_some(henia_protocol::ResponseData::Ok),
+                error: saved.err(),
+            });
+            continue;
+        }
         if !local {
             if let Err(error) = crate::lock(&channels).rewrite(&mut command) {
                 let _ = out.send(ServerMessage::Response {
@@ -887,6 +904,7 @@ async fn serve_with_handler_traced<F, Fut>(
                 | Command::McpServerIcon { .. }
                 | Command::ListProcesses
                 | Command::StopProcess { .. }
+                | Command::CleanSessionFootprint { .. }
                 | Command::ListOrphanProcesses
                 | Command::StopOrphanProcesses
         );
@@ -1907,6 +1925,22 @@ mod tests {
             }
             app.close().await;
         }
+    }
+
+    #[test]
+    fn push_subscriptions_come_from_remote_phones_only() {
+        let command = Command::SetPushSubscription { endpoint: None };
+        let remote = Rights::Remote {
+            device_id: "own".into(),
+            recovered: false,
+        };
+        assert!(remote.command_may(&command));
+        assert!(remote.command_may(&Command::GetPushKey));
+        let lan = Rights::Network {
+            device_id: "own".into(),
+        };
+        assert!(!lan.command_may(&command));
+        assert!(!lan.command_may(&Command::GetPushKey));
     }
 
     #[test]

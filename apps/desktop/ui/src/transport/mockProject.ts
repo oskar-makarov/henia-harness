@@ -1,6 +1,7 @@
 // The demo's project settings: rule files, the project card, knowledge, hooks and response
 // styles, kept in memory like the core keeps them in its store.
 import type { Command, ResponseData } from '../protocol/types';
+import type { ProjectPromise } from '@protocol/ProjectPromise';
 import type { Hook } from '@protocol/Hook';
 import type { HooksView } from '@protocol/HooksView';
 import type { KnowledgeView } from '@protocol/KnowledgeView';
@@ -122,6 +123,13 @@ export class ProjectMock {
     });
   }
 
+  private promises: ProjectPromise[] = [
+    { id: 1, text: 'Every screen that loads data shows a loader.', check: 'Open each screen on a slow network.', status: 'passed', evidence: 'Opened 12 screens, each showed the loader.', commit: '3f2a9c1d', checked_at: 1_760_000_000_000 },
+    { id: 2, text: 'The phone keyboard never covers an input field, including the fields at the very bottom of long forms and dialogs.', check: 'npm run test:phone', status: 'stale', evidence: 'The test passed at 375x812.', commit: '1b7e004a', checked_at: 1_759_000_000_000 },
+    { id: 3, text: 'The scroll journal commit never goes to the public repository.', check: null, status: 'unchecked', evidence: null, commit: null, checked_at: null },
+    { id: 4, text: 'The build has no warnings.', check: 'npm run build', status: 'failed', evidence: '2 warnings about unused variables.', commit: '3f2a9c1d', checked_at: 1_760_000_000_000 },
+  ];
+
   handle(cmd: Command): ResponseData | null {
     switch (cmd.type) {
       case 'ListRules':
@@ -147,6 +155,11 @@ export class ProjectMock {
       case 'ApplyCardSpread':
         for (const f of this.spread()) if (cmd.files.some((x) => x.path === f.path)) this.files[f.path] = f.after;
         return { type: 'CardSpread', files: this.spread() };
+      case 'GetPromises':
+        return { type: 'Promises', promises: this.promises };
+      case 'DeletePromise':
+        this.promises = this.promises.filter((p) => p.id !== cmd.id);
+        return { type: 'Promises', promises: this.promises };
       case 'GetKnowledge':
         return { type: 'Knowledge', knowledge: this.knowledgeView() };
       case 'SetKnowledge':

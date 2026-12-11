@@ -240,6 +240,8 @@ class OfficeServerTest(unittest.TestCase):
                         data += part
                     received.append(data)
                     peer.sendall(data)
+                    if getattr(self, "core_waits", False):
+                        peer.recv(1)  # the browser side hangs up first
             except Exception as error:
                 failures.append(type(error).__name__)
             finally:
@@ -303,6 +305,15 @@ class OfficeServerTest(unittest.TestCase):
         self.assertNotIn(internal, json.dumps(records))
         self.assertNotIn(self.token, json.dumps(records))
         self.assertNotIn("not-json", json.dumps(records))
+        closed = [record for record in records if record["action"] == "close"]
+        self.assertEqual(len(closed), 1)
+        self.assertEqual((closed[0]["up_bytes"], closed[0]["down_bytes"]), (len(payload), len(payload)))
+        expected = ("client_closed",) if getattr(self, "core_waits", False) else ("core_closed", "client_closed")
+        self.assertIn(closed[0]["code"], expected)
+
+    def test_owned_tcp_journal_names_the_side_that_closed(self):
+        self.core_waits = True
+        self.test_owned_tcp_proxy_forwards_trace_and_counts_actual_frame_bytes()
 
     def test_owned_tcp_crosses_byte_windows_without_losing_frame_bytes(self):
         with patch.object(module, "TCP_WINDOW_BYTES", 8):

@@ -14,6 +14,7 @@ const KINDS: Record<string, { view: ToolView; labelKey: Key }> = {
   edit_file: { view: 'edit', labelKey: 'tool.kind.edit' },
   shell: { view: 'run', labelKey: 'tool.kind.run' },
   update_plan: { view: 'plan', labelKey: 'tool.kind.plan' },
+  ask_owner: { view: 'plan', labelKey: 'tool.kind.ask' },
   propose_decision: { view: 'plan', labelKey: 'tool.kind.decision' },
   browser_navigate: { view: 'browser', labelKey: 'tool.kind.open' },
   browser_click: { view: 'browser', labelKey: 'tool.kind.click' },
@@ -71,6 +72,7 @@ export function describeCall(name: string, argumentsJson: string): { view: ToolV
   if (name === 'app_act') title = [s('action'), s('selector') || s('url') || s('key') || s('text') || s('direction') || (typeof a.x === 'number' ? `${a.x}, ${a.y}` : '')].filter(Boolean).join(' ');
   if (name === 'ui_check') title = s('url') || (Array.isArray(a.sizes) ? a.sizes.join(', ') : '');
   if (name === 'propose_decision') title = s('text');
+  if (name === 'ask_owner') title = s('question');
   if (name === 'serial') title = [s('action'), s('port'), s('text') || s('hex')].filter(Boolean).join(' ');
   if (name === 'firmware') title = [s('action'), s('toolchain'), s('port') || s('chip'), s('path')].filter(Boolean).join(' ');
   if (name === 'camera') title = [s('action'), typeof a.camera === 'number' ? String(a.camera) : '', typeof a.count === 'number' && a.count > 1 ? `x${a.count}` : ''].filter(Boolean).join(' ');

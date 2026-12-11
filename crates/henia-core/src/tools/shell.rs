@@ -34,13 +34,15 @@ impl Tool for Shell {
              The command is killed after the timeout (120 seconds unless timeout_seconds is given, 600 at most). \
              With background: true it starts and the call returns at once with its process id: \
              wait for it with wait_for. Secrets: write {{secret:NAME}} (not inside single quotes) \
-             or list names in `secrets` to get them as environment variables."
+             or list names in `secrets` to get them as environment variables. \
+             Temporary files go into the folder in the HENIA_TMP variable."
         } else {
             "Run a sh command in the project folder and return its output and exit code. \
              The command is killed after the timeout (120 seconds unless timeout_seconds is given, 600 at most). \
              With background: true it starts and the call returns at once with its process id: \
              wait for it with wait_for. Secrets: write {{secret:NAME}} (not inside single quotes) \
-             or list names in `secrets` to get them as environment variables."
+             or list names in `secrets` to get them as environment variables. \
+             Temporary files go into the folder in the HENIA_TMP variable."
         }
     }
 
@@ -96,6 +98,7 @@ async fn run(ctx: &ToolCtx, args: Value) -> Result<ToolResult, String> {
 
     let mut command = shell_command(&args.command);
     command.envs(ctx.env.iter().map(|(k, v)| (k, v)));
+    crate::process::for_session(&mut command, &ctx.session_id);
     command
         .current_dir(&ctx.root)
         .stdin(Stdio::null())
@@ -180,6 +183,7 @@ fn background(ctx: &ToolCtx, script: &str) -> Result<ToolResult, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(false);
+    crate::process::for_session(&mut command, &ctx.session_id);
     let pid = crate::wait::start_job(command, &ctx.session_id)?;
     Ok(ToolResult::Text {
         text: format!(
