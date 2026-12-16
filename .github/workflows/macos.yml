@@ -29,6 +29,11 @@ jobs:
             platform: darwin-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    # whisper.cpp (local dictation) uses std::filesystem, which needs macOS 10.15; Tauri
+    # would otherwise target 10.13.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+      CMAKE_OSX_DEPLOYMENT_TARGET: '10.15'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,7 +57,7 @@ jobs:
 
       - name: Build the app and the disk image
         working-directory: apps/desktop/ui
-        run: npm run desktop:build -- --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'
+        run: npm run desktop:build -- --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-","minimumSystemVersion":"10.15"}}}'
 
       - name: Name the builds as the releases do
         id: names
