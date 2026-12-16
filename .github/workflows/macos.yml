@@ -1,0 +1,81 @@
+# Builds Henia for macOS (Apple silicon and Intel) from this repository. A release tag (v*)
+# builds a release; any build can also be started by hand from the Actions tab.
+#
+# There is no Apple Developer account: the app is signed ad hoc ("-") and not notarized, so
+# macOS asks the user to allow the first start in System Settings. No secrets are used here:
+# the update signature is made outside this workflow, over the .app.tar.gz it keeps.
+# Actions are pinned to full commit SHAs, with the tag they were taken from in a comment.
+name: macOS build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin-aarch64
+          # The last Intel image on the standard runners.
+          - os: macos-15-intel
+            platform: darwin-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ matrix.platform }}
+
+      - name: Install the interface dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      - name: Build the app and the disk image
+        working-directory: apps/desktop/ui
+        run: npm run desktop:build -- --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'
+
+      - name: Name the builds as the releases do
+        id: names
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          COPYFILE_DISABLE: '1'
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          mkdir -p out
+          cp target/release/bundle/dmg/*.dmg "out/Henia_${version}_${PLATFORM}.dmg"
+          tar -czf "out/Henia_${version}_${PLATFORM}.app.tar.gz" -C target/release/bundle/macos Henia.app
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          ls -l out
+
+      - name: Keep the builds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henia-${{ steps.names.outputs.version }}-${{ matrix.platform }}
+          path: out
+          if-no-files-found: error
+
+      # The built app: window shown, UI connected, a first run and one turn against a
+      # scripted provider, data only in the folder it was given.
+      - name: Smoke test
+        timeout-minutes: 10
+        run: node apps/desktop/scripts/smoke.mjs target/release/bundle/macos/Henia.app/Contents/MacOS/henia

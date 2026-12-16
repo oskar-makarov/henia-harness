@@ -47,7 +47,10 @@ until you restart.
   "Windows protected your PC" on the first start: click **More info**, then **Run anyway**.
 - **Linux**: the AppImage. Make it executable (`chmod +x Henia_*.AppImage`) and run it.
   It needs FUSE (`libfuse2` on Ubuntu 22.04 and later).
-- **macOS**: coming later.
+- **macOS** (Apple silicon and Intel): not part of the releases yet. The `macOS build`
+  workflow builds them. They are not notarized (there is no Apple Developer account), so
+  after the first start attempt open System Settings, Privacy & Security, and click
+  **Open Anyway**.
 
 ## Build from source
 
