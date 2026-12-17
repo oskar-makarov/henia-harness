@@ -207,7 +207,7 @@ details.think pre{font-family:var(--font-sans);font-size:var(--text-sm);line-hei
 .set-page{--col:880px}
 .set-page.wide{--col:1320px}
 .set-page.fill{--col:100%}
-.set-page>.scr-h{--edge:calc(var(--space-5) + var(--size-scrollbar));padding-inline:max(var(--edge),calc((100% - var(--col)) / 2))}
+.set-page>.scr-h{--head-x:calc(var(--space-5) + var(--size-scrollbar));padding-inline:max(var(--head-x),calc((100% - var(--col)) / 2))}
 .set-page>.scr-b{scrollbar-gutter:stable both-edges}
 .set-in{max-width:var(--col,var(--size-panel-wide));margin-inline:auto}
 /* A page that has nothing to show yet: its empty state in the middle of the island, no box around it */
@@ -1606,7 +1606,7 @@ html.quick-win #root{height:100vh}
 /* A phone: no gutter on both sides, and the header actions go under the title when they do not fit */
 @media (max-width:640px){
   .set-page>.scr-b{scrollbar-gutter:auto}
-  .set-page>.scr-h{--edge:var(--space-5);flex-wrap:wrap}
+  .set-page>.scr-h{--head-x:var(--space-5);flex-wrap:wrap}
   .set-page>.scr-h>.trunc-box{flex-basis:100%}
   .set-page>.scr-h>.w-search{flex:1 1 auto}
 }

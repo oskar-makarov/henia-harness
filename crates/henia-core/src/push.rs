@@ -342,6 +342,26 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_question_is_recognized_as_the_core_writes_it() {
+        let wire = serde_json::to_string(&henia_protocol::ServerMessage::Event {
+            session_id: "s".into(),
+            event: Box::new(Event::QuestionAsked {
+                question: henia_protocol::OwnerQuestion {
+                    id: "q".into(),
+                    call_id: "c".into(),
+                    question: "Which one?".into(),
+                    options: Vec::new(),
+                    wait: false,
+                    draft: None,
+                    created_at: 1,
+                },
+            }),
+        })
+        .unwrap();
+        assert!(asks_in_workspace(&wire), "{wire}");
+    }
+
+    #[test]
     fn only_known_push_services_are_called() {
         for endpoint in [
             "https://web.push.apple.com/QOaS",
