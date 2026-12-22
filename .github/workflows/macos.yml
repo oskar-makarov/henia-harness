@@ -11,6 +11,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      cross:
+        description: Build Apple silicon on an Intel runner (when GitHub has no arm64 runner free)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +23,7 @@ permissions:
 jobs:
   build:
     name: Build (${{ matrix.platform }})
+    if: ${{ !inputs.cross }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,3 +90,64 @@ jobs:
       - name: Smoke test
         timeout-minutes: 10
         run: node apps/desktop/scripts/smoke.mjs target/release/bundle/macos/Henia.app/Contents/MacOS/henia
+
+  # The same Apple silicon build made on an Intel runner. It cannot be started there, so
+  # there is no smoke test: the architecture of every program in the app is checked instead.
+  cross:
+    name: Build (darwin-aarch64, on Intel)
+    if: ${{ inputs.cross }}
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+      CMAKE_OSX_DEPLOYMENT_TARGET: '10.15'
+      COPYFILE_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: darwin-aarch64-cross
+
+      - name: Install the interface dependencies
+        working-directory: apps/desktop/ui
+        run: npm ci
+
+      - name: Build the app and the disk image
+        working-directory: apps/desktop/ui
+        run: npm run desktop:build -- --target aarch64-apple-darwin --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-","minimumSystemVersion":"10.15"}}}'
+
+      - name: Check and name the builds
+        id: names
+        run: |
+          bundle=target/aarch64-apple-darwin/release/bundle
+          for f in "$bundle"/macos/Henia.app/Contents/MacOS/*; do
+            echo "$f: $(lipo -archs "$f")"
+            test "$(lipo -archs "$f")" = arm64
+          done
+          codesign --verify --deep --strict "$bundle/macos/Henia.app"
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          mkdir -p out
+          cp "$bundle"/dmg/*.dmg "out/Henia_${version}_darwin-aarch64.dmg"
+          tar -czf "out/Henia_${version}_darwin-aarch64.app.tar.gz" -C "$bundle/macos" Henia.app
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          ls -l out
+
+      - name: Keep the builds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henia-${{ steps.names.outputs.version }}-darwin-aarch64-cross
+          path: out
+          if-no-files-found: error
