@@ -777,7 +777,7 @@ pub async fn apply(app: &tauri::AppHandle, updater: &Updater) -> Result<Handover
     #[cfg(not(windows))]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let url = updater
+        let url: url::Url = updater
             .manifest_url()
             .parse()
             .map_err(|e: url::ParseError| e.to_string())?;
