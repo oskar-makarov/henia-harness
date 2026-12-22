@@ -255,6 +255,22 @@ impl Shared {
         }
     }
 
+    /// Brings the agents up to date, reading the registry again so agents from it follow.
+    pub(crate) async fn update_agents(&self) {
+        let url = std::env::var("HENIA_ACP_REGISTRY_URL")
+            .unwrap_or_else(|_| agents::REGISTRY_URL.to_string());
+        if let Ok(body) = agents::download_registry(&url).await {
+            let _ = self.store.set_json_setting(
+                AGENT_REGISTRY,
+                &json!({ "fetched_at": now_ms(), "body": body }),
+            );
+        }
+        let cached = self.registry().ok().flatten();
+        self.agents
+            .update_all(cached.as_ref().map(|(body, _)| body))
+            .await;
+    }
+
     /// Makes today's summary once a day and sends what waits.
     pub(crate) async fn telemetry_tick(&self) {
         if !self.telemetry.is_on() {
@@ -977,6 +993,20 @@ impl App {
             for config in mcp::configs(&shared.store) {
                 shared.connect_mcp(config);
             }
+            // Agent CLIs carry their own model lists, so they are kept current: two minutes
+            // after start and then every six hours.
+            let weak = Arc::downgrade(&shared);
+            tokio::spawn(async move {
+                let mut wait = Duration::from_secs(120);
+                loop {
+                    tokio::time::sleep(wait).await;
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    shared.update_agents().await;
+                    wait = Duration::from_secs(6 * 3600);
+                }
+            });
             // Memory's records and limit, read again now and then while it is connected.
             let weak = Arc::downgrade(&shared);
             tokio::spawn(async move {

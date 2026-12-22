@@ -4,7 +4,7 @@ Henia is a free, open source desktop harness for AI coding agents. It runs on Wi
 Linux and works with any model behind an OpenAI-compatible API, or with an agent CLI you
 already have installed, such as Claude Code, Codex or Gemini CLI.
 
-Website and downloads: **[henia.site](https://henia.site)**
+Website and downloads: **[henia.tech](https://henia.tech)**
 
 ![A session asks before a command outside the allowed list](docs/screenshots/session-approval.png)
 
@@ -37,7 +37,7 @@ Website and downloads: **[henia.site](https://henia.site)**
 
 ## Install
 
-Download the latest build from [henia.site](https://henia.site). Henia updates itself: a new
+Download the latest build from [henia.tech](https://henia.tech). Henia updates itself: a new
 version downloads in the background, is checked against the release signing key, and waits
 until you restart.
 

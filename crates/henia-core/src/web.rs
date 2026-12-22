@@ -250,7 +250,7 @@ async fn fetch_with(
             .no_proxy()
             .connect_timeout(Duration::from_secs(10))
             .timeout(TIMEOUT)
-            .user_agent("Mozilla/5.0 (compatible; Henia; +https://henia.site)");
+            .user_agent("Mozilla/5.0 (compatible; Henia; +https://henia.tech)");
         let host = url.host_str().unwrap_or_default().to_string();
         if host.parse::<IpAddr>().is_err() && !host.starts_with('[') {
             // The connection goes to the addresses checked above, not to a new lookup.

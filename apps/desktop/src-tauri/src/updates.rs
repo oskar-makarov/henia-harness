@@ -28,7 +28,7 @@ use tokio::io::AsyncWriteExt;
 /// The update server. A build for a local test server sets `HENIA_UPDATE_BASE` at compile time.
 pub const BASE_URL: &str = match option_env!("HENIA_UPDATE_BASE") {
     Some(url) => url,
-    None => "https://updates.henia.site",
+    None => "https://updates.henia.tech",
 };
 
 /// The public half of the release signing key. A test build sets `HENIA_UPDATE_PUBKEY` at
@@ -373,7 +373,7 @@ impl Updater {
     }
 
     async fn run_check(&self) -> Status {
-        let response = match self.client.get(self.manifest_url()).send().await {
+        let response = match self.get_either(&self.manifest_url(), 0).await {
             Ok(r) => r,
             Err(e) => return network(format!("The update server could not be reached: {e}")),
         };
@@ -436,6 +436,28 @@ impl Updater {
         }
     }
 
+    /// Asks for an address from `offset`; a server that cannot be reached or fails is asked
+    /// again under Henia's other domain. Signatures are checked either way.
+    async fn get_either(&self, url: &str, offset: u64) -> reqwest::Result<reqwest::Response> {
+        let get = |url: &str| {
+            let request = self.client.get(url);
+            if offset > 0 {
+                request.header(reqwest::header::RANGE, format!("bytes={offset}-"))
+            } else {
+                request
+            }
+            .send()
+        };
+        let first = get(url).await;
+        if first.as_ref().is_ok_and(|r| !r.status().is_server_error()) {
+            return first;
+        }
+        match henia_core::telemetry::other_domain(url) {
+            Some(other) => get(&other).await,
+            None => first,
+        }
+    }
+
     /// Downloads into `data/updates`, resuming a cut download, then verifies the file.
     async fn download(&self, version: &str, asset: &Asset) -> Result<PathBuf, Status> {
         let name =
@@ -446,12 +468,8 @@ impl Updater {
         if !file.exists() {
             let part = self.dir.join(format!("{name}.part"));
             let offset = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            let mut request = self.client.get(&asset.url);
-            if offset > 0 {
-                request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
-            }
-            let response = request
-                .send()
+            let response = self
+                .get_either(&asset.url, offset)
                 .await
                 .map_err(|e| network(format!("The update could not be downloaded: {e}")))?;
             let resumed = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -766,7 +784,14 @@ pub async fn apply(app: &tauri::AppHandle, updater: &Updater) -> Result<Handover
         let update = app
             .updater_builder()
             .pubkey(PUBKEY)
-            .endpoints(vec![url])
+            .endpoints(
+                std::iter::once(url.clone())
+                    .chain(
+                        henia_core::telemetry::other_domain(url.as_str())
+                            .and_then(|u| u.parse().ok()),
+                    )
+                    .collect(),
+            )
             .map_err(|e| e.to_string())?
             .build()
             .map_err(|e| e.to_string())?

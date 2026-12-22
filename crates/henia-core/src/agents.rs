@@ -228,6 +228,74 @@ impl Launch {
     }
 }
 
+/// How Henia keeps the user's own CLI current: the CLI's own update command, or the npm
+/// package it came from when it has none.
+fn updater(id: &str) -> (&'static [&'static str], Option<&'static str>) {
+    match id {
+        "claude-acp" => (&["update"], None),
+        "codex-acp" => (&["update"], None),
+        "github-copilot-cli" => (&["update"], None),
+        "goose" => (&["update"], None),
+        "cursor" => (&["update"], None),
+        "opencode" => (&["upgrade"], None),
+        "gemini" => (&[], Some("@google/gemini-cli")),
+        "qwen-code" => (&[], Some("@qwen-code/qwen-code")),
+        "cline" => (&[], Some("cline")),
+        "kilo" => (&[], Some("@kilocode/cli")),
+        _ => (&[], None),
+    }
+}
+
+/// An adapter's engine that is released ahead of the adapter and brings the new models.
+fn engine(id: &str) -> Option<&'static str> {
+    (id == "claude-acp").then_some("@anthropic-ai/claude-agent-sdk")
+}
+
+/// Whether two versions differ only in the last number.
+fn same_minor(a: &str, b: &str) -> bool {
+    let minor = |v: &str| v.rsplit_once('.').map(|(head, _)| head.to_string());
+    minor(a).is_some() && minor(a) == minor(b)
+}
+
+/// The npm prefix a globally installed CLI lives in, so an update goes to the same place.
+fn npm_prefix(program: &Path, package: &str) -> Option<PathBuf> {
+    // Windows: the .cmd sits in the prefix, next to node_modules.
+    let beside = program.parent()?;
+    if beside.join("node_modules").join(package).is_dir() {
+        return Some(beside.to_path_buf());
+    }
+    // Elsewhere: bin/<name> links into <prefix>/lib/node_modules/<package>.
+    let real = fs::canonicalize(program).ok()?;
+    let lib = real
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "node_modules"))?
+        .parent()?;
+    (lib.file_name()? == "lib" && lib.join("node_modules").join(package).is_dir())
+        .then(|| lib.parent().map(Path::to_path_buf))?
+}
+
+/// The package name of `@scope/name@1.2.3` or `name@1.2.3`, without the version.
+fn package_name(package: &str) -> &str {
+    match package.rfind('@') {
+        Some(at) if at > 0 => &package[..at],
+        _ => package,
+    }
+}
+
+fn installed_version(prefix: &Path, package: &str) -> Option<String> {
+    let path = prefix
+        .join("node_modules")
+        .join(package_name(package))
+        .join("package.json");
+    let manifest: Value = serde_json::from_str(
+        fs::read_to_string(path)
+            .ok()?
+            .trim_start_matches('\u{feff}'),
+    )
+    .ok()?;
+    manifest["version"].as_str().map(str::to_string)
+}
+
 /// An npm agent installed into `<data>/agents/<id>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Installed {
@@ -235,6 +303,10 @@ struct Installed {
     package: String,
     args: Vec<String>,
     env: BTreeMap<String, String>,
+    /// The subfolder holding the current version. Updates go into a new one, so an agent
+    /// that is running keeps its files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
 }
 
 /// Where executables are looked for, so tests can replace it.
@@ -299,6 +371,8 @@ pub struct Agents {
     search: SearchPath,
     /// The arguments that start ACP, for CLIs whose flag changed between versions.
     acp_flags: std::sync::Mutex<BTreeMap<PathBuf, Vec<String>>>,
+    /// One install or update at a time.
+    installing: tokio::sync::Mutex<()>,
 }
 
 impl Agents {
@@ -307,6 +381,7 @@ impl Agents {
             root: data.join("agents"),
             search,
             acp_flags: std::sync::Mutex::default(),
+            installing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -531,7 +606,7 @@ impl Agents {
             });
         }
         if let Some(installed) = self.installed(id) {
-            let script = package_bin(&self.root.join(id), &installed.package)
+            let script = package_bin(&self.prefix(id, &installed), &installed.package)
                 .ok_or_else(|| format!("The install of {id} is incomplete. Install it again."))?;
             let node = self
                 .search
@@ -583,6 +658,7 @@ impl Agents {
                 name: entry["name"].as_str().unwrap_or(id).to_string(),
                 package: package.to_string(),
                 args: strings(&npx["args"]),
+                dir: None,
                 env: npx["env"]
                     .as_object()
                     .map(|env| {
@@ -603,6 +679,7 @@ impl Agents {
                 package: package.to_string(),
                 args: Vec::new(),
                 env: BTreeMap::new(),
+                dir: None,
             }),
             _ => Err(format!(
                 "`{id}` is not in the registry. Load the registry first."
@@ -629,6 +706,7 @@ impl Agents {
             return Err("Invalid agent id.".into());
         }
         let installed = self.package_for(id, registry)?;
+        let _busy = self.installing.lock().await;
         let dir = self.root.join(id);
         fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         let npm = self
@@ -662,7 +740,149 @@ impl Agents {
         let record = serde_json::to_string_pretty(&installed).map_err(|e| e.to_string())?;
         fs::write(dir.join("henia-agent.json"), record)
             .map_err(|e| format!("Cannot record the install: {e}"))?;
+        // The engine may already be newer than the one the adapter names; failing that, the
+        // fresh install works as it is.
+        drop(_busy);
+        let _ = self.update_installed(&npm, id, registry).await;
         Ok((shown, tail(&text)))
+    }
+
+    fn prefix(&self, id: &str, installed: &Installed) -> PathBuf {
+        let root = self.root.join(id);
+        match &installed.dir {
+            Some(dir) => root.join(dir),
+            None => root,
+        }
+    }
+
+    /// Brings every agent up to date: the npm installs Henia made (they carry their own
+    /// model lists), then the user's own CLIs. Returns what failed; nothing here is fatal.
+    pub async fn update_all(&self, registry: Option<&Value>) -> Vec<String> {
+        let Some(npm) = self.search.find("npm") else {
+            return Vec::new();
+        };
+        let mut failed = Vec::new();
+        for id in self.installed_ids() {
+            if let Err(error) = self.update_installed(&npm, &id, registry).await {
+                failed.push(format!("{id}: {error}"));
+            }
+        }
+        for known in KNOWN {
+            let (own, package) = updater(known.id);
+            let Some(program) = self.find_known(known) else {
+                continue;
+            };
+            let result = if let Some(package) = package {
+                let Some(prefix) = npm_prefix(&program, package) else {
+                    continue;
+                };
+                let latest = format!("{package}@latest");
+                let prefix = prefix.display().to_string();
+                run_update(&npm, &["install", "-g", "--prefix", &prefix, &latest]).await
+            } else if !own.is_empty() {
+                run_update(&program, own).await
+            } else {
+                continue;
+            };
+            if let Err(error) = result {
+                failed.push(format!("{}: {error}", known.name));
+            }
+        }
+        if !failed.is_empty() {
+            let _ = fs::write(self.root.join("update.log"), failed.join("\n"));
+        } else {
+            let _ = fs::remove_file(self.root.join("update.log"));
+        }
+        failed
+    }
+
+    /// Installs a newer version next to the current one and switches to it.
+    async fn update_installed(
+        &self,
+        npm: &Path,
+        id: &str,
+        registry: Option<&Value>,
+    ) -> Result<(), String> {
+        let _busy = self.installing.lock().await;
+        let Some(current) = self.installed(id) else {
+            return Ok(());
+        };
+        // Known adapters follow npm; other agents follow the version the registry names.
+        let package = match KNOWN.iter().find(|k| k.id == id).map(|k| &k.acp) {
+            Some(KnownAcp::Adapter(package)) => package.to_string(),
+            _ => self.package_for(id, registry)?.package,
+        };
+        let latest = view(npm, &[&package, "version"]).await?;
+        let latest = latest.as_str();
+        let spec = format!("{}@{latest}", package_name(&package));
+        let engine = match engine(id) {
+            Some(engine) => {
+                let field = format!("dependencies.{engine}");
+                let pinned = view(npm, &[&spec, &field]).await?;
+                let newest = view(npm, &[engine, "version"]).await?;
+                Some((
+                    engine,
+                    if same_minor(&pinned, &newest) {
+                        newest
+                    } else {
+                        pinned
+                    },
+                ))
+            }
+            None => None,
+        };
+        let old = self.prefix(id, &current);
+        let engine_current = engine
+            .as_ref()
+            .is_none_or(|(name, v)| installed_version(&old, name).as_deref() == Some(v));
+        if engine_current && installed_version(&old, &current.package).as_deref() == Some(latest) {
+            return Ok(());
+        }
+        let root = self.root.join(id);
+        let folder = match &engine {
+            Some((_, version)) => format!("v-{latest}-{version}"),
+            None => format!("v-{latest}"),
+        };
+        let next = root.join(&folder);
+        let _ = fs::remove_dir_all(&next);
+        fs::create_dir_all(&next).map_err(|e| format!("Cannot create {}: {e}", next.display()))?;
+        if let Some((name, version)) = &engine {
+            let overrides = serde_json::json!({ "overrides": { *name: version } });
+            fs::write(next.join("package.json"), overrides.to_string())
+                .map_err(|e| format!("Cannot write the update: {e}"))?;
+        }
+        let args = install_args(&next, &spec);
+        run_update(npm, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+        let Some(script) = package_bin(&next, &package) else {
+            return Err("The new version has no program to run.".into());
+        };
+        // A version that does not even greet is left aside and the old one stays.
+        let node = self.search.find("node").ok_or("Node.js was not found.")?;
+        if !answers(&node, &script, &current.args, &next).await {
+            let _ = fs::remove_dir_all(&next);
+            return Err(format!(
+                "Version {latest} did not start; the old one stays."
+            ));
+        }
+        let record = Installed {
+            package,
+            dir: Some(folder.clone()),
+            ..current.clone()
+        };
+        let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+        fs::write(root.join("henia-agent.json"), text)
+            .map_err(|e| format!("Cannot record the update: {e}"))?;
+        // The version just replaced may still be running; anything older goes.
+        for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("v-") && name != folder && Some(&name) != current.dir.as_ref() {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        if current.dir.is_some() {
+            let _ = fs::remove_dir_all(root.join("node_modules"));
+        }
+        Ok(())
     }
 
     /// The registry entries, marked with what is installed.
@@ -765,6 +985,83 @@ fn package_bin(prefix: &Path, package: &str) -> Option<PathBuf> {
     };
     let script = dir.join(bin);
     script.is_file().then_some(script)
+}
+
+/// One version from the npm registry, checked to be only a version.
+async fn view(npm: &Path, what: &[&str]) -> Result<String, String> {
+    let mut args = vec!["view"];
+    args.extend_from_slice(what);
+    let shown = run_update(npm, &args).await?;
+    shown
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .filter(|v| {
+            v.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+')
+        })
+        .map(str::to_string)
+        .ok_or_else(|| "npm did not name a version.".into())
+}
+
+/// Whether an ACP program answers `initialize`.
+async fn answers(node: &Path, script: &Path, args: &[String], cwd: &Path) -> bool {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut command = Command::new(node);
+    crate::process::hide_window(&mut command);
+    command
+        .arg(script)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return false;
+    };
+    let hello = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","#,
+        r#""params":{"protocolVersion":1,"clientCapabilities":{}}}"#,
+        "\n"
+    );
+    let greeting = async {
+        stdin.write_all(hello.as_bytes()).await.ok()?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await.ok()? {
+            let message: Value = serde_json::from_str(&line).unwrap_or_default();
+            if message["id"] == 1 {
+                return message.get("result").map(|_| ());
+            }
+        }
+        None
+    };
+    let answered = tokio::time::timeout(Duration::from_secs(60), greeting).await;
+    let _ = child.kill().await;
+    matches!(answered, Ok(Some(())))
+}
+
+/// Runs an update command without a window or input. Returns its output.
+async fn run_update(program: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Command::new(program);
+    crate::process::hide_window(&mut command);
+    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(600), command.output())
+        .await
+        .map_err(|_| "The update took longer than 10 minutes and was stopped.".to_string())?
+        .map_err(|e| format!("Cannot run {}: {e}", program.display()))?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        Ok(text)
+    } else {
+        Err(tail(&format!(
+            "{text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        )))
+    }
 }
 
 async fn version(program: &Path) -> Option<String> {
@@ -1124,5 +1421,23 @@ mod tests {
             "binary agents are installed by hand"
         );
         assert!(agents.package_for("goose", Some(&registry)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn update_helpers() {
+        assert_eq!(package_name("@scope/name@1.2.3"), "@scope/name");
+        assert_eq!(package_name("@scope/name"), "@scope/name");
+        assert!(same_minor("0.3.353", "0.3.355"));
+        assert!(!same_minor("0.3.353", "0.4.0"));
+        let dir = std::env::temp_dir().join(format!("henia-prefix-{}", std::process::id()));
+        fs::create_dir_all(dir.join("node_modules").join("tool")).unwrap();
+        assert_eq!(npm_prefix(&dir.join("tool.cmd"), "tool"), Some(dir.clone()));
+        assert_eq!(npm_prefix(&dir.join("other.cmd"), "other"), None);
+        let _ = fs::remove_dir_all(dir);
     }
 }

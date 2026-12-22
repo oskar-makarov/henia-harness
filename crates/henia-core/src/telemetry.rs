@@ -31,8 +31,21 @@ pub const SCHEMA: &str = include_str!("../../../telemetry/schema.json");
 /// test server sets `HENIA_TELEMETRY_BASE` at compile time.
 pub const BASE_URL: &str = match option_env!("HENIA_TELEMETRY_BASE") {
     Some(url) => url,
-    None => "https://updates.henia.site",
+    None => "https://updates.henia.tech",
 };
+/// The same server under Henia's other domain, used when the first cannot be reached.
+pub const FALLBACK_URL: &str = "https://updates.henia.site";
+
+/// The same address under the other domain, `None` for any other server.
+pub fn other_domain(url: &str) -> Option<String> {
+    const MAIN: &str = "https://updates.henia.tech";
+    url.strip_prefix(MAIN)
+        .map(|rest| format!("{FALLBACK_URL}{rest}"))
+        .or_else(|| {
+            url.strip_prefix(FALLBACK_URL)
+                .map(|rest| format!("{MAIN}{rest}"))
+        })
+}
 const ENDPOINT: &str = "/v1/telemetry";
 
 const CONSENT: &str = "telemetry_consent";
@@ -671,6 +684,14 @@ impl Telemetry {
     }
 
     /// The full address of an endpoint of the server.
+    /// After a server that did not answer: the next request goes to the other domain.
+    pub(crate) fn fall_back(&self) {
+        let mut base = lock(&self.base);
+        if let Some(other) = other_domain(&base) {
+            *base = other;
+        }
+    }
+
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{path}", lock(&self.base).trim_end_matches('/'))
     }
@@ -790,6 +811,7 @@ impl Telemetry {
                 _ = stopped => return,
             };
             let Ok(response) = sent else {
+                self.fall_back();
                 return;
             };
             let status = response.status().as_u16();

@@ -214,7 +214,10 @@ async fn work(shared: &Shared) -> Result<(String, u64), SupportOutcome> {
         .timeout(Duration::from_secs(20))
         .send()
         .await
-        .map_err(|_| SupportOutcome::Unreachable)?;
+        .map_err(|_| {
+            telemetry.fall_back();
+            SupportOutcome::Unreachable
+        })?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(outcome_of(status, None));
@@ -294,6 +297,7 @@ pub(crate) async fn send(shared: &Shared, request: SupportRequest) -> SupportOut
             .send()
             .await;
         let Ok(response) = sent else {
+            telemetry.fall_back();
             return SupportOutcome::Unreachable;
         };
         let status = response.status().as_u16();

@@ -1,3 +1,5 @@
 .remember/
 /target
 /apps/desktop/src-tauri/gen/
+.test-runtime/
+infra/update-worker/shots/
