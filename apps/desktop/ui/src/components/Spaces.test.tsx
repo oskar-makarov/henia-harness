@@ -58,6 +58,12 @@ describe('Office module update controls', () => {
       expect(view.text).toContain('0.1.28'); expect(view.text).toContain('0.1.29');
     }
   });
+  it('offers the immediate update whenever the automatic one is put off', () => {
+    const button = () => render().nodes.some(e => typeof e.type === 'function' && (e.type as { name: string }).name === 'RestartModule');
+    const target = space as Space & { adapter: string }; target.adapter = 'web_platform';
+    for (const code of ['legacy_running', 'busy', 'readiness'] as SpaceRuntimeUpdateCode[]) { f.statuses[id] = { ...status('deferred'), code }; expect(button()).toBe(true); }
+    f.statuses[id] = status('updated'); expect(button()).toBe(false);
+  });
   it('shows all finite error codes locally and does not pretend an unknown version is current', () => {
     for (const code of ['release_unavailable', 'signature', 'network', 'config_missing', 'legacy_running', 'busy', 'ambiguous', 'download', 'compatibility', 'readiness', 'identity', 'cancelled', 'other', 'cleanup_required'] as SpaceRuntimeUpdateCode[]) {
       f.statuses[id] = { ...status('error'), installed_version: undefined, code };

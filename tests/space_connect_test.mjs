@@ -70,6 +70,7 @@ async function connect(options = {}) {
       }
       if (path === '/api/projects') return { ok: true, status: 200, json: async () => [...utilities, ...(project ? [project] : [])] };
       if (request.method === 'DELETE') {
+        if (options.cleanupFails) throw new TypeError('Platform fetch failed');
         record.deleted++;
         const id = String(path).split('/').at(-1).split('?')[0];
         if (id === '99') project = null;
@@ -101,12 +102,29 @@ async function connect(options = {}) {
   return { result, record };
 }
 
+// Ровно программа из space_runtime.rs: с манифестом на 32 прежних ядра и служебными проектами.
+const production = restart => {
+  const rust = readFileSync(new URL('../crates/henia-core/src/space_runtime.rs', import.meta.url), 'utf8');
+  const literal = rust.slice(rust.indexOf('fn bootstrap_source(')).match(/format!\(\s*"((?:[^"\\]|\\.)*)"/)[1];
+  const file = { sha256: 'c'.repeat(64), size: 134217728 };
+  const trust = { schema: 1, manifest_sha256: 'a'.repeat(64), asset_sha256: 'b'.repeat(64), asset_size: 134217728,
+    files: { 'henia-core': file, 'office_server.py': file, 'office_bridge.py': file },
+    compatibility: { schema_policy: 'unchanged', allowed_old_core_sha256: Array(32).fill('d'.repeat(64)) } };
+  const values = [...['space_service.py', 'office_update.py', 'space_update.py', 'space_restart.py'].map(name => JSON.stringify(readFileSync(new URL('../crates/henia-core/src/' + name, import.meta.url), 'utf8'))),
+    JSON.stringify(JSON.stringify(trust)), '"0.1.100"', restart];
+  return JSON.parse(`"${literal}"`).replace(/\{\{|\}\}|\{\}/g, v => v === '{{' ? '{' : v === '}}' ? '}' : values.shift());
+};
+
 test('Полный production bootstrap с инспектором помещается в лимит терминала', async () => {
-  const modules = ['space_service.py', 'office_update.py', 'space_update.py', 'space_restart.py'].map(name => readFileSync(new URL('../crates/henia-core/src/' + name, import.meta.url), 'utf8'));
-  const full = `import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec(${JSON.stringify(modules[0])},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec(${JSON.stringify(modules[1])},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec(${JSON.stringify(modules[2])},job.__dict__)\nexec(${JSON.stringify(modules[3])},job.__dict__)\n`;
-  const { result, record } = await connect({ healthy: false, bootstrap: full });
+  const projects = Array.from({ length: 32 }, (_, i) => ({ id: 100 + i, name: 'henia-office-service-' + String(i).padStart(32, '0') }));
+  const { result, record } = await connect({ healthy: true, restart: 'idle', updateReady: true, bootstrap: production("'idle'"), projects });
   assert.equal(result.token, 'a'.repeat(43), result.error);
   assert.equal(record.starts, 1);
+});
+
+test('Неудачная уборка терминала не скрывает причину отказа', async () => {
+  const { result } = await connect({ healthy: true, restart: 'idle', updateReady: true, startState: 'error', startError: 'module_busy', cleanupFails: true });
+  assert.match(result.error, /\(MODULE_BUSY\)/);
 });
 
 test('Недоступный bridge проверяется в собственном терминале и запускается до encrypted pairing', async () => {

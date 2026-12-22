@@ -148,12 +148,28 @@ enum Restart {
     Force,
 }
 
+/// A Python program as one short command: the terminal of the platform takes only so much,
+/// and the scripts for the module are far longer than that leaves room for.
+fn packed(program: &str) -> String {
+    use base64::Engine;
+    use std::io::Write;
+    // A checkout on Windows may have given the scripts its own line ends.
+    let program = program.replace("\\r\\n", "\\n");
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    zlib.write_all(program.as_bytes()).expect("in memory");
+    let body = base64::engine::general_purpose::STANDARD.encode(zlib.finish().expect("in memory"));
+    format!("import base64,zlib;exec(zlib.decompress(base64.b64decode('{body}')))")
+}
+
 fn bootstrap_source(shared: &Shared, restart: Restart) -> (String, bool) {
     let release = crate::office_update::cached(shared);
     let ready = release.is_some();
     let trust = serde_json::to_string(&release).expect("verified Office release");
-    (format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1],restart={})\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
-        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(include_str!("space_restart.py")),json!(trust),json!(env!("CARGO_PKG_VERSION")),match restart {Restart::No=>"None",Restart::Idle=>"'idle'",Restart::Force=>"'force'"}),ready)
+    (packed(&bootstrap_program(&trust, restart)), ready)
+}
+fn bootstrap_program(trust: &str, restart: Restart) -> String {
+    format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1],restart={})\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
+        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(include_str!("space_restart.py")),json!(trust),json!(env!("CARGO_PKG_VERSION")),match restart {Restart::No=>"None",Restart::Idle=>"'idle'",Restart::Force=>"'force'"})
 }
 async fn automatic_connection(
     shared: &Shared,
@@ -183,7 +199,7 @@ async fn automatic_connection(
         .replace("__SERVICE_BOOTSTRAP__", &json!(bootstrap).to_string())
         .replace(
             "__CONNECTION_PROJECTS__",
-            &json!(include_str!("connection_projects.py")).to_string(),
+            &json!(include_str!("connection_projects.py").replace("\r\n", "\n")).to_string(),
         );
     let limit = std::time::Duration::from_secs(100);
     let result = cdp.eval_within(&script, limit).await?;
@@ -276,9 +292,9 @@ async fn update_action(cdp: &Cdp, space: &Space, action: Value) -> Result<Value,
     .map_err(|_| "Office update helper did not answer.".to_owned())?
 }
 fn update_program(verified: &crate::office_update::Verified, id: &str, origin: &str) -> String {
-    format!("import types,json,signal,sys\nfrom pathlib import Path\ndef _expired(*_): raise TimeoutError()\nsignal.signal(signal.SIGALRM,_expired)\nsignal.alarm(max(1,min(110,int(sys.argv[1]))))\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\nresult=job.stage_job(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},{},{},{})\nsignal.alarm(0)\nprint(json.dumps(result,separators=(',',':')))\n",
+    packed(&format!("import types,json,signal,sys\nfrom pathlib import Path\ndef _expired(*_): raise TimeoutError()\nsignal.signal(signal.SIGALRM,_expired)\nsignal.alarm(max(1,min(110,int(sys.argv[1]))))\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\nresult=job.stage_job(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},{},{},{})\nsignal.alarm(0)\nprint(json.dumps(result,separators=(',',':')))\n",
         json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),
-        json!(serde_json::to_string(verified).expect("verified Office descriptor")),json!(verified.version()),json!(id),json!(origin),json!(verified.asset_url()))
+        json!(serde_json::to_string(verified).expect("verified Office descriptor")),json!(verified.version()),json!(id),json!(origin),json!(verified.asset_url())))
 }
 async fn cancel_update(
     shared: &Shared,
@@ -1073,6 +1089,18 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
 mod tests {
     use super::*;
     use futures_util::FutureExt;
+
+    /// Windows line ends made the command longer than the terminal takes (0.1.65).
+    #[test]
+    fn module_programs_are_short_whatever_the_checkout_did_to_their_lines() {
+        let trust = json!({ "allowed_old_core_sha256": vec!["d".repeat(64); 32] }).to_string();
+        for restart in [Restart::No, Restart::Idle, Restart::Force] {
+            let program = bootstrap_program(&trust, restart).replace("\\r\\n", "\\n");
+            let short = packed(&program);
+            assert!(short.len() < 60_000, "{}", short.len());
+            assert_eq!(packed(&program.replace("\\n", "\\r\\n")), short);
+        }
+    }
 
     fn office() -> Space {
         Space {

@@ -117,7 +117,7 @@ export function SpaceRuntimeUpdater({ space }: { space: Space }) {
     </>}
     {error && <p role="alert" className="xs">{t('space.moduleUnavailable')}</p>}
     <button type="button" className="btn btn-secondary" disabled={pending || update?.state === 'checking'} onClick={() => void useSpaces.getState().checkRuntimeUpdate(space.id)}>{t('space.moduleCheck')}</button>
-    {update?.code === 'legacy_running' && space.adapter === 'web_platform' && <RestartModule space={space} />}
+    {update?.state === 'deferred' && space.adapter === 'web_platform' && <RestartModule space={space} />}
   </section>;
 }
 

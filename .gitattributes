@@ -1,0 +1,4 @@
+# These scripts are built into the binary and sent to a Linux server: a checkout on
+# Windows must not change them.
+crates/henia-core/src/*.py text eol=lf
+crates/henia-core/src/*.js text eol=lf

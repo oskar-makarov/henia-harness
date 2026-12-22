@@ -44,7 +44,7 @@
   const name = 'henia-connect-' + crypto.randomUUID().replaceAll('-', '');
   const marker = 'HENIA_CONNECT_' + crypto.randomUUID().replaceAll('-', '');
   const utility = /^henia-(?:office-service|connect|update)-[a-f0-9]{32}$/;
-  let ownedId, ws, before = [], maintenance, serviceMayRun = false;
+  let ownedId, ws, before = [], maintenance, serviceMayRun = false, failure;
   try {
     before = await api('GET', '/api/projects');
     if (!Array.isArray(before) || before.some(project => project.name === name)) throw Error('The platform did not provide an isolated connection project.');
@@ -75,7 +75,7 @@
       ws.onclose = () => fail('The isolated connection terminal closed.');
       ws.onmessage = event => {
         output = (output + (typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data))).slice(-32768);
-        if (!sent) { sent = true; try { ws.send(new TextEncoder().encode(commandFor())); } catch { return fail('The Office connection attempt timed out before terminal dispatch.'); } }
+        if (!sent) { sent = true; try { ws.send(new TextEncoder().encode(commandFor())); } catch (error) { return fail(error.message); } }
         const plain = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\s/g, '');
         const match = plain.match(new RegExp(marker + '([A-Za-z0-9+/=]+)(?::UPDATED:([0-9]+\\.[0-9]+\\.[0-9]+))?(?::MAINT:([A-Za-z0-9+/=]+))?:END'));
         if (match) { clearTimeout(timer); resolve({ cipher: match[1], updated: match[2], maintenance: match[3] }); }
@@ -92,8 +92,11 @@
     const reachable = async () => { for (let i = 0; i < (restart ? 8 : 1); i++) { if (i) await new Promise(r => setTimeout(r, 1000)); if (await health()) return true; } return false; };
     if (recover && !(await reachable())) throw Error('The Office service was checked inside the container, but its published port is still unavailable. Check the platform port and retry.');
     return { url: url.href, token, update_version: encrypted.updated };
-  } finally {
+  } catch (error) { failure = error; throw error; }
+  finally {
     ws?.close();
+    // Cleanup problems must not hide why the connection itself failed.
+    try {
     if (ownedId !== undefined && !(maintenance?.verified === true && maintenance.current === name) && !(serviceMayRun && maintenance?.verified !== true)) {
       const current = await api('GET', '/api/projects', null, true);
       if (!Array.isArray(current)) throw Error('The temporary connection project could not be checked for cleanup.');
@@ -101,6 +104,7 @@
       if (own && own.name !== name) throw Error('The connection project owner changed; it was preserved.');
       if (own) await api('DELETE', '/api/projects/' + encodeURIComponent(ownedId) + '?files=1', null, true);
     }
+    } catch (error) { if (!failure) throw error; }
     if (maintenance?.verified === true && utility.test(maintenance.current) && Array.isArray(maintenance.retired)) {
       try {
         const current = await api('GET', '/api/projects', null, true);
