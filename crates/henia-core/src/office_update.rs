@@ -15,6 +15,10 @@ struct Jobs {
     running: HashSet<String>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     lifecycle: HashSet<String>,
+    /// Held while a space's module is being started or replaced.
+    starting: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// Spaces with a repeat of the update already waiting, and how often it was repeated.
+    repeats: HashMap<String, (bool, u32)>,
     lifecycle_tasks: Vec<tokio::task::JoinHandle<()>>,
     stopped: bool,
 }
@@ -298,9 +302,59 @@ pub(crate) fn start(shared: &Arc<crate::app::Shared>, id: &str) -> Result<View, 
                     Err(_) => return (State::Error, Some(Code::Network), None),
                 }
             };
-            crate::space_runtime::stage_update(&shared, &space, &verified, stop).await
+            let staged = crate::space_runtime::stage_update(&shared, &space, &verified, stop.clone()).await;
+            if !matches!(staged, (State::Staged, ..) | (State::Deferred, Some(Code::LegacyRunning), _)) {
+                return staged;
+            }
+            // The server finishes a replacement that has begun even when Henia closes.
+            let applied = tokio::select! {
+                _=stop.cancelled()=>return (State::Error,Some(Code::Cancelled),None),
+                applied=crate::space_runtime::apply_update(&shared, &space)=>applied,
+            };
+            repeat_later(&shared, &space.id, &applied.0, applied.1);
+            applied
         },
     )
+}
+
+/// Comes back to an update that could not be applied: for as long as people work in the
+/// space, and a few times after anything else. Nobody has to press anything for it.
+fn repeat_later(shared: &Arc<crate::app::Shared>, id: &str, state: &State, code: Option<Code>) {
+    const FAILURES: u32 = 3;
+    {
+        let mut jobs = crate::lock(&shared.office_updates.jobs);
+        let entry = jobs.repeats.entry(id.into()).or_default();
+        if *state == State::Updated {
+            *entry = (false, 0);
+            return;
+        }
+        if code != Some(Code::Busy) {
+            entry.1 += 1;
+        }
+        if entry.0 || entry.1 > FAILURES {
+            return;
+        }
+        entry.0 = true;
+    }
+    let (weak, id) = (Arc::downgrade(shared), id.to_owned());
+    let stop = shared.office_updates.stop.child_token();
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(300)) => {}
+        }
+        let Some(shared) = weak.upgrade() else { return };
+        if let Some(entry) = crate::lock(&shared.office_updates.jobs)
+            .repeats
+            .get_mut(&id)
+        {
+            entry.0 = false;
+        }
+        // A closed space is left alone; opening it checks again.
+        if shared.spaces.existing_cdp(&id).await.is_some() {
+            let _ = start(&shared, &id);
+        }
+    });
 }
 
 pub(crate) fn mark_updated(shared: &crate::app::Shared, id: &str, version: &str) {
@@ -350,6 +404,13 @@ impl Default for Updates {
     }
 }
 impl Updates {
+    pub(crate) fn starting(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        crate::lock(&self.jobs)
+            .starting
+            .entry(id.into())
+            .or_default()
+            .clone()
+    }
     pub(crate) async fn lifecycle<T, F, V>(
         self: &Arc<Self>,
         id: String,
@@ -465,7 +526,7 @@ impl Updates {
             tokio::pin!(work);
             let completed = tokio::select! {
                 result=&mut work=>Ok(result),
-                _=tokio::time::sleep(std::time::Duration::from_secs(130))=>{
+                _=tokio::time::sleep(std::time::Duration::from_secs(260))=>{
                     deadline_stop.cancel();
                     tokio::time::timeout(std::time::Duration::from_secs(15),&mut work).await
                 },

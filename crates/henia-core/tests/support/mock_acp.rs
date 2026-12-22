@@ -4,7 +4,7 @@
 //! cancelled; `crash` dies in the middle of the turn; `bridge <tool> <json>` calls one of
 //! Henia's own tools through the MCP server Henia gave it (over HTTP or the stdio relay)
 //! and answers with what it got; `spoof` asks about a shell call titled like one of them.
-//! `--no-models` hides the options.
+//! `--no-models` hides the options; `--newer-models` names one more model.
 //! Run with `--say <text>` it only prints the text (used as the terminal command).
 
 use std::io::{BufRead, Read, Write};
@@ -63,9 +63,16 @@ impl Agent {
         if std::env::args().any(|a| a == "--no-models") {
             return json!([]);
         }
+        let mut models = vec![
+            json!({ "value": "fast", "name": "Fast" }),
+            json!({ "value": "smart", "name": "Smart" }),
+        ];
+        if std::env::args().any(|a| a == "--newer-models") {
+            models.push(json!({ "value": "newest", "name": "Newest" }));
+        }
         json!([
             { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": self.model,
-              "options": [{ "value": "fast", "name": "Fast" }, { "value": "smart", "name": "Smart" }] },
+              "options": models },
             { "id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": self.mode,
               "options": [{ "value": "ask", "name": "Ask" }, { "value": "code", "name": "Code" }] }
         ])

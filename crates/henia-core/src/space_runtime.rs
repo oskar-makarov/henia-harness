@@ -138,20 +138,33 @@ async fn in_space(cdp: &Cdp, space: &Space, body: &str) -> Result<Value, String>
     cdp.eval(&format!("(async()=>{{const origin={};for(let i=0;i<40&&location.origin!==origin;i++)await new Promise(r=>setTimeout(r,50));if(location.origin!==origin)throw Error('Open the workspace connection first.');{body}}})()",json!(origin))).await
 }
 
-fn bootstrap_source(shared: &Shared, restart: bool) -> (String, bool) {
+/// What to do with a module that runs while an update for it is prepared.
+#[derive(Clone, Copy, PartialEq)]
+enum Restart {
+    No,
+    /// Only while nobody works in the space.
+    Idle,
+    /// On the owner's word, whatever runs there.
+    Force,
+}
+
+fn bootstrap_source(shared: &Shared, restart: Restart) -> (String, bool) {
     let release = crate::office_update::cached(shared);
     let ready = release.is_some();
     let trust = serde_json::to_string(&release).expect("verified Office release");
-    (format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1],restart={})\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
-        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(trust),json!(env!("CARGO_PKG_VERSION")),if restart {"True"} else {"False"}),ready)
+    (format!("import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec({},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec({},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec({},job.__dict__)\nexec({},job.__dict__)\ntry:\n result=job.bootstrap_update(Path.home()/'.cache'/'henia-office',service,update,json.loads({}),{},sys.argv[1],restart={})\nexcept Exception:\n result={{'state':'error','error':'update_bootstrap'}}\nprint(json.dumps(result,separators=(',',':')))\n",
+        json!(include_str!("space_service.py")),json!(include_str!("office_update.py")),json!(include_str!("space_update.py")),json!(include_str!("space_restart.py")),json!(trust),json!(env!("CARGO_PKG_VERSION")),match restart {Restart::No=>"None",Restart::Idle=>"'idle'",Restart::Force=>"'force'"}),ready)
 }
 async fn automatic_connection(
     shared: &Shared,
     cdp: &Cdp,
     space: &Space,
-    restart: bool,
+    restart: Restart,
 ) -> Result<(String, String, Option<String>), String> {
     let origin = browser::origin(&space.url).ok_or("Invalid workspace origin.")?;
+    // One start of the module at a time: a second one would find its files and port taken.
+    let gate = shared.office_updates.starting(&space.id);
+    let _starting = gate.lock().await;
     let (bootstrap, update_ready) = bootstrap_source(shared, restart);
     let script = include_str!("space_connect.js")
         .replace("__WORKSPACE_ORIGIN__", &json!(origin).to_string())
@@ -159,12 +172,21 @@ async fn automatic_connection(
             "__UPDATE_READY__",
             if update_ready { "true" } else { "false" },
         )
+        .replace(
+            "__RESTART__",
+            match restart {
+                Restart::No => "null",
+                Restart::Idle => "'idle'",
+                Restart::Force => "'force'",
+            },
+        )
         .replace("__SERVICE_BOOTSTRAP__", &json!(bootstrap).to_string())
         .replace(
             "__CONNECTION_PROJECTS__",
             &json!(include_str!("connection_projects.py")).to_string(),
         );
-    let result = cdp.eval(&script).await?;
+    let limit = std::time::Duration::from_secs(100);
+    let result = cdp.eval_within(&script, limit).await?;
     if let Some(error) = result["error"].as_str() {
         return Err(error.into());
     }
@@ -273,18 +295,14 @@ async fn cancel_update(
     if result.as_ref().is_ok_and(|v| v["cleaned"] == true) {
         return crate::office_update::forget_remote(shared, &space.id, &job.id).is_ok();
     }
-    if let Some(project) = &job.project {
-        let result = update_action(
-            cdp,
-            space,
-            json!({"kind":"recover","id":job.id,"project":project}),
-        )
-        .await;
-        if result.as_ref().is_ok_and(|v| v["cleaned"] == true) {
-            return crate::office_update::forget_remote(shared, &space.id, &job.id).is_ok();
-        }
-    }
-    false
+    let result = update_action(
+        cdp,
+        space,
+        json!({"kind":"recover","id":job.id,"project":job.project}),
+    )
+    .await;
+    result.is_ok_and(|v| v["cleaned"] == true)
+        && crate::office_update::forget_remote(shared, &space.id, &job.id).is_ok()
 }
 fn paged_history_version(version: &str) -> Option<bool> {
     if !crate::support_diagnostics::version(&json!(version)) {
@@ -559,6 +577,37 @@ async fn stage_update_inner(
     }
 }
 
+/// Replaces the module with the prepared update by itself once nobody works in the space.
+/// Channels open during the restart wait for it and connect to the new module.
+pub(crate) async fn apply_update(
+    shared: &Arc<Shared>,
+    space: &Space,
+) -> (
+    henia_protocol::SpaceRuntimeUpdateState,
+    Option<henia_protocol::SpaceRuntimeUpdateCode>,
+    Option<String>,
+) {
+    use henia_protocol::{SpaceRuntimeUpdateCode as Code, SpaceRuntimeUpdateState as State};
+    let Ok(cdp) = shared.spaces.cdp(&space.id).await else {
+        return (State::Error, Some(Code::Network), None);
+    };
+    let error = match automatic_connection(shared, &cdp, space, Restart::Idle).await {
+        Ok((_, _, Some(version))) => return (State::Updated, None, Some(version)),
+        Ok(_) => String::new(),
+        Err(error) => error,
+    };
+    let version = running_version(shared, space, &cdp).await;
+    if version.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
+        return (State::Updated, None, version);
+    }
+    let code = if error.contains("(MODULE_BUSY)") {
+        Code::Busy
+    } else {
+        Code::Readiness
+    };
+    (State::Deferred, Some(code), version)
+}
+
 fn open_script(connection_id: &str, url: &str, token: &str, opening: &str) -> String {
     // Match office_server.py's four sockets per runtime; never evict another client.
     format!(
@@ -769,7 +818,13 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                     return Err("This adapter requires a manual runtime connection.".into());
                 }
                 let cdp = spaces.open(shared, &space).await?;
-                (url, token, updated) = automatic_connection(shared, &cdp, &space, restart).await?;
+                (url, token, updated) = automatic_connection(
+                    shared,
+                    &cdp,
+                    &space,
+                    if restart { Restart::Force } else { Restart::No },
+                )
+                .await?;
             }
             let url = spaces::site_url(&url)?;
             let token: String = token.chars().filter(|c| !c.is_whitespace()).collect();
@@ -789,7 +844,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                 && shared.secrets.get(&key(&space.id)).as_deref() == Some(&token)
             {
                 let (recovered_url, recovered_token, recovered_update) =
-                    automatic_connection(shared, &cdp, &space, false).await?;
+                    automatic_connection(shared, &cdp, &space, Restart::No).await?;
                 updated = recovered_update;
                 if spaces::site_url(&recovered_url)? != url || recovered_token != token {
                     return Err("The Office connection identity changed. Use automatic connection explicitly to review the new connection.".into());
@@ -887,6 +942,8 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             let opened_browser = spaces.open(shared, &space).await;
             browser.result(&opened_browser);
             let cdp = opened_browser?;
+            // The module may be restarting into its update: wait for it instead of failing.
+            drop(shared.office_updates.starting(&space.id).lock().await);
             let version = running_version(shared, &space, &cdp)
                 .await
                 .ok_or("Unable to determine Office server compatibility. Retry the connection.")?;

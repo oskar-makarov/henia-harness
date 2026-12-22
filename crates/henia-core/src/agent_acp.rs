@@ -516,6 +516,7 @@ impl Session {
             info.engine.options = options;
             info.model = model;
         });
+        self.shared.share_agent_models(&self.info());
     }
 
     /// Models the agent offers, in the shape of a provider's model list.
@@ -1028,6 +1029,10 @@ impl Session {
     async fn cleanup_idle_agent(&self, link: &Arc<AgentLink>, generation: u64) -> bool {
         let _connect = self.connecting.lock().await;
         self.cleanup_idle_agent_locked(link, generation).await
+    }
+
+    pub(crate) fn agent_connected(&self) -> bool {
+        lock(&self.data).agent.is_some()
     }
 
     pub(crate) async fn reclaim_idle_agent(&self) {

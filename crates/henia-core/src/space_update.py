@@ -4,7 +4,6 @@ import hashlib
 import json
 import itertools
 import os
-import signal
 from pathlib import Path
 import http.client
 import re
@@ -552,7 +551,7 @@ def local_rpc(cfg, token, operation, deadline):
     left = deadline - time.monotonic()
     if left <= 0:
         raise ValueError("readiness_timeout")
-    connection = http.client.HTTPConnection("127.0.0.1", 41871, timeout=min(left, 2))
+    connection = http.client.HTTPConnection("127.0.0.1", 41871, timeout=left)
     try:
         connection.request("POST", "/rpc", json.dumps({"op": operation}),
                            {"Authorization": "Bearer " + token, "Origin": cfg["origin"], "Content-Type": "application/json"})
@@ -594,7 +593,8 @@ def finish_pending(base, service, update, trust, target_version, origin, host=No
         token = update.read(Path(cfg["token_file"]), service, host, 256).decode("ascii").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{40,128}", token):
             return False
-        deadline = time.monotonic() + 4
+        # status опрашивает установленные CLI: на медленном сервере это секунды.
+        deadline = time.monotonic() + 10
         info = rpc(cfg, token, "runtime_info", deadline)
         if (set(info) != {"api", "version", "diagnostics"} or type(info["api"]) is not int or info["api"] != 1
                 or info["version"] != target_version or info["diagnostics"] is not True):
@@ -664,55 +664,3 @@ def reject_after_rollback(base, service, update, trust, target_version, stage_id
             if temporary.exists():
                 service.regular(temporary, host, private=True)
                 temporary.unlink()
-
-
-def stop_running(base, service, update, trust, target_version, host, proc=Path("/proc"), kill=os.kill, wait=15):
-    """Stops the installed module on the owner's word, only when an update is prepared for it.
-    The process is signalled only if it is this user's office_server.py of this very folder."""
-    with update_lock(base, service, host):
-        value = pending(base, service, update, host)
-        if value is None or value["target_version"] != target_version or value["manifest_sha256"] != trust["manifest_sha256"]:
-            return False
-        checked_stage(base, value, trust, service, update, host)
-    pid = service.saved_pid(base, host)
-    if pid is None or not host.alive(pid):
-        return False
-    try:
-        arguments = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")
-        mine = not hasattr(os, "getuid") or (proc / str(pid)).stat().st_uid == os.getuid()
-    except OSError:
-        return False
-    if not mine or os.fsencode(str(base / "office_server.py")) not in arguments:
-        return False
-    kill(pid, signal.SIGTERM)
-    deadline = time.monotonic() + wait
-    while host.alive(pid) and time.monotonic() < deadline:
-        time.sleep(0.2)
-    return not host.alive(pid)
-
-
-def bootstrap_update(base, service, update, trust, target_version, origin, host=None, rpc=local_rpc, restart=False):
-    """Один connect: recovery, cold replace, bootstrap, readiness. Живой candidate не останавливается."""
-    base = Path(base)
-    host = host or service.Host()
-    service.UPDATE_API = update
-    if restart and trust is not None:
-        try:
-            stop_running(base, service, update, trust, target_version, host)
-        except (OSError, ValueError, KeyError, TypeError, update.UpdateError, service.ServiceError):
-            pass  # The module keeps running and the update stays prepared.
-    preparation = activate_pending(base, service, update, trust, target_version, origin, host) if trust is not None else {"state": "none"}
-    # bootstrap сам восстанавливает journal перед чтением потенциально смешанного tuple.
-    response = service.bootstrap(base, origin, timeout=8, host=host, update=update)
-    if preparation.get("state") != "activated":
-        return response
-    if response.get("state") in ("running", "started"):
-        if finish_pending(base, service, update, trust, target_version, origin, host, rpc, preparation["stage_id"]):
-            return {**response, "update_version": target_version}
-        return response
-    # rollback проверяет exact candidate tuple, PID/core absence и свободный порт под locks.
-    rollback = update.rollback(base, preparation["stage_id"], origin, service, host)
-    if rollback.get("state") == "rolled_back":
-        reject_after_rollback(base, service, update, trust, target_version, preparation["stage_id"], host)
-        return service.bootstrap(base, origin, timeout=8, host=host, update=update)
-    return response

@@ -139,6 +139,8 @@ export function SpaceRuntime({ space }: { space: Space }) {
       }
     });
     const unsubscribe = transport.subscribe((_, event) => {
+      // The module has just replaced itself: a window that gave up meanwhile connects again.
+      if (event.type === 'SpaceRuntimeUpdateChanged' && event.space_id === space.id && event.update.state === 'updated' && failed) { reconnectSpace(space.id); return; }
       if ((event.type !== 'SpaceCoreMessage' && event.type !== 'SpaceCoreClosed') || event.space_id !== space.id || event.connection_id !== connection) return;
       if (failed) return;
       if (event.type === 'SpaceCoreMessage') {

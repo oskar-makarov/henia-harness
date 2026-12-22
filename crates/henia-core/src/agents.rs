@@ -755,9 +755,9 @@ impl Agents {
         }
     }
 
-    /// Brings every agent up to date: the npm installs Henia made (they carry their own
-    /// model lists), then the user's own CLIs. Returns what failed; nothing here is fatal.
-    pub async fn update_all(&self, registry: Option<&Value>) -> Vec<String> {
+    /// Brings the npm installs Henia made up to date: they carry their own model lists.
+    /// Returns what failed; nothing here is fatal.
+    pub async fn update_installs(&self, registry: Option<&Value>) -> Vec<String> {
         let Some(npm) = self.search.find("npm") else {
             return Vec::new();
         };
@@ -767,6 +767,29 @@ impl Agents {
                 failed.push(format!("{id}: {error}"));
             }
         }
+        failed
+    }
+
+    /// The agents Henia installed and what runs in each: the adapter and the engine in it.
+    pub fn installed_versions(&self) -> Vec<(String, String)> {
+        let version = |id: &String| {
+            let installed = self.installed(id)?;
+            let prefix = self.prefix(id, &installed);
+            let engine = engine(id).and_then(|name| installed_version(&prefix, name));
+            let adapter = installed_version(&prefix, &installed.package)?;
+            Some(format!("{adapter}+{}", engine.unwrap_or_default()))
+        };
+        self.installed_ids()
+            .into_iter()
+            .filter_map(|id| version(&id).map(|version| (id, version)))
+            .collect()
+    }
+
+    /// Brings the user's own CLIs up to date and records what failed, here and before.
+    pub async fn update_clis(&self, mut failed: Vec<String>) {
+        let Some(npm) = self.search.find("npm") else {
+            return;
+        };
         for known in KNOWN {
             let (own, package) = updater(known.id);
             let Some(program) = self.find_known(known) else {
@@ -793,7 +816,6 @@ impl Agents {
         } else {
             let _ = fs::remove_file(self.root.join("update.log"));
         }
-        failed
     }
 
     /// Installs a newer version next to the current one and switches to it.

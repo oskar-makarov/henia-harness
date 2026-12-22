@@ -379,6 +379,22 @@ describe('Office runtime reconnect lifecycle', () => {
     expect(JSON.stringify(f.alert())).toContain('space.loadingTimedOut');
   });
 
+  it('sends one open while the module restarts and connects again by itself once it is updated', async () => {
+    const f = await fixture(true);
+    await vi.advanceTimersByTimeAsync(20000); await f.flush();
+    expect(f.opens()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(40000); await f.flush();
+    expect(f.alert()).toBeDefined();
+    const channel = () => new URL(f.frame().props.src as string).searchParams.get('channel');
+    const first = channel();
+    const update = (state: 'checking' | 'deferred' | 'updated', space_id = space.id) => h.event!('', { type: 'SpaceRuntimeUpdateChanged', space_id, update: { epoch: 'e', revision: 1, state, target_version: '0.1.65' } } as CoreEvent);
+    update('checking'); update('deferred'); update('updated', 'f'.repeat(32));
+    expect(channel()).toBe(first);
+    update('updated');
+    expect(channel()).not.toBe(first);
+    expect(f.alert()).toBeUndefined();
+  });
+
   it('says there is no internet at once, stops reloading, and connects again when the network is back', async () => {
     const f = await fixture(true);
     vi.stubGlobal('navigator', { onLine: false });

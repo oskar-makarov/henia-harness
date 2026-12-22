@@ -86,16 +86,36 @@ class Host:
             return False
         try:
             os.kill(pid, 0)
-            return True
+            return not self.defunct(pid)
         except ProcessLookupError:
             return False
         except PermissionError:
             return True
 
+    def defunct(self, pid):
+        # В контейнере без init завершённый процесс остаётся zombie навсегда.
+        try:
+            return Path("/proc/%d/stat" % pid).read_bytes().rpartition(b")")[2].split()[0] == b"Z"
+        except (OSError, IndexError):
+            return False
+
+    def bind(self, sock, address):
+        # Linux держит порт закрытого сервера в TIME_WAIT около минуты. SO_REUSEADDR
+        # пропускает только это: живой listener по-прежнему даёт EADDRINUSE. После bind
+        # флаг снимается, чтобы никто не занял порт рядом с резервом.
+        try:
+            sock.bind(address)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE or os.name != "posix":
+                raise
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+
     def port_used(self, cfg):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             try:
-                sock.bind((cfg["bind"], cfg["port"]))
+                self.bind(sock, (cfg["bind"], cfg["port"]))
                 return False
             except OSError as e:
                 if e.errno == errno.EADDRINUSE:
@@ -147,7 +167,7 @@ class Host:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
             if hasattr(socket, "SO_REUSEPORT"):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 0)
-            sock.bind(address)
+            self.bind(sock, address)
             info = os.fstat(sock.fileno())
             reservation = _PortReservation(self)
             reservations = self.__dict__.setdefault("_port_reservations", {})
@@ -232,6 +252,8 @@ class Host:
                         continue
                     except OSError:
                         return "ambiguous"
+                    if self.defunct(int(process.name)):
+                        continue
                     return "ambiguous"
                 except OSError:
                     return "ambiguous"

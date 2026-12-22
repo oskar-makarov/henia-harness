@@ -3,7 +3,9 @@
 (async () => {
   if (location.origin !== __WORKSPACE_ORIGIN__) throw Error('Sign in to the workspace first.');
   const updateReady = __UPDATE_READY__;
-  const absoluteDeadline = performance.now() + (updateReady ? 45000 : 23000);
+  // null, "idle" or "force": replace the running module with the prepared one.
+  const restart = __RESTART__;
+  const absoluteDeadline = performance.now() + (restart ? 95000 : updateReady ? 45000 : 23000);
   const deadline = absoluteDeadline - (updateReady ? 6000 : 0);
   const budget = (limit = 5000) => {
     const left = deadline - performance.now();
@@ -36,7 +38,7 @@
     if (value.service !== 'henia-office' || value.protected !== true || value.version !== 1) throw Error('The published port is not a supported protected Office bridge.');
     return true;
   };
-  const recover = !(await health());
+  const recover = !!restart || !(await health());
   const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
   const publicKey = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey))));
   const name = 'henia-connect-' + crypto.randomUUID().replaceAll('-', '');
@@ -52,9 +54,9 @@
     const listed = await api('GET', '/api/projects');
     if (!Array.isArray(listed) || !listed.some(row => String(row.id) === String(ownedId) && row.name === name)) throw Error('The platform could not confirm the connection terminal owner.');
     const bootstrap = __SERVICE_BOOTSTRAP__;
-    const terminalDeadline = performance.now() + budget(updateReady ? 35000 : 14000);
+    const terminalDeadline = performance.now() + budget(restart ? 80000 : updateReady ? 35000 : 14000);
     const commandFor = () => {
-      const startupTimeout = updateReady ? Math.floor(Math.min(30000, terminalDeadline - performance.now() - 2000)) : 11000;
+      const startupTimeout = updateReady ? Math.floor(Math.min(restart ? 75000 : 30000, terminalDeadline - performance.now() - 2000)) : 11000;
       if (updateReady && startupTimeout < 1000) throw Error('The Office connection attempt timed out before service recovery.');
       const ownership = `const cp=require('node:child_process');const pane=process.env.TMUX_PANE;if(!/^%[0-9]+$/.test(pane||''))throw Object.assign(Error(),{code:'TERMINAL_OWNER'});const identity=cp.execFileSync('tmux',['display-message','-p','-t',pane,'#{session_name}\\t#{pane_id}'],{encoding:'utf8',timeout:2000,maxBuffer:4096}).trim().split('\\t');if(identity[0]!==${JSON.stringify(name)}||identity[1]!==pane)throw Object.assign(Error(),{code:'TERMINAL_OWNER'});`;
       const startup = recover ? `${ownership}const reply=cp.spawnSync('/usr/bin/python3',['-c',${JSON.stringify(bootstrap)},${JSON.stringify(location.origin)}],{encoding:'utf8',timeout:${startupTimeout},maxBuffer:65536,stdio:['ignore','pipe','pipe']});let state;try{state=JSON.parse(reply.stdout);}catch{throw Object.assign(Error(),{code:'START_FAILED'});}if(!state||typeof state!=='object')throw Object.assign(Error(),{code:'START_FAILED'});if(!['running','started'].includes(state.state))throw Object.assign(Error(),{code:typeof state.error==='string'?state.error.toUpperCase():state.state==='starting'?'STARTING':'START_FAILED'});applied=typeof state.update_version==='string'&&/^[0-9]+\\.[0-9]+\\.[0-9]+$/.test(state.update_version)?state.update_version:null;` : ownership;
@@ -86,7 +88,9 @@
     serviceMayRun = recover;
     const token = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, pair.privateKey, Uint8Array.from(atob(encrypted.cipher), c => c.charCodeAt(0))));
     if (encrypted.maintenance) { try { maintenance = JSON.parse(atob(encrypted.maintenance)); } catch { /* Keep every utility if inspection was unavailable. */ } }
-    if (recover && !(await health())) throw Error('The Office service was checked inside the container, but its published port is still unavailable. Check the platform port and retry.');
+    // The platform may need a moment to see the port again.
+    const reachable = async () => { for (let i = 0; i < (restart ? 8 : 1); i++) { if (i) await new Promise(r => setTimeout(r, 1000)); if (await health()) return true; } return false; };
+    if (recover && !(await reachable())) throw Error('The Office service was checked inside the container, but its published port is still unavailable. Check the platform port and retry.');
     return { url: url.href, token, update_version: encrypted.updated };
   } finally {
     ws?.close();

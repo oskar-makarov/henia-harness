@@ -694,6 +694,146 @@ async fn models_requested_immediately_after_creation_wait_for_agent_options() {
 }
 
 #[tokio::test]
+async fn new_models_of_an_updated_agent_reach_the_older_sessions() {
+    let h = Harness::new(PermissionMode::Ask, &[]).await;
+    let create = || Command::CreateSession {
+        group_id: None,
+        parent_id: None,
+        target: None,
+        project_path: h.project.path().display().to_string(),
+        agent_id: Some("mock".into()),
+    };
+    async fn created(app: &App, command: Command) -> String {
+        let ResponseData::Session { session } = request(app, command).await else {
+            panic!("expected a session")
+        };
+        let session_id = session.info.id;
+        let list = Command::ListSessionModels {
+            session_id: session_id.clone(),
+        };
+        request(app, list).await;
+        session_id
+    }
+    async fn models(app: &App, session_id: &str) -> (Vec<String>, Option<String>, u64) {
+        let ResponseData::Session { session } = request(
+            app,
+            Command::GetSession {
+                session_id: session_id.into(),
+            },
+        )
+        .await
+        else {
+            panic!("expected a session")
+        };
+        let info = session.info;
+        let option = info.engine.options.iter().find(|o| o.id == "model");
+        let values = option.unwrap().values.iter().map(|v| v.value.clone());
+        (values.collect(), info.model, info.updated_at)
+    }
+    let closed = created(&h.app, create()).await;
+    let open = created(&h.app, create()).await;
+    let before = models(&h.app, &closed).await;
+    assert_eq!(before.0, ["fast", "smart"]);
+    h.app.close().await;
+
+    let app = App::open(&DataDir {
+        path: h._data.path().into(),
+        portable: true,
+    })
+    .unwrap();
+    let agent = CustomAgent {
+        id: "mock".into(),
+        name: "Mock agent".into(),
+        command: mock_agent().display().to_string(),
+        args: vec!["--newer-models".into()],
+    };
+    request(&app, Command::SaveCustomAgent { agent }).await;
+    // One older session is loaded, the other only lies in the store.
+    assert_eq!(models(&app, &open).await.0, ["fast", "smart"]);
+    created(&app, create()).await;
+    let after = models(&app, &closed).await;
+    let opened = models(&app, &open).await;
+    app.close().await;
+    assert_eq!(after.0, ["fast", "smart", "newest"]);
+    assert_eq!(opened.0, ["fast", "smart", "newest"]);
+    // Neither the chosen model nor the place in the list moves.
+    assert_eq!((after.1, after.2), (before.1, before.2));
+}
+
+/// The adapter is already the newest and no session asks: the case after an update of Henia.
+#[tokio::test]
+async fn sessions_get_the_models_of_an_installed_agent_by_themselves() {
+    std::env::set_var("HENIA_ACP_REGISTRY_URL", "http://127.0.0.1:9/");
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let install = |version: &str, args: &str| {
+        let root = data.path().join("agents/fixture");
+        let package = root.join("node_modules/fixture-acp");
+        fs::create_dir_all(&package).unwrap();
+        let manifest = format!(r#"{{"version":"{version}","bin":"cli.js"}}"#);
+        fs::write(package.join("package.json"), manifest).unwrap();
+        let program = serde_json::to_string(&mock_agent()).unwrap();
+        let script = format!(
+            "require('node:child_process').spawn({program}, {args}, {{ stdio: 'inherit' }});"
+        );
+        fs::write(package.join("cli.js"), script).unwrap();
+        let record = r#"{"name":"Fixture","package":"fixture-acp","args":[],"env":{}}"#;
+        fs::write(root.join("henia-agent.json"), record).unwrap();
+    };
+    let open = || {
+        App::open(&DataDir {
+            path: data.path().into(),
+            portable: true,
+        })
+        .unwrap()
+    };
+    install("1.0.0", "[]");
+    let app = open();
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let create = Command::CreateSession {
+            group_id: None,
+            parent_id: None,
+            target: None,
+            project_path: project.path().display().to_string(),
+            agent_id: Some("fixture".into()),
+        };
+        let ResponseData::Session { session } = request(&app, create).await else {
+            panic!("expected a session")
+        };
+        let session_id = session.info.id;
+        let list = Command::ListSessionModels {
+            session_id: session_id.clone(),
+        };
+        request(&app, list).await;
+        sessions.push(session_id);
+    }
+    app.close().await;
+
+    install("1.1.0", r#"["--newer-models"]"#);
+    let app = open();
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    for session_id in sessions {
+        loop {
+            let get = Command::GetSession {
+                session_id: session_id.clone(),
+            };
+            let ResponseData::Session { session } = request(&app, get).await else {
+                panic!("expected a session")
+            };
+            let options = &session.info.engine.options;
+            let model = options.iter().find(|o| o.id == "model").unwrap();
+            if model.values.iter().any(|v| v.value == "newest") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{:?}", model.values);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    app.close().await;
+}
+
+#[tokio::test]
 async fn agent_without_models_picks_its_own() {
     let mut h = Harness::new(PermissionMode::Ask, &["--no-models"]).await;
     let info = h.snapshot().await.info;

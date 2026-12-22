@@ -167,6 +167,15 @@ impl Cdp {
     }
 
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_within(method, params, CALL_TIMEOUT).await
+    }
+
+    async fn call_within(
+        &self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<Value, String> {
         let (reply, answer) = oneshot::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         {
@@ -183,7 +192,7 @@ impl Cdp {
         self.out
             .send(json!({ "id": id, "method": method, "params": params }).to_string())
             .map_err(|_| "The browser's DevTools connection closed.".to_string())?;
-        tokio::time::timeout(CALL_TIMEOUT, answer)
+        tokio::time::timeout(limit, answer)
             .await
             .map_err(|_| format!("The browser did not answer {method}."))?
             .map_err(|_| "The browser's DevTools connection closed.".to_string())?
@@ -192,10 +201,20 @@ impl Cdp {
     /// Evaluates JavaScript in the page and returns its value. Only Henia's own fixed
     /// expressions go here; a selector from the agent goes in JSON-encoded, as a string.
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
+        self.eval_within(expression, CALL_TIMEOUT).await
+    }
+
+    /// `eval` for a script with a longer deadline of its own.
+    pub(crate) async fn eval_within(
+        &self,
+        expression: &str,
+        limit: Duration,
+    ) -> Result<Value, String> {
         let result = self
-            .call(
+            .call_within(
                 "Runtime.evaluate",
                 json!({ "expression": expression, "returnByValue": true, "awaitPromise": true }),
+                limit,
             )
             .await?;
         if let Some(error) = result.get("exceptionDetails") {

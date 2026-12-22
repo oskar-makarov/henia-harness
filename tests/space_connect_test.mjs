@@ -93,6 +93,7 @@ async function connect(options = {}) {
   };
   const script = source.replace('__WORKSPACE_ORIGIN__', JSON.stringify(origin))
     .replace('__UPDATE_READY__', JSON.stringify(options.updateReady ?? false))
+    .replace('__RESTART__', JSON.stringify(options.restart ?? null))
     .replace('__SERVICE_BOOTSTRAP__', JSON.stringify(serviceBootstrap))
     .replace('__CONNECTION_PROJECTS__', JSON.stringify(maintenance));
   const result = await vm.runInNewContext(script, context);
@@ -101,8 +102,8 @@ async function connect(options = {}) {
 }
 
 test('Полный production bootstrap с инспектором помещается в лимит терминала', async () => {
-  const modules = ['space_service.py', 'office_update.py', 'space_update.py'].map(name => readFileSync(new URL('../crates/henia-core/src/' + name, import.meta.url), 'utf8'));
-  const full = `import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec(${JSON.stringify(modules[0])},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec(${JSON.stringify(modules[1])},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec(${JSON.stringify(modules[2])},job.__dict__)\n`;
+  const modules = ['space_service.py', 'office_update.py', 'space_update.py', 'space_restart.py'].map(name => readFileSync(new URL('../crates/henia-core/src/' + name, import.meta.url), 'utf8'));
+  const full = `import types,json,sys\nfrom pathlib import Path\nservice=types.ModuleType('henia_service')\nexec(${JSON.stringify(modules[0])},service.__dict__)\nupdate=types.ModuleType('henia_update')\nexec(${JSON.stringify(modules[1])},update.__dict__)\njob=types.ModuleType('henia_stage')\nexec(${JSON.stringify(modules[2])},job.__dict__)\nexec(${JSON.stringify(modules[3])},job.__dict__)\n`;
   const { result, record } = await connect({ healthy: false, bootstrap: full });
   assert.equal(result.token, 'a'.repeat(43), result.error);
   assert.equal(record.starts, 1);

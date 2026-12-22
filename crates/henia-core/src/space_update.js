@@ -79,9 +79,21 @@
     job.cleaned = true;
   };
   if (action.kind === 'recover') {
-    if (typeof action.project !== 'string' || !/^\d+$/.test(action.project)) return { done: true, state: 'error', cleanup_required: true };
-    const old = { project: action.project };
-    await cleanup(old);
+    if (jobs.get(action.id)?.done === false) return { done: false, cleaned: false, cleanup_required: true };
+    let project = action.project;
+    // Страница перезагрузилась до того, как Henia узнала id: временный проект ищем по его уникальному имени.
+    if (project === null) {
+      const rows = await api('GET', '/api/projects');
+      if (!Array.isArray(rows)) throw Error('update_cleanup');
+      const own = rows.filter(row => row.name === name);
+      if (own.length > 1) throw Error('update_identity');
+      if (own.length) project = String(own[0].id);
+    }
+    if (project !== null) {
+      if (typeof project !== 'string' || !/^\d+$/.test(project)) return { done: true, state: 'error', cleanup_required: true };
+      await cleanup({ project });
+    }
+    jobs.delete(action.id);
     return { done: true, cleaned: true };
   }
   if (action.kind === 'cancel') {

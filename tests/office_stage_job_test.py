@@ -1,4 +1,6 @@
 """Только synthetic fixtures и streaming adapter, без live Office и запуска core."""
+import sqlite3
+import contextlib
 import importlib.util
 import io
 import json
@@ -15,6 +17,7 @@ import office_update_test as fixtures
 spec = importlib.util.spec_from_file_location("space_update_job", Path(fixtures.update.__file__).with_name("space_update.py"))
 job = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(job)
+exec(Path(fixtures.update.__file__).with_name("space_restart.py").read_text(encoding="utf8"), job.__dict__)
 
 
 class Response(io.BytesIO):
@@ -472,32 +475,67 @@ class StageJobTests(unittest.TestCase):
             self.age(identity)
         self.assertEqual(self.sweep(), {current, identity})
 
-    def test_restart_signals_only_the_module_of_this_folder_and_only_with_a_prepared_update(self):
-        identity = self.stage_release("0.1.30")
+    def stopper(self, processes, survives=()):
+        """processes: pid -> ("server" | "core" | "foreign"). The server takes its core with it unless it survives."""
         proc = self.base / "proc"
-        (proc / "4321").mkdir(parents=True)
-        cmdline = proc / "4321" / "cmdline"
-        signalled = []
-        state = {"alive": True}
+        alive, signalled = set(processes), []
+        for pid, kind in processes.items():
+            (proc / str(pid)).mkdir(parents=True)
+            path = str(self.base / "office_server.py") if kind == "server" else "/somewhere/else/office_server.py"
+            (proc / str(pid) / "cmdline").write_bytes(b"python3\0-B\0" + os.fsencode(path) + b"\0" if kind != "core" else b"henia-core\0serve\0")
+
+        def readlink(path):
+            pid = int(Path(path).parent.name)
+            return str(self.base / "henia-core") if processes[pid] == "core" and pid in alive else "/usr/bin/python3"
 
         def kill(pid, number):
             signalled.append(pid)
-            state["alive"] = False
+            alive.discard(pid)
+            if processes[pid] == "server":
+                alive.difference_update(p for p, kind in processes.items() if kind == "core" and p not in survives)
 
-        def stop(version="0.1.30"):
-            with patch.object(fixtures.service, "saved_pid", return_value=4321), \
-                 patch.object(self.host, "alive", side_effect=lambda pid: state["alive"]):
+        def stop(version="0.1.30", only_idle=False):
+            with patch.object(self.host, "alive", side_effect=lambda pid: pid in alive), \
+                 patch.object(job.os, "readlink", side_effect=readlink):
                 return job.stop_running(self.base, fixtures.service, fixtures.update, self.trust, version,
-                                        self.host, proc=proc, kill=kill, wait=1)
+                                        fixtures.fixtures.ORIGIN, self.host, only_idle, proc=proc, kill=kill, wait=1)
+        return stop, signalled
 
-        cmdline.write_bytes(b"python3\0/somewhere/else/office_server.py\0")
-        self.assertFalse(stop())
-        cmdline.write_bytes(b"python3\0" + os.fsencode(str(self.base / "office_server.py")) + b"\0")
-        self.assertFalse(stop("0.1.31"))
+    def test_restart_stops_only_the_module_of_this_folder_and_only_with_a_prepared_update(self):
+        identity = self.stage_release("0.1.30")
+        stop, signalled = self.stopper({4321: "server", 4322: "core", 77: "foreign"})
+        self.assertIsNone(stop("0.1.31"))
         self.assertEqual(signalled, [])
-        self.assertTrue(stop())
+        self.assertIsNone(stop())
         self.assertEqual(signalled, [4321])
         self.assertTrue((self.base / (fixtures.update.PREFIX + identity)).is_dir())
+
+    def test_restart_stops_a_core_that_outlived_its_server(self):
+        self.stage_release("0.1.30")
+        stop, signalled = self.stopper({4321: "server", 4322: "core"}, survives={4322})
+        self.assertIsNone(stop())
+        self.assertEqual(signalled, [4321, 4322])
+
+    def test_automatic_restart_waits_for_running_turns(self):
+        self.stage_release("0.1.30")
+        stop, signalled = self.stopper({4321: "server"})
+        # The fixture database cannot be read: doubt counts as work.
+        self.assertEqual(stop(only_idle=True), "module_busy")
+        self.assertEqual(signalled, [])
+
+    def test_sessions_busy_reads_only_states(self):
+        folder = self.base / "states"
+        folder.mkdir()
+        self.assertFalse(job.sessions_busy({"data_dir": str(folder)}))
+        with contextlib.closing(sqlite3.connect(folder / "henia.db")) as db:
+            db.execute("CREATE TABLE sessions (id TEXT, info TEXT)")
+            db.execute("INSERT INTO sessions VALUES ('a', ?)", (json.dumps({"state": "done"}),))
+            db.commit()
+            self.assertFalse(job.sessions_busy({"data_dir": str(folder)}))
+            for state, busy in (("running", True), ("idle", False), ("waiting_for_user", True)):
+                db.execute("UPDATE sessions SET info = ?", (json.dumps({"state": state}),))
+                db.commit()
+                self.assertEqual(job.sessions_busy({"data_dir": str(folder)}), busy, state)
 
     def test_cold_bootstrap_reports_updated_only_after_tuple_version_and_running_proof(self):
         (self.base/"connection-key").write_bytes(b"A"*64)

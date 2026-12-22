@@ -33,6 +33,8 @@ const DEFAULT_MODEL: &str = "default_model";
 const DEFAULT_MODEL_INFO: &str = "default_model_info";
 const CUSTOM_AGENTS: &str = "custom_agents";
 const AGENT_REGISTRY: &str = "agent_registry";
+/// The version of each installed agent whose models every session already has.
+const AGENT_MODELS_SHARED: &str = "agent_models_shared";
 const LIMIT_SETTINGS: &str = "limit_settings";
 
 pub fn limit_settings(store: &Store) -> LimitSettings {
@@ -127,6 +129,22 @@ pub(crate) struct Shared {
     /// Henia's own tools for external agents, over MCP.
     pub bridge: crate::bridge::Bridge,
     external_import: tokio::sync::Mutex<()>,
+}
+
+fn model_values(info: &SessionInfo) -> Option<&[henia_protocol::AgentOptionValue]> {
+    info.engine
+        .options
+        .iter()
+        .find(|o| o.category.as_deref() == Some("model"))
+        .map(|o| o.values.as_slice())
+}
+
+fn set_model_values(info: &mut SessionInfo, values: &[henia_protocol::AgentOptionValue]) {
+    for option in &mut info.engine.options {
+        if option.category.as_deref() == Some("model") {
+            option.values = values.to_vec();
+        }
+    }
 }
 
 impl Shared {
@@ -255,20 +273,108 @@ impl Shared {
         }
     }
 
-    /// Brings the agents up to date, reading the registry again so agents from it follow.
-    pub(crate) async fn update_agents(&self) {
+    /// Brings the agents Henia installed up to date, reading the registry again so agents from
+    /// it follow, and their models to every session. Returns what failed to update and whether
+    /// everything is done.
+    pub(crate) async fn update_agents(self: &Arc<Self>) -> (Vec<String>, bool) {
         let url = std::env::var("HENIA_ACP_REGISTRY_URL")
             .unwrap_or_else(|_| agents::REGISTRY_URL.to_string());
         if let Ok(body) = agents::download_registry(&url).await {
-            let _ = self.store.set_json_setting(
+            let _ = self.store.set_setting(
                 AGENT_REGISTRY,
-                &json!({ "fetched_at": now_ms(), "body": body }),
+                Some(&json!({ "fetched_at": now_ms(), "body": body }).to_string()),
             );
         }
         let cached = self.registry().ok().flatten();
-        self.agents
-            .update_all(cached.as_ref().map(|(body, _)| body))
+        let failed = self
+            .agents
+            .update_installs(cached.as_ref().map(|(body, _)| body))
             .await;
+        // Not only what was updated just now: the models of an earlier update may not have
+        // reached the sessions, or the version before this one did not hand them on at all.
+        let mut known: std::collections::BTreeMap<String, String> = self
+            .store
+            .json_setting(AGENT_MODELS_SHARED)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let mut done = failed.is_empty();
+        for (id, version) in self.agents.installed_versions() {
+            if known.get(&id) == Some(&version) {
+                continue;
+            }
+            if self.refresh_agent_models(&id).await {
+                known.insert(id, version);
+                let _ = self.store.set_json_setting(AGENT_MODELS_SHARED, &known);
+            } else {
+                done = false;
+            }
+        }
+        (failed, done)
+    }
+
+    /// Asks an agent for its models through one idle session on it; the answer then reaches
+    /// the other sessions (`share_agent_models`). Returns whether no session is left waiting.
+    async fn refresh_agent_models(self: &Arc<Self>, agent_id: &str) -> bool {
+        let sessions: Vec<SessionInfo> = self
+            .store
+            .load_sessions()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|info| {
+                info.engine.agent_id.as_deref() == Some(agent_id) && model_values(info).is_some()
+            })
+            .collect();
+        let idle = |info: &&SessionInfo| {
+            info.deleted_at.is_none()
+                && info.archived_at.is_none()
+                && info.parent_id.is_none()
+                && matches!(
+                    info.state,
+                    SessionState::Idle | SessionState::Done | SessionState::Error
+                )
+        };
+        // A session that cannot open leaves it to the next.
+        for info in sessions.iter().filter(idle).take(3) {
+            let Ok(session) = self.session(&info.id) else {
+                continue;
+            };
+            // A connected agent may be the version before: it would name the old models.
+            session.reclaim_idle_agent().await;
+            if session.agent_connected() {
+                continue;
+            }
+            let models = tokio::time::timeout(Duration::from_secs(120), session.agent_models());
+            if matches!(models.await, Ok(Ok(_))) {
+                return true;
+            }
+        }
+        sessions.is_empty()
+    }
+
+    /// Gives the models an agent just named to every other session on it. A session keeps
+    /// the list it last got and would otherwise ask again only with its next message.
+    pub(crate) fn share_agent_models(&self, from: &SessionInfo) {
+        let (Some(agent_id), Some(values)) = (&from.engine.agent_id, model_values(from)) else {
+            return;
+        };
+        for mut info in self.store.load_sessions().unwrap_or_default() {
+            if info.id == from.id
+                || info.engine.agent_id.as_ref() != Some(agent_id)
+                || model_values(&info).is_none_or(|known| known == values)
+            {
+                continue;
+            }
+            if let Some(session) = self.loaded_session(&info.id) {
+                session.mark(|info| set_model_values(info, values));
+            } else if let Ok(Some((_, plan, _))) = self.store.load_session(&info.id) {
+                set_model_values(&mut info, values);
+                let _ = self.store.save_session(&info, &plan);
+                let _ = self
+                    .events
+                    .send((info.id.clone(), Event::SessionUpdated { session: info }));
+            }
+        }
     }
 
     /// Makes today's summary once a day and sends what waits.
@@ -993,18 +1099,34 @@ impl App {
             for config in mcp::configs(&shared.store) {
                 shared.connect_mcp(config);
             }
-            // Agent CLIs carry their own model lists, so they are kept current: two minutes
-            // after start and then every six hours.
+            // Agents carry their own model lists, so they are kept current: right after start
+            // and then every six hours, sooner when something failed. The user's own CLIs
+            // follow two minutes after start.
             let weak = Arc::downgrade(&shared);
             tokio::spawn(async move {
-                let mut wait = Duration::from_secs(120);
+                let usual = Duration::from_secs(6 * 3600);
+                let mut retry = Duration::from_secs(600);
+                let mut before_clis = Duration::from_secs(110);
+                let mut wait = Duration::from_secs(10);
                 loop {
                     tokio::time::sleep(wait).await;
                     let Some(shared) = weak.upgrade() else {
                         return;
                     };
-                    shared.update_agents().await;
-                    wait = Duration::from_secs(6 * 3600);
+                    let (failed, done) = shared.update_agents().await;
+                    drop(shared);
+                    tokio::time::sleep(std::mem::take(&mut before_clis)).await;
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    shared.agents.update_clis(failed).await;
+                    if done {
+                        retry = Duration::from_secs(600);
+                        wait = usual;
+                    } else {
+                        wait = retry;
+                        retry = (retry * 2).min(usual);
+                    }
                 }
             });
             // Memory's records and limit, read again now and then while it is connected.

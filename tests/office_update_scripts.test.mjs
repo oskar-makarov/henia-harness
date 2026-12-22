@@ -23,7 +23,7 @@ const modules = () => ['space_service.py', 'office_update.py', 'space_update.py'
 const descriptor = { schema: 1, manifest_sha256: 'a'.repeat(64), asset_sha256: 'b'.repeat(64), asset_size: 134217728,
   files: Object.fromEntries(['henia-core', 'office_server.py', 'office_bridge.py'].map(name => [name, { sha256: 'c'.repeat(64), size: 134217728 }])),
   compatibility: { schema_policy: 'unchanged', allowed_old_core_sha256: Array(32).fill('d'.repeat(64)) } };
-function harness({ healthy = false, updateReady = false, startup = { state: 'started' }, stage = false, heldCreate = false, heldTerminal = false, controlledClock = false } = {}) {
+function harness({ healthy = false, updateReady = false, startup = { state: 'started' }, stage = false, heldCreate = false, heldTerminal = false, controlledClock = false, restart = null } = {}) {
   const projects = [{ id: 5, name: 'user-project' }], calls = [], python = [], timers = new Set();
   let serial = 0, createdName, state = healthy, socket, releaseCreate, clock = 0;
   const scope = {
@@ -71,9 +71,11 @@ function harness({ healthy = false, updateReady = false, startup = { state: 'sta
                   python.push({ source: args[2], timeout: options.timeout, seconds: Number(args[3]) });
                   return { status: 0, stdout: JSON.stringify(startup) };
                 }
-                assert.equal(file, '/usr/bin/python3'); assert.equal(args[0], '-c'); assert.equal(args.at(-1), origin);
+                assert.equal(file, '/usr/bin/python3'); assert.equal(args[0], '-c');
+                if (args[1] === '# connection projects') return { status: 0, stdout: JSON.stringify({ verified: true, current: 'henia-office-service-' + 'a'.repeat(32), retired: [] }) };
+                assert.equal(args.at(-1), origin);
                 if (controlledClock && updateReady) assert.ok(options.timeout >= 1000 && options.timeout <= 30000);
-                else assert.equal(options.timeout, updateReady ? 30000 : 11000);
+                else assert.equal(options.timeout, restart ? 75000 : updateReady ? 30000 : 11000);
                 assert.ok(Buffer.byteLength(program) <= 120000);
                 python.push(controlledClock ? { source: args[1], timeout: options.timeout } : args[1]); state = true;
                 return { status: 0, stdout: JSON.stringify(startup) };
@@ -93,9 +95,10 @@ function harness({ healthy = false, updateReady = false, startup = { state: 'sta
 }
 function startConnect(options) {
   const fixture = harness(options);
-  const bootstrap = pythonEnvelope('bootstrap_source', [...modules(), JSON.stringify(JSON.stringify(fixture.updateReady ? descriptor : null)), JSON.stringify('0.1.29')]);
+  const bootstrap = pythonEnvelope('bootstrap_source', [...modules(), JSON.stringify(readFileSync(new URL('space_restart.py', root), 'utf8')), JSON.stringify(JSON.stringify(fixture.updateReady || options?.restart ? descriptor : null)), JSON.stringify('0.1.29'), options?.restart ? JSON.stringify(options.restart) : 'None']);
   const script = connectSource.replaceAll('__WORKSPACE_ORIGIN__', JSON.stringify(origin)).replaceAll('__SERVICE_BOOTSTRAP__', JSON.stringify(bootstrap))
-    .replaceAll('__UPDATE_READY__', fixture.updateReady ? 'true' : 'false');
+    .replaceAll('__UPDATE_READY__', fixture.updateReady ? 'true' : 'false').replaceAll('__RESTART__', JSON.stringify(options?.restart ?? null))
+    .replaceAll('__CONNECTION_PROJECTS__', JSON.stringify('# connection projects'));
   return { fixture, result: vm.runInNewContext(script, fixture.scope) };
 }
 async function connect(options) {
@@ -113,6 +116,19 @@ test('actual generated Node recovery program carries bounded verified bootstrap 
   const { result, fixture } = await connect({ updateReady: true, startup: { state: 'started', update_version: '0.1.29' } });
   assert.equal(result.token, key); assert.equal(result.update_version, '0.1.29'); assert.equal(fixture.python.length, 1);
   assert.ok(fixture.python[0].includes('def bootstrap_update')); assert.ok(!fixture.python[0].includes(key));
+  assert.deepEqual(fixture.projects, [{ id: 5, name: 'user-project' }]);
+});
+test('a prepared update replaces a healthy running module and leaves only the user projects', async () => {
+  for (const restart of ['idle', 'force']) {
+    const { result, fixture } = await connect({ healthy: true, updateReady: true, restart, startup: { state: 'started', update_version: '0.1.29' } });
+    assert.equal(result.token, key, result.error); assert.equal(result.update_version, '0.1.29'); assert.equal(fixture.python.length, 1);
+    assert.ok(fixture.python[0].includes(`restart="${restart}"`));
+    assert.deepEqual(fixture.projects, [{ id: 5, name: 'user-project' }]);
+  }
+});
+test('a module where people work reports it and is left alone', async () => {
+  const { result, fixture } = await connect({ healthy: true, updateReady: true, restart: 'idle', startup: { state: 'error', error: 'module_busy' } });
+  assert.match(result.error, /\(MODULE_BUSY\)/);
   assert.deepEqual(fixture.projects, [{ id: 5, name: 'user-project' }]);
 });
 test('unready recovery is visible and preserves user projects', async () => {
@@ -158,6 +174,36 @@ function stageFixture(options = {}) {
     .replaceAll('__UPDATE_ACTION__', JSON.stringify({ id, ...action })), fixture.scope);
   return { ...fixture, id, run, async flush() { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); } };
 }
+
+test('a reloaded page recovers a job without a project id and deletes only its own leftover', async () => {
+  const f = stageFixture();
+  try {
+    assert.equal((await f.run({ kind: 'recover', project: null })).cleaned, true);
+    assert.ok(f.calls.every(call => call.method === 'GET'));
+    const other = { id: 7, name: 'henia-update-' + 'e'.repeat(32) };
+    f.projects.push(other, { id: 12, name: 'henia-update-' + f.id });
+    assert.equal((await f.run({ kind: 'recover', project: null })).cleaned, true);
+    assert.deepEqual(f.projects, [{ id: 5, name: 'user-project' }, other]);
+  } finally { f.close(); }
+});
+
+test('recover never races a job that is still creating its project', async () => {
+  const f = stageFixture({ heldCreate: true });
+  try {
+    const { page } = await f.run({ kind: 'probe' });
+    await f.run({ kind: 'start', page, program: 'synthetic stage helper' }); await f.flush();
+    assert.equal((await f.run({ kind: 'recover', project: null })).cleaned, false);
+    const cancellation = f.run({ kind: 'cancel', page }); f.releaseCreate(); await cancellation;
+  } finally { f.close(); }
+});
+
+test('recover keeps the record when the project list cannot be read', async () => {
+  const f = stageFixture();
+  try {
+    f.scope.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
+    await assert.rejects(f.run({ kind: 'recover', project: null }), /update_platform/);
+  } finally { f.close(); }
+});
 
 test('stage executes the actual generated bounded program and cleans only the owned project', async () => {
   const f = stageFixture();
