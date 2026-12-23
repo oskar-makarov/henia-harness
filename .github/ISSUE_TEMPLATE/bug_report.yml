@@ -7,14 +7,14 @@ body:
     attributes:
       label: Henia version
       description: Settings, About
-      placeholder: 0.1.67
+      placeholder: 0.1.68
     validations:
       required: true
   - type: dropdown
     id: system
     attributes:
       label: System
-      options: [Windows, Linux]
+      options: [Windows, Linux, macOS]
     validations:
       required: true
   - type: input

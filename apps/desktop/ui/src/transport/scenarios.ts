@@ -1,5 +1,7 @@
 // Mock data: the session from the design system plus short scenarios for errors,
 // a question, markdown and an optional long transcript. Real protocol shapes only.
+import { attentionSessions } from './demoAttention';
+import { evidenceFailed, evidenceNone, evidenceOld, evidencePassed, WIDE_FAILURE } from './demoEvidence';
 import type { LimitWait, ModelInfo, PlanItem, PlanStatus, PromptBlock, ProviderInfo, RawRequest, Schedule, SessionInfo, SystemPromptView, ToolResult, UsageTotals } from '../protocol/types';
 import type { UsageGroup } from '@protocol/UsageGroup';
 import type { AgentInfo } from '@protocol/AgentInfo';
@@ -753,11 +755,34 @@ const qualityHistory: Script = async (c) => {
         { kind: 'command', name: 'pnpm run typecheck', ok: true, summary: '', output: null, duration_ms: 4_000, result: null },
         { kind: 'command', name: 'pnpm run lint', ok: true, summary: '', output: null, duration_ms: 2_900, result: null },
         { kind: 'command', name: 'pnpm run test', ok: true, summary: '', output: null, duration_ms: 9_400, result: null },
+        { kind: 'ui_check', name: 'ui_check', ok: true, summary: '', output: null, duration_ms: 5_200, result: UI_CHECK_CLEAN },
+        { kind: 'visual', name: 'visual_compare', ok: true, summary: 'changed:1', output: null, duration_ms: 6_100, result: VISUAL_COMPARE },
       ],
     },
   });
   await c.say('Lint is clean again. All checks are green.');
   c.emit({ type: 'AppLogsUpdated', errors: 2, warnings: 1, url: 'http://localhost:5174' });
+  await c.finish(evidencePassed(([[1920, 1080, 'light'], [1920, 1080, 'dark'], [1100, 720, 'light']] as const).map(([width, height, theme]) => ({ path: landingPath(width, height, theme), width, height, theme, stale: false }))));
+}
+
+/** Three turns and what backs each: green for older files, only words, and red. */
+const evidenceHistory: Script = async (c) => {
+  c.user(evidenceOld.request);
+  await c.say('Every parser error now carries its line and column.');
+  await c.finish(evidenceOld);
+  c.user(evidenceNone.request);
+  await c.say('The error shows the source line with a caret under the column. All tests pass.');
+  await c.finish(evidenceNone);
+  c.user(evidenceFailed.request);
+  await c.say('Both tools print the new errors. The caret is still two columns off under wide characters.');
+  c.emit({
+    type: 'GateRan',
+    gate: {
+      id: 'gate-demo-3', attempt: 2, max_attempts: 2, passed: false, gave_up: true, changed: evidenceFailed.files.map((f) => f.path),
+      checks: [{ kind: 'command', name: 'cargo test -p cli -p lsp -p parser', ok: false, summary: 'exit:101', output: WIDE_FAILURE, duration_ms: 64_000, result: null }],
+    },
+  });
+  await c.finish(evidenceFailed);
 }
 
 /** A notes app on the Android emulator and a ledger window on Windows, as native eyes saw them. */
@@ -1218,6 +1243,7 @@ export function buildSessions(perf: number): MockSession[] {
     make(18, 'Sketch the beta landing page', 'done', today(200), [artifactHistory]),
     make(19, 'Run the beta landing page locally', 'done', today(205), [devServerHistory]),
     make(22, 'Fix the cut docs button on the landing page', 'done', today(150), [qualityHistory]),
+    make(24, 'Name the line and the column in parser errors', 'done', today(260), [evidenceHistory]),
     make(23, 'Check the notes app on the Android emulator', 'done', today(210), [nativeHistory]),
     make(6, 'Updater returns 403 behind proxy', 'error', today(320), [errorHistory]),
     make(7, 'Refactor tool registry into trait objects', 'done', daysAgo(3), [shortHistory('Turn the tool registry enum into trait objects so plugins can add tools.', 'The registry now stores `Box<dyn Tool>` behind a name index.')]),
@@ -1225,6 +1251,7 @@ export function buildSessions(perf: number): MockSession[] {
     make(8, 'Explain the permission model', 'idle', daysAgo(4), [shortHistory('Explain the permission model in two paragraphs.', 'Every tool call is checked against the mode of the session. In **Ask before edits** the agent reads freely and asks before it writes or runs a command outside the allowed list.\n\nIn **Full access** nothing is asked. **Plan only** never writes.')]),
   ];
   if (HARDWARE_DEMO) list.push(make(22, 'Flash the plant waterer to the ESP32', 'done', today(150), [hardwareHistory], new URLSearchParams(globalThis.location?.search ?? '').has('hwask') ? hardwareLive : undefined));
+  if (new URLSearchParams(globalThis.location?.search ?? '').has('attention')) list.push(...attentionSessions(make));
   // A subsession of the release notes, run by another engine and model.
   const sub = make(11, 'Check the notes against the merged PRs', 'done', today(230), [shortHistory('Check every highlight against the merged pull requests.', 'All highlights match a merged pull request. PR 226 is listed under the wrong area.')]);
   sub.info = { ...sub.info, parent_id: 'demo-5', kind: 'subsession', depth: 1, model: 'claude-sonnet', model_info: null, context_limit: 1_000_000, engine: { kind: 'agent', agent_id: 'claude-code', agent_name: 'Claude Code', prompt: 'managed_by_agent', options: [], agent_picks_model: false } };

@@ -1,5 +1,6 @@
 // The commands Henia ships with, and the lists the palette searches: sessions, projects,
 // skills and MCP tools. Other features register theirs next to their own code.
+import { useAttention } from '../state/attention';
 import type { AgentInfo } from '@protocol/AgentInfo';
 import { usableAgents } from './agentPrefs';
 import { ANSWER } from '../protocol/types';
@@ -236,6 +237,15 @@ const BUILTINS: AppCommand[] = [
     keywords: () => t('cmd.filesKeywords'),
     when: () => explorerAvailable && !!app().projectPath,
     run: () => app().setPanel(true, 'files'),
+  },
+  {
+    id: 'attention.open',
+    title: () => t('sessions.group.needs'),
+    group: 'actions',
+    icon: 'shield',
+    hint: () => key(t('key.attention')),
+    keywords: () => t('attention.keywords'),
+    run: () => useAttention.getState().setOpen(true),
   },
   {
     id: 'sidebar.toggle',

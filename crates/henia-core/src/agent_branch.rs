@@ -278,6 +278,7 @@ impl Session {
     /// Keeps the file as it is before the agent changes it. `known`: its earlier content
     /// as the agent reported it, when the agent wrote the file itself.
     pub(crate) fn checkpoint_before(&self, path: &str, known: Option<Option<&str>>) {
+        self.evidence_edit(path, known);
         let (Some(point), project) = self.point_and_project() else {
             return;
         };

@@ -6,6 +6,8 @@ import type { BudgetNotice } from '@protocol/BudgetNotice';
 import type { Review } from '@protocol/Review';
 import type { WaitInfo } from '@protocol/WaitInfo';
 import type { GateRun } from '@protocol/GateRun';
+import type { TaskEvidence } from '@protocol/TaskEvidence';
+import { lineTotals } from '../lib/evidence';
 import type { OwnerQuestion } from '@protocol/OwnerQuestion';
 import type { Compaction, Event, Fork, LimitWait, Message, PermissionRequest, PlanItem, SessionInfo, SessionSnapshot, ToolResult, TurnEnd, Usage } from '../protocol/types';
 import { t, type Key } from '../i18n';
@@ -67,6 +69,10 @@ export type FeedItem =
       files: number;
       added: number;
       removed: number;
+      /** What backs the result, when the turn changed files. Older cores send none. */
+      evidence?: TaskEvidence;
+      /** The last checks before the turn ended, shown inside its card (`groupFeed`). */
+      gate?: GateRun;
     }
   | { type: 'warning'; id: string; agentName: string }
   | { type: 'error'; id: string; kind: ErrorKind; message: string }
@@ -400,6 +406,18 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
     case 'QueueState':
       return { ...state, queued: state.queued.map((q) => (q.queue_id === event.queue_id && q.state !== 'delivered' ? { ...q, state: event.state } : q)) };
 
+    case 'EvidenceRead': {
+      const read = new Map(event.evidence.map((e) => [e.id, e]));
+      let changed = false;
+      const items = state.items.map((it) => {
+        const now = it.type === 'turn' && it.evidence ? read.get(it.evidence.id) : undefined;
+        if (it.type !== 'turn' || !it.evidence || !now || (now.changed_since === it.evidence.changed_since && JSON.stringify(now.reviews ?? []) === JSON.stringify(it.evidence.reviews ?? []))) return it;
+        changed = true;
+        return { ...it, evidence: { ...it.evidence, changed_since: now.changed_since, reviews: now.reviews } };
+      });
+      return changed ? { ...state, items } : state;
+    }
+
     case 'QueueDropped':
       return { ...state, queued: state.queued.filter((q) => q.queue_id !== event.queue_id) };
 
@@ -474,6 +492,15 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
     case 'ReviewReady': {
       const id = `review-${event.review.session_id}`;
       if (state.items.some((it) => it.id === id)) return state;
+      // On the card of the change it is about; the line below is for a turn not loaded.
+      const { evidence_id } = event.review;
+      const i = lastIndex(state.items, (it) => it.type === 'turn' && !!evidence_id && it.evidence?.id === evidence_id);
+      if (i >= 0) {
+        const turn = state.items[i] as Extract<FeedItem, { type: 'turn' }>;
+        const others = (turn.evidence!.reviews ?? []).filter((r) => r.session_id !== event.review.session_id);
+        const review = messages ? event.review : { ...event.review, changed_since: !!event.review.changed_during };
+        return { ...state, items: replaceAt(state.items, i, { ...turn, evidence: { ...turn.evidence!, reviews: [review, ...others] } }) };
+      }
       return { ...state, items: [...state.items, { type: 'review', id, at, review: event.review }] };
     }
 
@@ -487,6 +514,9 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
       if ((!state.busy && !state.turn_started_at) || state.items.some((it) => it.type === 'turn' && it.at === at)) return state;
       const items = endPause(closePermissions(settle(state.items), () => true, () => 'stopped'), at, 'cancelled');
       const t = state.turn;
+      // From history the record is as old as the turn: whether it holds is not known yet.
+      const evidence = event.evidence && messages ? { ...event.evidence, changed_since: null } : event.evidence;
+      const lines = evidence ? lineTotals(evidence) : t;
       return {
         ...state,
         busy: false,
@@ -505,9 +535,10 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
             cost: event.cost,
             duration_ms: Math.max(0, at - state.turn_started_at),
             tool_calls: t.calls,
-            files: t.files.length,
-            added: t.added,
-            removed: t.removed,
+            files: evidence ? evidence.files_total : t.files.length,
+            added: lines.added,
+            removed: lines.removed,
+            ...(evidence && { evidence }),
           },
         ],
       };

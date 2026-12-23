@@ -38,9 +38,7 @@ async fn next_line<R: AsyncBufReadExt + Unpin>(
 #[derive(Debug)]
 pub enum Incoming {
     /// Completes after earlier notifications have been applied by the consumer.
-    Drain {
-        done: oneshot::Sender<()>,
-    },
+    Drain { done: oneshot::Sender<()> },
     Request {
         id: Value,
         method: String,
@@ -49,6 +47,8 @@ pub enum Incoming {
     Notification {
         method: String,
         params: Value,
+        /// When it came, in milliseconds: it may wait in line before it is looked at.
+        at: u64,
     },
 }
 
@@ -359,7 +359,11 @@ fn route(message: Value, pending: &Pending, incoming: &mpsc::UnboundedSender<Inc
             let _ = incoming.send(Incoming::Request { id, method, params });
         }
         (Some(method), _) => {
-            let _ = incoming.send(Incoming::Notification { method, params });
+            let _ = incoming.send(Incoming::Notification {
+                method,
+                params,
+                at: crate::now_ms(),
+            });
         }
         (None, Some(id)) => {
             let Some(answer) = id.as_u64().and_then(|id| lock(pending).remove(&id)) else {

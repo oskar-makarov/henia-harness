@@ -85,6 +85,13 @@ if (spaceClient) addEventListener('message', (event) => {
   }
 });
 
+/** Listens to one kind of message of the shell. */
+export function onSpaceHost(type: string, listener: (data: Record<string, unknown>) => void): () => void {
+  const receive = (event: MessageEvent) => { if (fromHost(event) && event.data.type === type) listener(event.data); };
+  addEventListener('message', receive);
+  return () => removeEventListener('message', receive);
+}
+
 export function followSpaceTheme(apply: (theme: Theme) => void) {
   if (!spaceClient) return;
   const update = () => { const theme = useSpaceHistory.getState().theme; if (theme) apply(theme); };

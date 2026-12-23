@@ -514,7 +514,12 @@ impl Shared {
         let parent = new.parent.as_ref().map(|p| p.info());
         let (settings, _) = delegate::settings(&self.store, Some(&project_path))?;
         let depth = parent.as_ref().map_or(0, |p| p.depth + 1);
-        if depth > settings.max_depth {
+        // A review is asked for by the user and starts no children: it fits at any depth.
+        let review = new
+            .agent_type
+            .as_ref()
+            .is_some_and(|t| t.name == crate::review::REVIEW_TYPE);
+        if depth > settings.max_depth && !review {
             return Err(format!(
                 "Children may be nested {} levels deep at most. Do this part yourself.",
                 settings.max_depth
@@ -634,6 +639,7 @@ impl Shared {
             title_by_user: false,
             task_id: None,
             open_questions: 0,
+            unseen: None,
             archived_at: None,
             deleted_at: None,
         };
@@ -1522,6 +1528,11 @@ impl App {
             }
             Command::ReviewAction { session_id, action, args } => {
                 let session = self.session(&session_id)?;
+                if action == crate::review::SECOND_OPINION {
+                    let wanted = serde_json::from_value(args).map_err(|e| e.to_string())?;
+                    crate::second_opinion::ask(shared, &session_id, wanted).await?;
+                    return Ok(ResponseData::ReviewCapture { draft: store.review_draft(&session_id)?, capture: None });
+                }
                 if !matches!(action.as_str(), "click" | "key" | "scroll" | "type") {
                     return Err("Review supports click, key, scroll and type.".into());
                 }
@@ -2717,6 +2728,10 @@ impl App {
             | Command::GetAppLogs { .. }
             | Command::GetBoard { .. }
             | Command::ReleaseBoardClaim { .. }) => crate::quality::run(shared, command).await,
+            command @ (Command::GetPullRequest { .. }
+            | Command::PreparePullRequest { .. }
+            | Command::SendPullRequest { .. }
+            | Command::FixPullRequest { .. }) => crate::pull_request::run(shared, command).await,
         }
     }
 

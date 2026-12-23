@@ -24,6 +24,8 @@ import type { PermissionMode } from "./PermissionMode";
 import type { ProjectCard } from "./ProjectCard";
 import type { ProjectKnowledge } from "./ProjectKnowledge";
 import type { ProviderInput } from "./ProviderInput";
+import type { PullRequestFix } from "./PullRequestFix";
+import type { PullRequestSend } from "./PullRequestSend";
 import type { QualitySettings } from "./QualitySettings";
 import type { RemoteSettings } from "./RemoteSettings";
 import type { ReviewComment } from "./ReviewComment";
@@ -87,7 +89,11 @@ delete_others: boolean, } | { "type": "ListAttempts", session_id: string, } | { 
  * `HooksView::file_hash` of the file the user looked at. Trust is refused when the
  * file changed since.
  */
-hash?: string | null, } | { "type": "GetStyles" } | { "type": "SetStyles", settings: StyleSettings, } | { "type": "SetSessionStyle", session_id: string, style: string | null, } | { "type": "GetSubagentQueue" } | { "type": "GetEngineSettings" } | { "type": "SetEngineSettings", settings: EngineSettings, } | { "type": "ListEngineTargets", session_id: string, } | { "type": "ContinueOn", session_id: string, target: RunTarget, } | { "type": "ReturnToEngine", session_id: string, } | { "type": "GetRoles", project_path?: string | null, } | { "type": "SetRoles", project_path?: string | null, roles: Roles, } | { "type": "GetLimitsPanel" } | { "type": "EstimateCost", session_id: string, text: string, } | { "type": "StartCompare", project_path: string, prompt: string, 
+hash?: string | null, } | { "type": "GetStyles" } | { "type": "SetStyles", settings: StyleSettings, } | { "type": "SetSessionStyle", session_id: string, style: string | null, } | { "type": "GetSubagentQueue" } | { "type": "GetEngineSettings" } | { "type": "SetEngineSettings", settings: EngineSettings, } | { "type": "ListEngineTargets", session_id: string, 
+/**
+ * Marks the engines that wrote this evidence and the one that would review it.
+ */
+evidence_id?: string, } | { "type": "ContinueOn", session_id: string, target: RunTarget, } | { "type": "ReturnToEngine", session_id: string, } | { "type": "GetRoles", project_path?: string | null, } | { "type": "SetRoles", project_path?: string | null, roles: Roles, } | { "type": "GetLimitsPanel" } | { "type": "EstimateCost", session_id: string, text: string, } | { "type": "StartCompare", project_path: string, prompt: string, 
 /**
  * 2 to 4.
  */
@@ -95,7 +101,18 @@ targets: Array<RunTarget>, } | { "type": "ListCompares" } | { "type": "PickCompa
 /**
  * 1 to 30.
  */
-max_sources: number, max_cost_usd?: number | null, target?: RunTarget | null, } | { "type": "ListProjectGroups" } | { "type": "CreateProjectGroup", name: string, } | { "type": "RenameProjectGroup", group_id: string, name: string, } | { "type": "ReorderProjectGroups", group_ids: Array<string>, } | { "type": "SetProjectGroupCollapsed", group_id: string, collapsed: boolean, } | { "type": "DeleteProjectGroup", group_id: string, } | { "type": "MoveSessionToGroup", session_id: string, group_id: string | null, } | { "type": "StartAgentSignIn", agent_id: string, } | { "type": "SendAgentSignInCode", agent_id: string, code: string, } | { "type": "CancelAgentSignIn", agent_id: string, } | { "type": "SetSessionRoots", session_id: string, roots: Array<string>, } | { "type": "ReadImage", session_id: string, path: string, } | { "type": "ReadMedia", session_id: string, path: string, offset: number, length: number, } | { "type": "SaveAttachment", session_id: string, name: string, data: string, } | { "type": "ListSecrets" } | { "type": "SaveSecret", secret: SecretInput, } | { "type": "DeleteSecret", id: string, } | { "type": "CancelToolWait", session_id: string, wait_id: string, } | { "type": "ListMergeQueue", session_id?: string | null, } | { "type": "QueueMerge", workspace_id: string, target?: string | null, } | { "type": "RetryMerge", item_id: string, } | { "type": "RemoveMerge", item_id: string, } | { "type": "ResolveMerge", item_id: string, resolver: MergeResolver, } | { "type": "SetAutoMerge", session_id: string, enabled: boolean, } | { "type": "GetBudget", session_id: string, } | { "type": "GetBudgetPolicy", session_id?: string | null, } | { "type": "SetBudgetPolicy", session_id?: string | null, policy: BudgetPolicy | null, } | { "type": "PreviewDeleteSession", session_id: string, } | { "type": "DeleteSession", session_id: string, force: boolean, } | { "type": "UndoDeleteSession", session_id: string, } | { "type": "ArchiveSession", session_id: string, } | { "type": "UnarchiveSession", session_id: string, } | { "type": "GetHardware" } | { "type": "ListSerialPorts" } | { "type": "OpenSerial", port: string, baud: number, } | { "type": "CloseSerial", port: string, } | { "type": "WriteSerial", port: string, text: string, ending: LineEnding, hex: boolean, } | { "type": "SerialHistory", port: string, } | { "type": "StopAllHardware" } | { "type": "GetQuality", project_path: string, } | { "type": "SaveQuality", project_path: string, settings: QualitySettings, } | { "type": "TrustVerifyFile", project_path: string, trusted: boolean, 
+max_sources: number, max_cost_usd?: number | null, target?: RunTarget | null, } | { "type": "ListProjectGroups" } | { "type": "CreateProjectGroup", name: string, } | { "type": "RenameProjectGroup", group_id: string, name: string, } | { "type": "ReorderProjectGroups", group_ids: Array<string>, } | { "type": "SetProjectGroupCollapsed", group_id: string, collapsed: boolean, } | { "type": "DeleteProjectGroup", group_id: string, } | { "type": "MoveSessionToGroup", session_id: string, group_id: string | null, } | { "type": "StartAgentSignIn", agent_id: string, } | { "type": "SendAgentSignInCode", agent_id: string, code: string, } | { "type": "CancelAgentSignIn", agent_id: string, } | { "type": "SetSessionRoots", session_id: string, roots: Array<string>, } | { "type": "ReadImage", session_id: string, path: string, } | { "type": "ReadMedia", session_id: string, path: string, offset: number, length: number, } | { "type": "SaveAttachment", session_id: string, name: string, data: string, } | { "type": "ListSecrets" } | { "type": "SaveSecret", secret: SecretInput, } | { "type": "DeleteSecret", id: string, } | { "type": "CancelToolWait", session_id: string, wait_id: string, } | { "type": "ListMergeQueue", session_id?: string | null, } | { "type": "QueueMerge", workspace_id: string, target?: string | null, } | { "type": "RetryMerge", item_id: string, } | { "type": "RemoveMerge", item_id: string, } | { "type": "ResolveMerge", item_id: string, resolver: MergeResolver, } | { "type": "SetAutoMerge", session_id: string, enabled: boolean, } | { "type": "GetBudget", session_id: string, } | { "type": "GetBudgetPolicy", session_id?: string | null, } | { "type": "SetBudgetPolicy", session_id?: string | null, policy: BudgetPolicy | null, } | { "type": "PreviewDeleteSession", session_id: string, } | { "type": "DeleteSession", session_id: string, force: boolean, } | { "type": "UndoDeleteSession", session_id: string, } | { "type": "ArchiveSession", session_id: string, } | { "type": "UnarchiveSession", session_id: string, } | { "type": "GetHardware" } | { "type": "ListSerialPorts" } | { "type": "OpenSerial", port: string, baud: number, } | { "type": "CloseSerial", port: string, } | { "type": "WriteSerial", port: string, text: string, ending: LineEnding, hex: boolean, } | { "type": "SerialHistory", port: string, } | { "type": "StopAllHardware" } | { "type": "GetQuality", project_path: string, 
+/**
+ * Also the evidence of this session's latest turns, checked against the files as
+ * they are now. The project is then the session's, and the answer has its evidence
+ * and settings only.
+ */
+session_id?: string, 
+/**
+ * With `session_id`: the user looked at the result of the turn that ended then
+ * (`SessionInfo::unseen`). The answer has no evidence.
+ */
+seen?: number, } | { "type": "SaveQuality", project_path: string, settings: QualitySettings, } | { "type": "TrustVerifyFile", project_path: string, trusted: boolean, 
 /**
  * `QualityView::file_hash` of the file the user looked at.
  */
@@ -103,4 +120,8 @@ hash?: string | null, } | { "type": "AcceptVisual", project_path: string, run_id
 /**
  * Screen keys; empty accepts every changed or new screen of the run.
  */
-keys: Array<string>, } | { "type": "GetAppLogs", session_id: string, mark_seen: boolean, } | { "type": "GetBoard", project_path: string, } | { "type": "ReleaseBoardClaim", project_path: string, claim_id: string, };
+keys: Array<string>, } | { "type": "GetAppLogs", session_id: string, mark_seen: boolean, } | { "type": "GetBoard", project_path: string, } | { "type": "ReleaseBoardClaim", project_path: string, claim_id: string, } | { "type": "GetPullRequest", session_id: string, 
+/**
+ * The user asked to look now.
+ */
+now: boolean, } | { "type": "PreparePullRequest", session_id: string, } | { "type": "SendPullRequest", session_id: string, send: PullRequestSend, } | { "type": "FixPullRequest", session_id: string, what: PullRequestFix, };

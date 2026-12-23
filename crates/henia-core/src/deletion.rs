@@ -254,6 +254,7 @@ pub(crate) fn purge(shared: &Arc<Shared>, id: &str, stamp: Option<u64>, force: b
     }
     let _ = crate::attempts::forget_sessions(store, &ids);
     let _ = crate::merge_queue::forget_sessions(store, &ids);
+    let _ = crate::pull_request::forget_sessions(store, &ids);
     {
         let _guard = lock(&shared.schedules_lock);
         if let Ok((removed, changed)) = crate::schedule::forget_sessions(store, &ids) {

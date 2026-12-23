@@ -9,4 +9,12 @@ limited_until: number | null,
 /**
  * The engine the session runs on now.
  */
-current: boolean, };
+current: boolean, 
+/**
+ * Worked on the change of the evidence that was asked about.
+ */
+author?: boolean, 
+/**
+ * Reviews that change unless the user picks another.
+ */
+reviewer?: boolean, };

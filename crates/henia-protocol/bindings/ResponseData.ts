@@ -51,6 +51,9 @@ import type { ProjectGroup } from "./ProjectGroup";
 import type { ProjectPromise } from "./ProjectPromise";
 import type { ProviderInfo } from "./ProviderInfo";
 import type { ProviderPreset } from "./ProviderPreset";
+import type { PullRequestDraft } from "./PullRequestDraft";
+import type { PullRequestTexts } from "./PullRequestTexts";
+import type { PullRequestView } from "./PullRequestView";
 import type { QualityView } from "./QualityView";
 import type { RawRequest } from "./RawRequest";
 import type { RemotePairing } from "./RemotePairing";
@@ -81,6 +84,7 @@ import type { SupportDiagnosticsPreview } from "./SupportDiagnosticsPreview";
 import type { SupportOutcome } from "./SupportOutcome";
 import type { SystemLoad } from "./SystemLoad";
 import type { SystemPromptView } from "./SystemPromptView";
+import type { TaskEvidence } from "./TaskEvidence";
 import type { TelemetrySent } from "./TelemetrySent";
 import type { TelemetryStatus } from "./TelemetryStatus";
 import type { ToolCallModeRule } from "./ToolCallModeRule";
@@ -144,4 +148,4 @@ auto: boolean, } | { "type": "MergeItem", item: MergeItem, } | { "type": "MergeF
 /**
  * The session has rules of its own.
  */
-own: boolean, } | { "type": "DeletePreview", preview: DeletePreview, } | { "type": "SessionDeleted", undo_until: number, } | { "type": "Hardware", hardware: HardwareStatus, } | { "type": "SerialPorts", ports: Array<SerialPortInfo>, } | { "type": "SerialLines", port: string, lines: Array<SerialLine>, } | { "type": "Quality", quality: QualityView, } | { "type": "VisualAccepted", keys: Array<string>, } | { "type": "AppLogs", entries: Array<AppLogEntry>, url: string | null, } | { "type": "Board", board: BoardView, };
+own: boolean, } | { "type": "DeletePreview", preview: DeletePreview, } | { "type": "SessionDeleted", undo_until: number, } | { "type": "Hardware", hardware: HardwareStatus, } | { "type": "SerialPorts", ports: Array<SerialPortInfo>, } | { "type": "SerialLines", port: string, lines: Array<SerialLine>, } | { "type": "Quality", quality: QualityView, evidence?: Array<TaskEvidence>, } | { "type": "VisualAccepted", keys: Array<string>, } | { "type": "AppLogs", entries: Array<AppLogEntry>, url: string | null, } | { "type": "Board", board: BoardView, } | { "type": "PullRequest", view: PullRequestView, } | { "type": "PullRequestDraft", draft: PullRequestDraft, } | { "type": "PullRequestSent", view?: PullRequestView | null, cleaned?: PullRequestTexts | null, };

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use henia_protocol::{BoardPostKind, Command, ResponseData};
+use henia_protocol::{BoardPostKind, Command, QualityView, ResponseData};
 
 use crate::app::Shared;
 use crate::{board, gate, visual};
@@ -11,9 +11,49 @@ use crate::{board, gate, visual};
 pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<ResponseData, String> {
     let store = &shared.store;
     match command {
-        Command::GetQuality { project_path } => Ok(ResponseData::Quality {
+        Command::GetQuality {
+            project_path,
+            session_id: None,
+            ..
+        } => Ok(ResponseData::Quality {
             quality: gate::view(store, &shared.data_dir, &project_path),
+            evidence: None,
         }),
+        Command::GetQuality {
+            session_id: Some(session_id),
+            seen,
+            ..
+        } => {
+            let session = shared.session(&session_id)?;
+            let project_path = session.info().project_path;
+            let evidence = if let Some(at) = seen {
+                session.result_seen(at);
+                None
+            } else {
+                let owner = shared.clone();
+                let (project, id) = (project_path.clone(), session_id);
+                let found = tokio::task::spawn_blocking(move || {
+                    crate::evidence::live(&owner.store, &id, &project)
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+                Some(found)
+            };
+            // Phones may ask this, also through a workspace: the project's folder and
+            // commands are not part of the answer.
+            Ok(ResponseData::Quality {
+                quality: QualityView {
+                    settings: gate::settings(store, &project_path),
+                    commands: Vec::new(),
+                    file_path: String::new(),
+                    file_hash: None,
+                    file_error: None,
+                    trusted: false,
+                    baselines: 0,
+                },
+                evidence,
+            })
+        }
         Command::SaveQuality {
             project_path,
             settings,
@@ -21,6 +61,7 @@ pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             gate::save(store, &project_path, &settings)?;
             Ok(ResponseData::Quality {
                 quality: gate::view(store, &shared.data_dir, &project_path),
+                evidence: None,
             })
         }
         Command::TrustVerifyFile {
@@ -31,6 +72,7 @@ pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             gate::trust(store, &project_path, trusted, hash.as_deref())?;
             Ok(ResponseData::Quality {
                 quality: gate::view(store, &shared.data_dir, &project_path),
+                evidence: None,
             })
         }
         Command::AcceptVisual {

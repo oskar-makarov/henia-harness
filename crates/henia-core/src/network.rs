@@ -182,6 +182,15 @@ pub fn phone_session_may(command: &Command) -> bool {
         | Command::ListSerialPorts
         | Command::SerialHistory { .. }
         | Command::StopAllHardware => true,
+        // The evidence of a session a phone may read, against the files as they are now.
+        // The answer then has nothing of the project's commands and folder.
+        Command::GetQuality { session_id, .. } => session_id.is_some(),
+        // How the session's pull request stands. Opening one, pushing and passing on what
+        // reviewers wrote stay with the user at the computer.
+        Command::GetPullRequest { .. } => true,
+        // Another engine reads the change of a turn. The other review actions click and
+        // type in the app on the computer.
+        Command::ReviewAction { action, .. } => action == crate::review::SECOND_OPINION,
         // "Always" writes a rule and a changed command rewrites what runs: both stay with
         // the user at the computer.
         Command::ResolvePermission { decision, .. } => matches!(
@@ -257,6 +266,10 @@ pub fn phone_error(text: &str) -> String {
     ADDRESS.replace_all(text, "[address]").into_owned()
 }
 
+fn phone_review(review: &mut henia_protocol::Review) {
+    review.error = review.error.as_deref().map(phone_error);
+}
+
 fn phone_session(mut info: henia_protocol::SessionInfo) -> henia_protocol::SessionInfo {
     info.last_error = info.last_error.as_deref().map(phone_error);
     if let Some(wait) = info.limit_wait.as_mut() {
@@ -275,6 +288,10 @@ pub fn phone_event(event: henia_protocol::Event) -> henia_protocol::Event {
         Event::SessionUpdated { session } => Event::SessionUpdated {
             session: phone_session(session),
         },
+        Event::ReviewReady { mut review } => {
+            phone_review(&mut review);
+            Event::ReviewReady { review }
+        }
         other => other,
     }
 }
@@ -287,6 +304,15 @@ pub fn phone_view(data: henia_protocol::ResponseData) -> henia_protocol::Respons
             henia_protocol::ResponseData::Sessions {
                 sessions: sessions.into_iter().map(phone_session).collect(),
             }
+        }
+        henia_protocol::ResponseData::Quality {
+            quality,
+            mut evidence,
+        } => {
+            for review in evidence.iter_mut().flatten().flat_map(|e| &mut e.reviews) {
+                phone_review(review);
+            }
+            henia_protocol::ResponseData::Quality { quality, evidence }
         }
         henia_protocol::ResponseData::Session { mut session } => {
             session.info = phone_session(session.info);
@@ -558,6 +584,45 @@ mod tests {
                 light: "standard".into(),
             },
         }));
+        // The evidence of a session, never the quality settings of a folder it names.
+        let quality = |session_id: Option<&str>| Command::GetQuality {
+            seen: None,
+            project_path: "/p".into(),
+            session_id: session_id.map(str::to_string),
+        };
+        assert!(network_may(&quality(Some("s"))));
+        assert!(!network_may(&quality(None)));
+        // A phone sees how a pull request stands and does nothing with it, in a workspace too.
+        let look = Command::GetPullRequest {
+            session_id: "s".into(),
+            now: false,
+        };
+        assert!(network_may(&look) && network_may(&wrap(look)));
+        for command in [
+            Command::PreparePullRequest {
+                session_id: "s".into(),
+            },
+            Command::SendPullRequest {
+                session_id: "s".into(),
+                send: henia_protocol::PullRequestSend {
+                    repo: "acme/shop".into(),
+                    from: "acme/shop".into(),
+                    base: "main".into(),
+                    head: "a1b2".into(),
+                    branch: "fix".into(),
+                    files: Vec::new(),
+                    texts: Default::default(),
+                    open: true,
+                    draft: true,
+                },
+            },
+            Command::FixPullRequest {
+                session_id: "s".into(),
+                what: henia_protocol::PullRequestFix::Ci,
+            },
+        ] {
+            assert!(!network_may(&command) && !network_may(&wrap(command)));
+        }
         assert!(network_may(&Command::ListSpaces));
         assert!(network_may(&Command::OpenSpaceRuntime {
             space_id: "office".into(),
@@ -754,7 +819,8 @@ mod tests {
             value: id()
         }));
         assert!(network_may(&Command::ListEngineTargets {
-            session_id: id()
+            session_id: id(),
+            evidence_id: None
         }));
         assert!(!network_may(&Command::SetModelsEnabled {
             provider_id: id(),
@@ -788,6 +854,14 @@ mod tests {
             action: "click".into(),
             args: serde_json::Value::Null,
         }));
+        for (action, may) in [("type", false), ("key", false), ("second_opinion", true)] {
+            let command = Command::ReviewAction {
+                session_id: id(),
+                action: action.into(),
+                args: serde_json::Value::Null,
+            };
+            assert_eq!(network_may(&command), may, "{action}");
+        }
         for command in [
             Command::GetTelemetry,
             Command::GetTelemetrySent,

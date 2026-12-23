@@ -79,6 +79,17 @@ impl Store {
             .map_err(err)?;
         conn.execute_batch(crate::promises::SCHEMA).map_err(err)?;
         conn.execute_batch(crate::targets::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::evidence::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::second_opinion::SCHEMA)
+            .map_err(err)?;
+        // A session an older Henia deleted leaves its evidence behind.
+        for table in ["evidence", "reviews"] {
+            conn.execute(
+                &format!("DELETE FROM {table} WHERE session_id NOT IN (SELECT id FROM sessions)"),
+                [],
+            )
+            .map_err(err)?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             purged: Mutex::default(),
@@ -113,7 +124,7 @@ impl Store {
         Ok(())
     }
 
-    fn is_purged(&self, session_id: &str) -> bool {
+    pub(crate) fn is_purged(&self, session_id: &str) -> bool {
         lock(&self.purged).contains(session_id)
     }
 
@@ -305,6 +316,8 @@ impl Store {
             "forks",
             "checkpoints",
             "owner_questions",
+            "evidence",
+            "reviews",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session_id = ?1"),

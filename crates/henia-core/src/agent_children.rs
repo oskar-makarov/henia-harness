@@ -53,6 +53,10 @@ impl Session {
         let Some(parent_id) = info.parent_id else {
             return Ok(None);
         };
+        // A review that failed says so on the card: it is no work for the author.
+        if info.agent_type.as_deref() == Some(crate::review::REVIEW_TYPE) {
+            return Ok(None);
+        }
         let parent = self.shared.session(&parent_id)?;
         if parent.info().deleted_at.is_some() || parent.info().archived_at.is_some() {
             return Ok(None);

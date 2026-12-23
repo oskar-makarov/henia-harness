@@ -1,4 +1,6 @@
 import { useSpacePanel, SPACE_PANEL_EVENT } from '../state/spacePanel';
+import { SPACE_SESSION_EVENT, useAttention } from '../state/attention';
+import { spaceItems } from '../lib/attention';
 import { useEffect, useRef, useState } from 'react';
 import type { Space } from '@protocol/Space';
 import { transport, remoteClient } from '../transport';
@@ -224,6 +226,12 @@ export function SpaceRuntime({ space }: { space: Space }) {
         useSpacePanel.setState((s) => ({ open: { ...s.open, [space.id]: data.open } }));
         return;
       }
+      // What waits for the user in this space: listed in the queue of the shell.
+      if (data.type === 'attention') {
+        const items = spaceItems(data.items);
+        useAttention.setState((s) => ({ spaces: { ...s.spaces, [space.id]: items } }));
+        return;
+      }
       if (data.type === 'project') {
         const project = currentSpace.current.projects.find((p) => p.path === data.path);
         if (project) useSpaces.setState({ projectId: project.id });
@@ -342,12 +350,20 @@ export function SpaceRuntime({ space }: { space: Space }) {
       if (detail?.id === space.id) post({ type: 'panel', open: detail.open === true });
     };
     addEventListener(SPACE_PANEL_EVENT, askPanel);
+    const askSession = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; sessionId: string }>).detail;
+      if (detail?.id !== space.id) return;
+      frame.current?.contentWindow?.focus();
+      post({ type: 'session', session_id: detail.sessionId });
+    };
+    addEventListener(SPACE_SESSION_EVENT, askSession);
     return () => {
       live = false; clearInterval(timer); updates(); appearance.forEach((stop) => stop());
       removeEventListener('offline', noNetwork);
       document.removeEventListener('visibilitychange', visible);
       clearWaiting(); clearDeadline();
-      removeEventListener('message', receive); removeEventListener(SPACE_PANEL_EVENT, askPanel); unsubscribe(); hostState();
+      removeEventListener('message', receive); removeEventListener(SPACE_PANEL_EVENT, askPanel); removeEventListener(SPACE_SESSION_EVENT, askSession); unsubscribe();
+      useAttention.setState((s) => { const spaces = { ...s.spaces }; delete spaces[space.id]; return { spaces }; }); hostState();
       if (connection) void transport.request({ type: 'CloseSpaceRuntime', space_id: space.id, connection_id: connection }).catch(() => {});
     };
   }, [space.id, channel]);

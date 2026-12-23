@@ -13,6 +13,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+use crate::github::{self, Call, Fault};
 use crate::lock;
 
 pub const NAME: &str = "wait_for";
@@ -274,44 +275,21 @@ async fn pump(mut reader: Box<dyn AsyncRead + Unpin + Send>, job: Arc<Job>) {
 
 // ---- GitHub through `gh` ----
 
-type GhRunner = Box<dyn Fn(&[String]) -> Result<Value, String> + Send + Sync>;
-
-fn gh_fake() -> &'static Mutex<Option<GhRunner>> {
-    static FAKE: OnceLock<Mutex<Option<GhRunner>>> = OnceLock::new();
-    FAKE.get_or_init(Default::default)
-}
-
-/// Tests answer for `gh` instead of the real program.
-pub fn set_gh_for_tests(runner: Option<GhRunner>) {
-    *lock(gh_fake()) = runner;
-}
-
 async fn gh_json(args: Vec<String>, root: &Path) -> Result<Value, String> {
-    if let Some(fake) = lock(gh_fake()).as_ref() {
-        return fake(&args);
-    }
-    let mut command = Command::new("gh");
-    crate::process::hide_window(&mut command);
-    let output = command
-        .args(&args)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                "gh (the GitHub CLI) is not installed, so GitHub runs cannot be waited for."
-                    .to_string()
-            }
-            _ => format!("Cannot run gh: {e}"),
-        })?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    let call = Call {
+        args,
+        in_project: true,
+        ..Default::default()
+    };
+    let reply = github::run(root, call).await.map_err(|fault| match fault {
+        Fault::Missing => {
+            "gh (the GitHub CLI) is not installed, so GitHub runs cannot be waited for.".to_string()
+        }
+        Fault::TimedOut => "gh did not answer in time.".into(),
+        Fault::Failed(error) => error,
+    })?;
     // `gh pr checks` exits with 8 while checks are pending, and still prints them.
-    serde_json::from_str(&text).map_err(|_| {
-        let error = String::from_utf8_lossy(&output.stderr);
-        format!("gh failed: {}", error.trim())
-    })
+    serde_json::from_str(&reply.out).map_err(|_| format!("gh failed: {}", reply.err.trim()))
 }
 
 // ---- Conditions ----
@@ -1195,21 +1173,20 @@ mod tests {
 
     #[tokio::test]
     async fn github_runs_and_checks_through_gh() {
-        let calls = Arc::new(Mutex::new(0u32));
-        let counter = calls.clone();
-        set_gh_for_tests(Some(Box::new(move |args: &[String]| {
-            let mut n = lock(&counter);
-            *n += 1;
-            if args[0] == "run" {
-                return Ok(
-                    json!({ "status": "completed", "conclusion": "success", "url": "https://github.com/o/r/actions/runs/7" }),
-                );
-            }
-            Ok(json!([
-                { "name": "build", "bucket": "pass" },
-                { "name": "lint", "bucket": "fail" }
-            ]))
-        })));
+        github::set_gh_for_tests(&std::env::temp_dir(), |call| {
+            let answer = if call.args[0] == "run" {
+                json!({ "status": "completed", "conclusion": "success", "url": "https://github.com/o/r/actions/runs/7" })
+            } else {
+                json!([
+                    { "name": "build", "bucket": "pass" },
+                    { "name": "lint", "bucket": "fail" }
+                ])
+            };
+            Ok(github::Reply {
+                out: answer.to_string(),
+                ..Default::default()
+            })
+        });
         let run_done = WaitCondition::GithubRun {
             run_id: "7".into(),
             repo: Some("o/r".into()),
@@ -1225,7 +1202,6 @@ mod tests {
             outcome.summary.contains("1 passed, 1 failed") && outcome.summary.contains("lint"),
             "{outcome:?}"
         );
-        set_gh_for_tests(None);
     }
 
     #[test]

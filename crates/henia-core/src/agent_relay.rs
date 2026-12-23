@@ -615,24 +615,6 @@ impl Session {
         cheap
     }
 
-    /// The last turn called a tool that changes files: Henia's own edit tools, or an
-    /// agent's tool whose name says it edits or writes.
-    pub(crate) fn last_turn_edited(&self) -> bool {
-        let data = lock(&self.data);
-        let start = data
-            .messages
-            .iter()
-            .rposition(|m| m.role == Role::User)
-            .unwrap_or(0);
-        data.messages[start..]
-            .iter()
-            .flat_map(|m| &m.tool_calls)
-            .any(|c| {
-                let name = c.name.to_ascii_lowercase();
-                ["edit", "write", "patch"].iter().any(|w| name.contains(w))
-            })
-    }
-
     /// Sends an event of this session to the clients and its history.
     pub(crate) fn publish(&self, event: Event) {
         self.emit(event);

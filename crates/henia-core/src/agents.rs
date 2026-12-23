@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::process::Command;
 
+/// The version of the Agent Client Protocol Henia speaks.
+pub(crate) const ACP_VERSION: u64 = 1;
+
 pub const REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
@@ -866,6 +869,12 @@ impl Agents {
             None => format!("v-{latest}"),
         };
         let next = root.join(&folder);
+        // A version this Henia cannot talk to is not downloaded again; a newer Henia tries it anew.
+        let refused = root.join("refused");
+        let refusal = format!("{folder} {}", env!("CARGO_PKG_VERSION"));
+        if fs::read_to_string(&refused).is_ok_and(|text| text == refusal) {
+            return Ok(());
+        }
         let _ = fs::remove_dir_all(&next);
         fs::create_dir_all(&next).map_err(|e| format!("Cannot create {}: {e}", next.display()))?;
         if let Some((name, version)) = &engine {
@@ -878,13 +887,23 @@ impl Agents {
         let Some(script) = package_bin(&next, &package) else {
             return Err("The new version has no program to run.".into());
         };
-        // A version that does not even greet is left aside and the old one stays.
+        // A version that does not greet, or speaks another protocol, is left aside and the old one stays.
         let node = self.search.find("node").ok_or("Node.js was not found.")?;
-        if !answers(&node, &script, &current.args, &next).await {
-            let _ = fs::remove_dir_all(&next);
-            return Err(format!(
-                "Version {latest} did not start; the old one stays."
-            ));
+        match greeting(&node, &script, &current.args, &next).await {
+            Some(ACP_VERSION) => {}
+            Some(version) => {
+                let _ = fs::remove_dir_all(&next);
+                let _ = fs::write(&refused, refusal);
+                return Err(format!(
+                    "Version {latest} speaks ACP version {version}, Henia speaks {ACP_VERSION}; the old one stays."
+                ));
+            }
+            None => {
+                let _ = fs::remove_dir_all(&next);
+                return Err(format!(
+                    "Version {latest} did not start; the old one stays."
+                ));
+            }
         }
         let record = Installed {
             package,
@@ -1026,8 +1045,8 @@ async fn view(npm: &Path, what: &[&str]) -> Result<String, String> {
         .ok_or_else(|| "npm did not name a version.".into())
 }
 
-/// Whether an ACP program answers `initialize`.
-async fn answers(node: &Path, script: &Path, args: &[String], cwd: &Path) -> bool {
+/// The protocol version an ACP program answers `initialize` with; `None` when it does not answer.
+async fn greeting(node: &Path, script: &Path, args: &[String], cwd: &Path) -> Option<u64> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut command = Command::new(node);
     crate::process::hide_window(&mut command);
@@ -1039,31 +1058,29 @@ async fn answers(node: &Path, script: &Path, args: &[String], cwd: &Path) -> boo
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let Ok(mut child) = command.spawn() else {
-        return false;
-    };
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return false;
-    };
-    let hello = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","#,
-        r#""params":{"protocolVersion":1,"clientCapabilities":{}}}"#,
-        "\n"
+    let mut child = command.spawn().ok()?;
+    let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
+    let hello = format!(
+        "{}\n",
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": ACP_VERSION, "clientCapabilities": {} }
+        })
     );
-    let greeting = async {
+    let answer = async {
         stdin.write_all(hello.as_bytes()).await.ok()?;
         let mut lines = BufReader::new(stdout).lines();
         while let Some(line) = lines.next_line().await.ok()? {
             let message: Value = serde_json::from_str(&line).unwrap_or_default();
             if message["id"] == 1 {
-                return message.get("result").map(|_| ());
+                return message["result"]["protocolVersion"].as_u64();
             }
         }
         None
     };
-    let answered = tokio::time::timeout(Duration::from_secs(60), greeting).await;
+    let answered = tokio::time::timeout(Duration::from_secs(60), answer).await;
     let _ = child.kill().await;
-    matches!(answered, Ok(Some(())))
+    answered.ok().flatten()
 }
 
 /// Runs an update command without a window or input. Returns its output.
@@ -1247,6 +1264,31 @@ mod tests {
             package_bin(prefix.path(), "tool@1.0.0"),
             Some(dir.join("cli.js"))
         );
+    }
+
+    /// An update runs only when it speaks the protocol Henia speaks.
+    #[tokio::test]
+    async fn an_agent_program_names_its_protocol_version() {
+        let Some(node) = SearchPath::system().find("node") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("agent.js");
+        for (result, expected) in [
+            (r#""result":{"protocolVersion":1}"#, Some(1)),
+            (r#""result":{"protocolVersion":2}"#, Some(2)),
+            (r#""result":{}"#, None),
+            (r#""error":{"code":-32602,"message":"unsupported"}"#, None),
+        ] {
+            fs::write(
+                &script,
+                format!("process.stdin.once('data',()=>console.log('{{\"jsonrpc\":\"2.0\",\"id\":1,{result}}}'))"),
+            )
+            .unwrap();
+            assert_eq!(greeting(&node, &script, &[], dir.path()).await, expected);
+        }
+        fs::write(&script, "process.exit(1)").unwrap();
+        assert_eq!(greeting(&node, &script, &[], dir.path()).await, None);
     }
 
     /// A fake CLI that prints a version.

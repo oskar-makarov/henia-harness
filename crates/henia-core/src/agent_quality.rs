@@ -14,6 +14,7 @@ use henia_provider::ToolDef;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::evidence_side::Ended;
 use super::{lock, new_id, Session};
 use crate::{app_logs, board, gate, hooks, visual};
 
@@ -474,6 +475,7 @@ impl Session {
                     if cancel.is_cancelled() {
                         return None;
                     }
+                    self.evidence_refused(&planned.command.command, &planned.cwd);
                     checks.push(GateCheck {
                         kind: GateCheckKind::Command,
                         name: planned.command.command,
@@ -497,10 +499,24 @@ impl Session {
                     env: vec![("CI".into(), "1".into())],
                     ..Default::default()
                 };
+                let watch = self.evidence_watch(
+                    &planned.command.command,
+                    &planned.cwd,
+                    henia_protocol::EvidenceSource::Gate,
+                    cfg!(windows),
+                );
                 let outcome =
                     hooks::run(&hook, HookEvent::TurnEnd, &planned.cwd, &ctx, cancel).await;
                 if cancel.is_cancelled() {
                     return None;
+                }
+                if let Some(watch) = watch {
+                    let ended = match outcome.exit_code {
+                        _ if outcome.timed_out => Ended::TimedOut,
+                        Some(code) => Ended::Code(code),
+                        None => Ended::Unknown,
+                    };
+                    self.evidence_ran(watch, ended);
                 }
                 let output = self.scrub_text(&outcome.output);
                 let (summary, why) = if outcome.ok {

@@ -16,6 +16,8 @@ import { groupRows } from '../lib/groups';
 import { DeleteGroupDialog, GroupSection, NewGroupEntry, NewGroupField, RowMenu, useRowDrag } from './Groups';
 import { UpdateEntry } from './Updates';
 import { ArchiveEntry } from './Removal';
+import { AttentionEntry } from './Attention';
+import { asks, attention } from '../lib/attention';
 import { sessionProject } from '../lib/sessionProject';
 import { spaceClient, useSpaceHistory } from '../lib/spaceClient';
 import { loadWorkspace, saveWorkspace } from '../lib/workspace';
@@ -210,7 +212,7 @@ export function Sidebar() {
   const matches = inProject.filter((s) => s.title.toLowerCase().includes(q));
   const list = matches.filter((s) => !s.parent_id || !matches.some((p) => p.id === s.parent_id));
   const childrenOf = (id: string) => matches.filter((s) => s.parent_id === id);
-  const asking = new Set(summaries.filter((s) => s.kind === 'subagent' && s.state === 'waiting_for_user').map((s) => s.parent_id));
+  const asking = new Set(attention(summaries).filter((i) => asks(i) && i.asker !== i.sessionId).map((i) => i.sessionId));
   const settings = view === 'providers' || view === 'prompt' || view === 'general' || view === 'appearance';
   const groups = useGroups((s) => s.groups);
   const creating = useGroups((s) => s.creating);
@@ -341,6 +343,9 @@ export function Sidebar() {
           setRowMenu({ id: row.dataset.sid!, x: e.clientX, y: e.clientY });
         }}
       >
+        {/* What waits comes first: everywhere on the row, in this project below it. */}
+        {!q && <AttentionEntry />}
+        {!q && ungrouped.some(needsYou) && <div role="group" aria-label={t('sessions.group.needs')}>{ungrouped.filter(needsYou).map((s) => rowsOf(s))}</div>}
         {(sections.length > 0 || creating) && (
           <div className="pgrps">
             {sections.map(({ group, rows }, i) => (
@@ -354,7 +359,7 @@ export function Sidebar() {
         {!q && <NewGroupEntry />}
         <div className={cx('pgrp-rest', drag?.over === '' && 'is-over')} data-drop="">
           {GROUPS.map((g) => {
-            const rows = ungrouped.filter((s) => groupOf(s, asking.has(s.id)) === g.id);
+            const rows = g.id === 'needs' && !q ? [] : ungrouped.filter((s) => groupOf(s, asking.has(s.id)) === g.id);
             if (!rows.length) return null;
             return (
               <div key={g.id} role="group" aria-label={t(g.label)}>

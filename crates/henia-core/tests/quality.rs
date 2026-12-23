@@ -175,10 +175,12 @@ impl Bench {
 
     /// Trusts `.henia/verify.json` as it is now.
     async fn trust_verify(&self) {
-        let ResponseData::Quality { quality } = ok(
+        let ResponseData::Quality { quality, .. } = ok(
             &self.app,
             Command::GetQuality {
+                seen: None,
                 project_path: self.path(),
+                session_id: None,
             },
         )
         .await
@@ -345,10 +347,12 @@ async fn the_gate_gives_up_at_its_attempt_limit_and_can_be_off() {
         json!({ "commands": [{ "command": "exit 1" }] }).to_string(),
     )
     .unwrap();
-    let ResponseData::Quality { quality } = ok(
+    let ResponseData::Quality { quality, .. } = ok(
         &b.app,
         Command::GetQuality {
+            seen: None,
             project_path: b.path(),
+            session_id: None,
         },
     )
     .await

@@ -1,0 +1,48 @@
+/* ---------- The pull request of a session ---------- */
+.pr-chip{cursor:pointer;font:inherit;background:transparent}
+.pr-chip:hover{background:var(--color-hover)}
+.pr-chip:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+.pr-chip.bad{border-color:var(--color-danger-border);color:var(--color-danger-text)}
+.pr-chip.warn{border-color:var(--color-warning-border);color:var(--color-warning)}
+.pr-chip.ok{border-color:var(--color-success-border);color:var(--color-success-text)}
+/* Where the words do not fit, a mark says it, not the colour alone. */
+.pr-mark{display:none}
+@container (max-width: 600px){.main-h .pr-word{display:none}.main-h .pr-mark{display:block}}
+/* On a phone the other chips leave the header; this one stays. */
+.remote .main-h>.chip.pr-chip{display:inline-flex}
+.remote .pr-chip,.remote .pr .btn{min-height:var(--size-touch)}
+.modal.pr{max-width:min(100%,640px)}
+.modal.pr-new{max-width:min(100%,var(--size-panel-wide))}
+.modal.pr :is(p,h5,ul){margin:0;padding:0}
+.modal.pr ul{list-style:none}
+.modal.pr .alert{margin:0}
+.pr-stack{display:flex;flex-direction:column;gap:var(--space-4);min-width:0;font-size:var(--text-sm);line-height:var(--leading-snug)}
+.pr-top{display:flex;flex-direction:column;gap:var(--space-2)}
+.pr-name{font-size:var(--text-md);color:var(--color-text-primary);overflow-wrap:anywhere}
+.pr-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);min-width:0;font-size:var(--text-xs);overflow-wrap:anywhere}
+.pr-way{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--space-1)}
+.pr-sec{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.pr-h{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);min-height:var(--size-control-sm)}
+.pr-h h5{font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--color-text-primary)}
+.pr-h>.grow{flex:1 1 120px;min-width:0;font-size:var(--text-xs)}
+.pr-row{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-control-sm);color:var(--color-text-primary);overflow-wrap:anywhere}
+.pr-row>.grow{min-width:0}
+.pr-remark{align-items:flex-start;padding-block:var(--space-1)}
+.pr-remark>.i{margin-top:var(--space-0-5)}
+.pr-who{display:flex;flex-wrap:wrap;gap:0 var(--space-2);font-size:var(--text-xs)}
+.pr-who .mono{color:var(--color-text-secondary)}
+.pr-said{text-align:-webkit-match-parent;text-align:match-parent;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:var(--color-text-secondary);white-space:pre-line}
+.pr-note{font-size:var(--text-xs);color:var(--color-text-secondary)}
+.pr-err{white-space:pre-wrap;overflow-wrap:anywhere}
+.pr-foot{display:flex;align-items:center;gap:var(--space-2);margin-inline-start:calc(-1 * var(--space-2))}
+.pr-cmd{display:inline-flex;align-items:center;gap:var(--space-2);margin-top:var(--space-2);padding-inline:var(--space-3) var(--space-1);border-radius:var(--radius-xs);background:var(--color-bg-sunken);color:var(--color-text-primary)}
+.pr-two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--space-3)}
+.pr-two+.hint{margin-top:calc(-1 * var(--space-2))}
+.pr-body{min-height:200px;font-size:var(--text-xs);line-height:var(--leading-relaxed);resize:vertical}
+.pr-files{max-height:180px;overflow:auto}
+.pr-file{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-control-sm);padding-inline:var(--space-1);border-radius:var(--radius-xs);font-size:var(--text-xs);color:var(--color-text-primary);cursor:pointer}
+.pr-file:hover{background:var(--color-hover)}
+.pr-file .grow{min-width:0;overflow-wrap:anywhere}
+.modal.pr-new .modal-f{padding-inline-start:var(--space-5)}
+.pr-draft{align-items:center}
+.pr-draft .cb-native{margin:0}

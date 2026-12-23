@@ -8,6 +8,8 @@ import { Icon, IconButton, Menu, Modal } from './ui';
 import './spaces.css';
 import { spaceClient } from '../lib/spaceClient';
 import { workspaceUrl } from '../lib/spaceUrl';
+import { asks, attention } from '../lib/attention';
+import { useAttention } from '../state/attention';
 import { reconnectSpace } from './SpaceRuntime';
 
 function UrlField({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
@@ -19,13 +21,18 @@ function UrlField({ label, value, onChange }: { label: string; value: string; on
 export function SpaceSwitcher() {
   const profiles = useSpaces((s) => s.profiles);
   const active = useSpaces((s) => s.activeId);
+  const waiting = useAttention((s) => s.spaces);
+  const summaries = useApp((s) => s.summaries);
   useEffect(() => { if (!spaceClient) void useSpaces.getState().init(); }, []);
   if (spaceClient) return null;
+  // Answers wanted in each place; a mark on the button for those out of sight.
+  const count = (id: string | null) => (id ? waiting[id] ?? [] : profiles.length ? attention(summaries) : []).filter(asks).length;
+  const elsewhere = [null, ...profiles.map((p) => p.id)].some((id) => id !== active && count(id) > 0);
   return <div className="space-switch row">
     <Icon name={active ? 'globe' : 'monitor'} size="sm" />
     <div className="space-select grow">
-      <Menu trigger={(p) => <button type="button" className="input space-choice" aria-label={t('space.title')} {...p}><span className="trunc">{profiles.find((s) => s.id === active)?.name ?? t('space.local')}</span><Icon name="down" size="sm" className="space-select-arrow" /></button>}>
-        {(close) => <>{[{ id: null, name: t('space.local') }, ...profiles].map((s) => <button key={s.id ?? 'local'} type="button" role="menuitemradio" aria-checked={active === s.id} className={`mi ${active === s.id ? 'is-sel' : ''}`} onClick={() => { close(); if (active !== s.id) useSpaces.getState().select(s.id); }}><Icon name={s.id ? 'globe' : 'monitor'} size="sm" /><span className="grow trunc">{s.name}</span>{active === s.id && <Icon name="check" size="sm" />}</button>)}</>}
+      <Menu trigger={(p) => <button type="button" className={`input space-choice ${elsewhere ? 'asks' : ''}`} aria-label={elsewhere ? `${t('space.title')}. ${t('sessions.group.needs')}` : t('space.title')} {...p}><span className="trunc">{profiles.find((s) => s.id === active)?.name ?? t('space.local')}</span><Icon name="down" size="sm" className="space-select-arrow" /></button>}>
+        {(close) => <>{[{ id: null, name: t('space.local') }, ...profiles].map((s) => <button key={s.id ?? 'local'} type="button" role="menuitemradio" aria-checked={active === s.id} className={`mi ${active === s.id ? 'is-sel' : ''}`} onClick={() => { close(); if (active !== s.id) useSpaces.getState().select(s.id); }}><Icon name={s.id ? 'globe' : 'monitor'} size="sm" /><span className="grow trunc">{s.name}</span>{count(s.id) > 0 && <span className="attn-n num" aria-label={t('attention.asking', { count: count(s.id) })}>{count(s.id)}</span>}{active === s.id && <Icon name="check" size="sm" />}</button>)}</>}
       </Menu>
     </div>
     {!remoteClient && <IconButton small icon="plus" label={t("space.add")} onClick={() => useSpaces.setState({ creating: true })} />}

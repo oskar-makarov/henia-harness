@@ -1,5 +1,6 @@
 // Shapes the UI draws that are not part of the wire protocol: the state of a queued
 // message on the composer, a subagent row, and events the UI makes itself.
+import type { TaskEvidence } from '@protocol/TaskEvidence';
 import type { PermissionRequest } from '../protocol/types';
 
 export type QueueState = 'queued' | 'sending' | 'delivered';
@@ -40,5 +41,7 @@ export type LocalEvent =
   | { type: 'PermissionAnswered'; request_id: string; decision: 'allow_once' | 'allow_always' | 'deny' | 'modify' | 'stopped' }
   | { type: 'QueueState'; queue_id: string; state: QueueState }
   | { type: 'QueueDropped'; queue_id: string }
+  /** The evidence of the latest turns, compared with the files as they are now. */
+  | { type: 'EvidenceRead'; evidence: TaskEvidence[] }
   /** A subagent asks: shown in its parent's feed, answered in the child's session. */
   | { type: 'ChildPermission'; request: PermissionRequest; from: string; owner: string };

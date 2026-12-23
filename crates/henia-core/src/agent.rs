@@ -12,7 +12,7 @@ use henia_protocol::{
     Delivery, EngineKind, Event, Message, MessageOrigin, ModelInfo, PermissionDecision,
     PermissionKind, PermissionMode, PermissionRequest, PlanItem, QueuedInput, RawRequest, Role,
     SessionInfo, SessionKind, SessionSnapshot, SessionState, SystemPromptView, ToolCall,
-    ToolCallKind, ToolCallMode, ToolResult, TurnEnd, Usage, UsageRecord,
+    ToolCallKind, ToolCallMode, ToolResult, TurnEnd, UnseenResult, Usage, UsageRecord,
 };
 use henia_provider::{ChatMessage, ChatRequest, Delta, Provider, ProviderError};
 use serde_json::{json, Value};
@@ -37,6 +37,8 @@ mod children_tool;
 pub(crate) mod compact;
 #[path = "agent_delegate.rs"]
 mod delegate_tool;
+#[path = "agent_evidence.rs"]
+mod evidence_side;
 #[path = "agent_eyes.rs"]
 mod eyes_tool;
 #[path = "agent_hardware.rs"]
@@ -1084,6 +1086,9 @@ impl Session {
     }
 
     fn emit_clean(&self, event: Event) {
+        if !self.importing_history.load(Ordering::Relaxed) {
+            self.evidence_see(&event);
+        }
         if let Event::PlanUpdated { plan } = &event {
             let mut data = lock(&self.data);
             data.plan = plan.clone();
@@ -1210,7 +1215,26 @@ impl Session {
         self.update_info(|info| {
             info.state = state;
             info.last_error = error;
+            // The next turn is on: the result of the one before is no longer news.
+            if state == SessionState::Running {
+                info.unseen = None;
+            }
         });
+    }
+
+    /// The user looked at the result of the turn that ended at `at`; a later one stays
+    /// unseen. The session did not change: it keeps its place in the list.
+    pub(crate) fn result_seen(&self, at: u64) {
+        let info = {
+            let mut data = lock(&self.data);
+            if data.info.unseen.as_ref().is_none_or(|u| u.at > at) {
+                return;
+            }
+            data.info.unseen = None;
+            let _ = self.shared.store.save_session(&data.info, &data.plan);
+            data.info.clone()
+        };
+        self.emit(Event::SessionUpdated { session: info });
     }
 
     fn append(&self, message: Message) -> Result<(), String> {
@@ -1254,7 +1278,14 @@ impl Session {
             && !matches!(message.origin, Some(MessageOrigin::ChildReport { .. }))
             && !self.info().title_by_user
         {
-            let title: String = message.text.trim().chars().take(60).collect();
+            // Without the values of secrets first: one cut in two is not recognised.
+            let text = self
+                .shared
+                .vault
+                .scrubber()
+                .scrub(&message.text)
+                .into_owned();
+            let title: String = text.trim().chars().take(60).collect();
             self.update_info(|info| info.title = title);
         }
         self.emit(Event::InputDelivered { queue_id, message });
@@ -1264,6 +1295,8 @@ impl Session {
     /// Runs turns until one ends with nothing queued behind it.
     /// `waiting` starts with a limit wait carried over from before a restart.
     async fn run(self: Arc<Self>, cancel: CancellationToken, mut waiting: Option<LimitWait>) {
+        // A turn carried over from before a restart: what it did until then is not known.
+        self.evidence_resumed(waiting.is_some());
         loop {
             let mut usage = Usage::default();
             lock(&self.data).agent_usage = None;
@@ -1273,6 +1306,8 @@ impl Session {
                     ..Default::default()
                 };
                 self.gate_start();
+                let session = self.clone();
+                let _ = tokio::task::spawn_blocking(move || session.evidence_start()).await;
             }
             let go_on = match waiting.take() {
                 Some(wait) => self.wait_for_limit(wait, &cancel).await,
@@ -1351,11 +1386,23 @@ impl Session {
             } else {
                 (usage, true)
             };
+            let session = self.clone();
+            let evidence =
+                tokio::task::spawn_blocking(move || session.evidence_finish(reason, cost))
+                    .await
+                    .ok()
+                    .flatten();
+            let unseen = (reason != TurnEnd::Stopped && self.info().kind != SessionKind::Subagent)
+                .then(|| UnseenResult {
+                    at: now_ms(),
+                    outcome: evidence.as_ref().map(|e| e.outcome),
+                });
             self.emit(Event::TurnFinished {
                 reason,
                 usage,
                 cost,
                 usage_known,
+                evidence,
             });
             self.record_turn(reason);
             self.quality_turn_ended();
@@ -1365,7 +1412,11 @@ impl Session {
                 TurnEnd::Stopped => SessionState::Idle,
                 TurnEnd::Error => SessionState::Error,
             };
-            self.set_state(state, error.clone());
+            self.update_info(|info| {
+                info.state = state;
+                info.last_error = error.clone();
+                info.unseen = unseen;
+            });
             if reason == TurnEnd::Error {
                 let _ = self.report_parent_attention(
                     error.as_deref().unwrap_or("The child ended with an error."),
@@ -1669,6 +1720,7 @@ impl Session {
             if calls.is_empty() {
                 if lock(&self.data).queue.is_empty() {
                     if let Some(feedback) = self.turn_end_hooks(&mut hook_rounds, cancel).await {
+                        self.evidence_feedback(&feedback);
                         self.add_user_message(None, feedback)?;
                         continue;
                     }
@@ -2356,6 +2408,8 @@ impl Session {
             }
             self.checkpoint_before(path, None);
         }
+        // Read before the values of secrets go in.
+        let watch = self.evidence_call(tool, &args).await;
         let env = self.reveal_args(tool.name(), &mut args, &secrets);
         let ctx = ToolCtx {
             root: PathBuf::from(&lock(&self.data).info.project_path),
@@ -2391,6 +2445,9 @@ impl Session {
             Err(error) => failed(error),
         };
         let (result, is_error) = outcome;
+        if let Some(watch) = watch {
+            self.evidence_called(watch, &result).await;
+        }
         // Hooks after the tool see the result as the model will.
         let mut result = self.scrub_result(result);
         if !is_error {
@@ -2698,7 +2755,7 @@ impl Session {
                 .iter()
                 .rev()
                 .find(|m| m.role == Role::User)
-                .map(|m| m.text.clone())
+                .map(|m| crate::pull_request::own_words(&m.text).to_string())
                 .unwrap_or_default();
             (data.info.project_path.clone(), request)
         };

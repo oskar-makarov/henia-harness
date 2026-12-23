@@ -546,3 +546,31 @@ async fn the_user_cancels_a_wait_and_the_agent_goes_on() {
     });
     assert_eq!(last, Some(WaitState::Cancelled));
 }
+
+/// The title of a session is made of its first message: no secret, whole or cut, in it.
+#[tokio::test]
+async fn a_secret_at_the_start_of_the_first_message_is_not_in_the_title() {
+    let mut b = Harness::new(PermissionMode::FullAccess, vec![Reply::text("Noted.")]).await;
+    let value = "tok-0123456789abcdefghijklmnopqrstuvwxyz-0123456789";
+    b.secret("PASTED", value, &[]).await;
+    b.send(&format!("Look at why this token fails: {value} please"))
+        .await;
+    b.turn_end().await;
+    b.assert_hidden(value).await;
+    let ResponseData::Session { session } = request(
+        &b.app,
+        Command::GetSession {
+            session_id: b.session.clone(),
+        },
+    )
+    .await
+    else {
+        panic!("expected a session")
+    };
+    let title = session.info.title;
+    assert!(
+        title.starts_with("Look at why this token fails:"),
+        "{title}"
+    );
+    assert!(!title.contains("tok-0123"), "{title}");
+}

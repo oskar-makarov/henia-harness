@@ -8,6 +8,7 @@ use henia_protocol::{
     SessionState,
 };
 
+use crate::agent::Session;
 use crate::app::Shared;
 use crate::delegate::parse_target;
 use crate::lock;
@@ -58,6 +59,36 @@ pub(crate) fn targets(shared: &Arc<Shared>) -> Vec<RunTarget> {
         .collect()
 }
 
+/// `targets` with the names the user reads, as seen from a session.
+pub(crate) fn targets_of(shared: &Arc<Shared>, session: &Session) -> Vec<EngineTarget> {
+    let (current, _, _) = session.engine_now();
+    let now = shared.clock.now_ms();
+    let mut list = Vec::new();
+    for target in targets(shared) {
+        let Ok((engine, label)) = session.target_label(&target) else {
+            continue;
+        };
+        let limited_until = lock(&shared.engine_waits)
+            .get(&engine)
+            .copied()
+            .filter(|until| *until > now);
+        let current = match (&target, session.info().model) {
+            (RunTarget::Henia { model, .. }, Some(now)) => engine == current && *model == now,
+            (RunTarget::Agent { .. }, _) => engine == current,
+            _ => false,
+        };
+        list.push(EngineTarget {
+            target,
+            label,
+            limited_until,
+            current,
+            author: false,
+            reviewer: false,
+        });
+    }
+    list
+}
+
 /// Whether a phone may put a session on this engine: only what `targets` offers, that is
 /// an enabled model of a provider or an agent that can start. A model the user turned off
 /// on the computer stays off for phones too.
@@ -88,32 +119,14 @@ pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             store.set_json_setting(SETTINGS, &settings)?;
             Ok(ResponseData::EngineSettings { settings })
         }
-        Command::ListEngineTargets { session_id } => {
+        Command::ListEngineTargets {
+            session_id,
+            evidence_id,
+        } => {
             let session = shared.session(&session_id)?;
-            let (current, _, _) = session.engine_now();
-            let now = shared.clock.now_ms();
-            let mut list = Vec::new();
-            for target in targets(shared) {
-                let Ok((engine, label)) = session.target_label(&target) else {
-                    continue;
-                };
-                let limited_until = lock(&shared.engine_waits)
-                    .get(&engine)
-                    .copied()
-                    .filter(|until| *until > now);
-                let current = match (&target, session.info().model) {
-                    (RunTarget::Henia { model, .. }, Some(now)) => {
-                        engine == current && *model == now
-                    }
-                    (RunTarget::Agent { .. }, _) => engine == current,
-                    _ => false,
-                };
-                list.push(EngineTarget {
-                    target,
-                    label,
-                    limited_until,
-                    current,
-                });
+            let mut list = targets_of(shared, &session);
+            if let Some(evidence_id) = evidence_id {
+                crate::second_opinion::mark(shared, &session, &evidence_id, &mut list)?;
             }
             Ok(ResponseData::EngineTargets { targets: list })
         }

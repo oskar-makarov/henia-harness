@@ -7,6 +7,8 @@ import { projectName } from './lib/folder';
 import { Composer } from './components/Composer';
 import { ContextPanel } from './components/ContextPanel';
 import { CopiesChip, OrphanCopies } from './components/Copies';
+import { PullChip } from './components/PullRequest';
+import { isOpen, usePulls } from './lib/pull';
 import { MoveNotice } from './lib/dataFolder';
 import { BudgetOverlay, showBudget } from './components/Budget';
 import { Feed } from './components/Feed';
@@ -60,6 +62,8 @@ import { SpaceSetup, SpaceDialogs, SpaceSwitcher } from './components/Spaces';
 import { useSpaces } from './state/spaces';
 import { spaceClient, syncSpaceSidebar, syncSpacePanel } from './lib/spaceClient';
 import { useSpacePanel, setSpacePanel } from './state/spacePanel';
+import { tellAttention, useAttention, watchSeen } from './state/attention';
+import { AttentionQueue, useCounts } from './components/Attention';
 import { SpaceRuntime } from './components/SpaceRuntime';
 
 installBuiltins();
@@ -183,6 +187,11 @@ function SessionMenu({ title, id, onReview }: { title: string; id: string; onRev
             </button>
           )}
           {!remoteClient && (
+            <button type="button" role="menuitem" className="mi" data-act="pull" onClick={() => { close(); usePulls.getState().show(id, isOpen(usePulls.getState().views[id]?.pull) ? 'details' : 'compose'); }}>
+              <Icon name="pull" size="sm" /><span className="trunc">{t('pull.menu')}</span>
+            </button>
+          )}
+          {!remoteClient && (
             <button type="button" role="menuitem" className="mi" onClick={() => { close(); useApp.getState().startRename(id, 'head'); }}>
               <Icon name="pencil" size="sm" /><span className="trunc">{t('session.rename')}</span>
               <span className="end"><kbd>F2</kbd></span>
@@ -257,12 +266,14 @@ function Main() {
   const providerName = useApp((s) => s.providers.find((p) => p.id === summary?.provider_id)?.name);
   const currentProject = useApp((s) => s.projectPath);
 
+  const asking = useCounts().asking;
+
   if (!sessionId) return <WorkspaceStart />;
 
   return (
     <section className="main island nest" ref={main} aria-label={t('session.label')}>
       <div className="main-h">
-        <span className="m-only"><IconButton label={t('mobile.sessions')} icon="left" onClick={() => useApp.getState().showList()} /></span>
+        <span className={cx('m-only sb-toggle', asking > 0 && 'asks')}><IconButton label={asking > 0 ? `${t('mobile.sessions')}. ${t('attention.asking', { count: asking })}` : t('mobile.sessions')} icon="left" onClick={() => useApp.getState().showList()} /></span>
         {summary ? <SessionMenu title={summary.title} id={summary.id} onReview={() => setReviewOpen(true)} /> : <h3 className="trunc" />}
         {summary && <StatusBadge state={summary.state} wait={summary.limit_wait} questions={summary.open_questions} />}
         {/* A phone in a workspace may not move the session to another engine: its name only. */}
@@ -288,6 +299,7 @@ function Main() {
           </span>
         )}
         <span className="grow" />
+        {summary && <PullChip key={`pull-${summary.id}`} session={summary.id} />}
         {summary && !remoteClient && <CopiesChip />}
         {summary && (
           <>
@@ -379,6 +391,8 @@ export function App() {
   useUsageData(theme);
   // Inside an Office frame the fold is the shell's value, kept in step both ways.
   useEffect(() => syncLookWithPhone(), []);
+  useEffect(() => tellAttention(), []);
+  useEffect(() => watchSeen(() => !!useSpaces.getState().activeId || (remoteClient && useApp.getState().mobileList), (look) => useSpaces.subscribe(look)), []);
   useEffect(() => syncSpacePanel({
     get: () => useApp.getState().panelOpen,
     // The panel opens on what it was closed on. Only a page that has not chosen a tab yet starts on the files.
@@ -459,6 +473,15 @@ export function App() {
         }
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyA') {
+        const target = e.target instanceof Element ? e.target : null;
+        const queue = useAttention.getState();
+        if (queue.open || !target?.closest('.xterm, .bp-frame, .space-browser, [role="dialog"]')) {
+          e.preventDefault();
+          queue.setOpen(!queue.open);
+        }
+        return;
+      }
       if (useSpaces.getState().activeId) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyE' && explorerAvailable) {
         e.preventDefault();
@@ -530,6 +553,7 @@ export function App() {
       <BudgetOverlay />
       {view !== 'welcome' && !remoteClient && <OrphanProcesses />}
       <HistoryDialogs />
+      <AttentionQueue />
       <Tooltips />
       <Palette />
       <TaskEditorDialog />

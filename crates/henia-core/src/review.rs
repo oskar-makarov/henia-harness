@@ -6,18 +6,21 @@
 use std::sync::Arc;
 
 use henia_protocol::{
-    AgentType, Event, HandoffReason, PermissionMode, Review, ReviewVerdict, RunTarget, SessionKind,
-    TurnEnd,
+    AgentType, Event, HandoffReason, PermissionMode, ReviewVerdict, RunTarget, SessionKind,
+    TaskEvidence, TurnEnd,
 };
-use tokio_util::sync::CancellationToken;
 
 use crate::agent::Session;
-use crate::app::{NewSession, Shared};
+use crate::app::Shared;
 use crate::engines::{roles, settings};
+use crate::second_opinion;
 
-const DIFF_CHARS: usize = 40_000;
 const COMMENTS: usize = 10;
-const REVIEW_TYPE: &str = "review";
+/// Henia's own type: `save_agent_type` takes no name that starts like this one, so a type of
+/// the user never gets what is allowed to a review only.
+pub(crate) const REVIEW_TYPE: &str = "henia:review";
+/// The `ReviewAction` that has another engine review a change.
+pub(crate) const SECOND_OPINION: &str = "second_opinion";
 
 /// Serializes feedback edits with submission, so a new note cannot overwrite a resolution.
 pub(crate) static FEEDBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -68,13 +71,15 @@ pub(crate) fn feedback(
     serde_json::to_string(&draft).map_err(|e| e.to_string())
 }
 
-const INSTRUCTIONS: &str = "You review a change another engine just made in this project. \
+pub(crate) const INSTRUCTIONS: &str =
+    "You review a change another engine just made in this project. \
 Read the diff below and, where needed, the files around it. Do not change anything. \
 Look for bugs, missing cases, broken behaviour and risky choices; skip style nits. \
 Answer in exactly this shape, in the language of the task:\n\
 VERDICT: approve or changes\n\
 SUMMARY: one line\n\
-- one comment per line, with the file and line where it applies (at most ten)";
+- one comment per line, starting with the file and line where it applies, as \
+path/file.ext:12 (at most ten)";
 
 /// The reviewer's answer as a verdict, a line and comments.
 pub fn parse(answer: &str) -> (ReviewVerdict, String, Vec<String>) {
@@ -113,7 +118,7 @@ pub fn parse(answer: &str) -> (ReviewVerdict, String, Vec<String>) {
     (verdict, summary, comments)
 }
 
-fn review_type(target: RunTarget) -> AgentType {
+pub(crate) fn review_type(target: RunTarget) -> AgentType {
     AgentType {
         name: REVIEW_TYPE.into(),
         description: "Reads the diff of the last task and gives a verdict.".into(),
@@ -132,7 +137,11 @@ fn review_type(target: RunTarget) -> AgentType {
 
 /// Reviews what the session's last task changed, when a review engine is set, the
 /// setting is on and the diff is new. Runs as a read-only subagent of the session.
-pub(crate) async fn review(shared: &Arc<Shared>, session: &Arc<Session>) -> Result<(), String> {
+async fn review(
+    shared: &Arc<Shared>,
+    session: &Arc<Session>,
+    evidence: TaskEvidence,
+) -> Result<(), String> {
     let info = session.info();
     if info.kind != SessionKind::Main || !settings(&shared.store).auto_review {
         return Ok(());
@@ -140,77 +149,19 @@ pub(crate) async fn review(shared: &Arc<Shared>, session: &Arc<Session>) -> Resu
     let Some(target) = roles(&shared.store, Some(&info.project_path)).0.review else {
         return Ok(());
     };
-    // Only a turn that changed files: the user's own uncommitted work is not reviewed.
-    if !session.last_turn_edited() {
+    let base = shared.store.evidence_of(&info.id, &evidence.id)?.1.base;
+    let change = second_opinion::read_change(shared, session, &evidence, base).await?;
+    if change.diff.trim().is_empty() {
         return Ok(());
     }
-    let project = std::path::PathBuf::from(&info.project_path);
-    let Some(diff) = tokio::task::spawn_blocking(move || crate::safe_git::diff(&project, &[]))
-        .await
-        .ok()
-        .flatten()
-        .filter(|d| !d.trim().is_empty())
-    else {
-        return Ok(());
-    };
     // The same changes are not reviewed twice.
     let key = format!("review_diff:{}", info.id);
-    let hash = crate::prompt::sha256_hex(&diff);
+    let hash = crate::prompt::sha256_hex(&change.diff);
     if shared.store.setting(&key)?.as_deref() == Some(hash.as_str()) {
         return Ok(());
     }
     shared.store.set_setting(&key, Some(&hash))?;
-    let engine_label = session.target_label(&target)?.1;
-    let child = shared
-        .create_session(NewSession {
-            group_id: None,
-            project_path: info.project_path.clone(),
-            agent_id: None,
-            target: Some(target.clone()),
-            parent: Some(session.clone()),
-            kind: SessionKind::Subagent,
-            parent_call_id: None,
-            agent_type: Some(review_type(target)),
-            workspace_id: None,
-        })
-        .await?;
-    let shown: String = diff.chars().take(DIFF_CHARS).collect();
-    let cut = if shown.len() < diff.len() {
-        "\n[the rest of the diff was left out]"
-    } else {
-        ""
-    };
-    let prompt = format!(
-        "{INSTRUCTIONS}\n\nThe task was: {}\n\n```diff\n{shown}{cut}\n```",
-        info.title
-    );
-    let answer = child
-        .run_to_end(
-            prompt,
-            Some("Review".into()),
-            &CancellationToken::new(),
-            None,
-        )
-        .await?;
-    let (verdict, summary, comments) = parse(&answer);
-    let cost_usd = shared
-        .store
-        .usage()?
-        .iter()
-        .filter(|r| r.session_id == child.id)
-        .map(|r| r.cost_usd)
-        .sum::<Option<f64>>();
-    session.publish(Event::ReviewReady {
-        review: Review {
-            verdict,
-            summary,
-            comments,
-            session_id: child.id.clone(),
-            engine_label,
-            cost_usd,
-        },
-    });
-    Ok(())
+    second_opinion::start(shared, session, evidence, change, target).await
 }
 
 /// The plan role takes a session while it is in plan mode, the code role after it.
@@ -251,6 +202,8 @@ pub(crate) async fn run(shared: Arc<Shared>) {
                 id,
                 Event::TurnFinished {
                     reason: TurnEnd::Finished,
+                    // Only a turn that changed files: the user's own work is not reviewed.
+                    evidence: Some(evidence),
                     ..
                 },
             )) => {
@@ -259,7 +212,7 @@ pub(crate) async fn run(shared: Arc<Shared>) {
                 };
                 let shared = shared.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = review(&shared, &session).await {
+                    if let Err(error) = review(&shared, &session, *evidence).await {
                         session.publish(Event::Error {
                             message: format!("The review did not run: {error}"),
                         });

@@ -270,6 +270,7 @@ async fn a_limit_hands_the_task_to_another_engine_and_back() {
         &b.app,
         Command::ListEngineTargets {
             session_id: session.clone(),
+            evidence_id: None,
         },
     )
     .await

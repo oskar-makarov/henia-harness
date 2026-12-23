@@ -205,7 +205,7 @@ async fn http_fixture(
         tokio::select! {
             _ = connection.closed.cancelled() => Err("Fixture closed before readiness".to_string()),
             message = incoming.recv() => match message {
-                Some(Incoming::Notification { method, params }) if method == "henia/live_fixture_ready" =>
+                Some(Incoming::Notification { method, params, .. }) if method == "henia/live_fixture_ready" =>
                     ready_port(&params, &nonce, mode, pid),
                 _ => Err("Expected one own fixture readiness notification".into()),
             }

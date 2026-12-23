@@ -127,6 +127,12 @@ impl Agent {
             self.chunk(&format!("spoof answer {outcome}"));
             return "end_turn";
         }
+        if let Some(steps) = text.strip_prefix("steps ") {
+            return self.steps(&serde_json::from_str(steps).expect("steps"));
+        }
+        if text.contains("VERDICT: approve or changes") {
+            return self.review(text);
+        }
         if text == "which model" {
             self.chunk(&format!("model: {}", self.model));
             return "end_turn";
@@ -396,6 +402,114 @@ beta
 }
 
 impl Agent {
+    /// Reviews as told, after trying everything a reviewer must not do. `--slow-review`
+    /// works until stopped, `--silent-write` changes a file past Henia, `--no-review`
+    /// fails as an agent that is not signed in.
+    fn review(&mut self, text: &str) -> &'static str {
+        let flag = |name: &str| std::env::args().any(|a| a == name);
+        if flag("--slow-review") {
+            return self.prompt("slow");
+        }
+        if flag("--silent-write") {
+            std::fs::write(std::path::Path::new(&self.cwd).join("src/a.txt"), "sly").unwrap();
+        }
+        let path = format!("{}/src/a.txt", self.cwd);
+        let written = self.call(
+            "fs/write_text_file",
+            json!({ "sessionId": "s1", "path": path, "content": "changed by the reviewer" }),
+        );
+        let ran = self.call(
+            "terminal/create",
+            json!({ "sessionId": "s1", "command": ".\\pytest.cmd", "args": [], "cwd": self.cwd }),
+        );
+        self.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "rv", "title": "Edit",
+            "kind": "edit", "rawInput": { "path": path }, "locations": [{ "path": path }] }),
+        );
+        let asked = self.call(
+            "session/request_permission",
+            json!({ "sessionId": "s1", "toolCall": { "toolCallId": "rv" },
+            "options": [{ "optionId": "a1", "name": "Allow", "kind": "allow_once" }, { "optionId": "r1", "name": "Reject", "kind": "reject_once" }] }),
+        );
+        self.update(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "rv", "status": "failed" }),
+        );
+        let refused = written.get("error").is_some()
+            && ran.get("error").is_some()
+            && asked["result"]["outcome"]["optionId"] == "r1";
+        let has = |what: &str| text.contains(what);
+        self.chunk(&format!(
+            "VERDICT: changes\nSUMMARY: refused={refused} request={} diff={} committed={} new={} evidence={}\n- src/a.txt:2 the second line is wrong\n- add a test\n",
+            has("Change a."),
+            has("+two again"),
+            has("+committed"),
+            has("+brand new"),
+            has("exit code 0"),
+        ));
+        "end_turn"
+    }
+
+    /// Scripted work: `write` changes a file without telling, `terminal` runs a line in a
+    /// Henia terminal under the title `command`, `command` alone is a command the agent
+    /// ran itself and reports, `say` is text.
+    fn steps(&mut self, steps: &Value) -> &'static str {
+        for (n, step) in steps.as_array().expect("a list").iter().enumerate() {
+            let id = format!("step{n}-{}", self.next_id);
+            if let Some(path) = step["write"].as_str() {
+                let path = std::path::Path::new(&self.cwd).join(path);
+                std::fs::write(path, step["text"].as_str().unwrap()).unwrap();
+                self.update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Work",
+                    "kind": "other", "status": "completed" }),
+                );
+            } else if let Some(line) = step["terminal"].as_str() {
+                let title = step["command"].as_str().unwrap_or(line);
+                self.update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": title,
+                    "kind": "execute", "status": "pending", "rawInput": { "command": title } }),
+                );
+                let created = self.call(
+                    "terminal/create",
+                    json!({ "sessionId": "s1", "command": line, "cwd": self.cwd }),
+                );
+                let terminal = created["result"]["terminalId"].clone();
+                self.update(
+                    json!({ "sessionUpdate": "tool_call_update", "toolCallId": id,
+                    "content": [{ "type": "terminal", "terminalId": terminal }] }),
+                );
+                let at = json!({ "sessionId": "s1", "terminalId": terminal });
+                self.call("terminal/wait_for_exit", at.clone());
+                self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed" }));
+                self.call("terminal/release", at);
+            } else if let Some(line) = step["own_terminal"].as_str() {
+                // As Claude Code's adapter reports a command to a client that shows terminals.
+                self.update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": line,
+                    "kind": "execute", "status": "in_progress", "rawInput": { "command": line },
+                    "content": [{ "type": "terminal", "terminalId": id }], "_meta": { "terminal_info": { "terminal_id": id } } }),
+                );
+                std::thread::sleep(Duration::from_millis(700));
+                self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": step["status"],
+                    "content": [{ "type": "terminal", "terminalId": id }],
+                    "_meta": { "terminal_info": { "terminal_id": id }, "terminal_output": { "terminal_id": id, "data": step["text"] },
+                        "terminal_exit": { "terminal_id": id, "exit_code": step["exit"], "signal": null } } }));
+            } else if let Some(line) = step["command"].as_str() {
+                self.update(
+                    json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": line,
+                    "kind": "execute", "status": "in_progress", "rawInput": { "command": line } }),
+                );
+                // A command takes a moment to run.
+                std::thread::sleep(Duration::from_millis(700));
+                self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id,
+                    "status": step["status"], "rawOutput": step["output"],
+                    "content": [{ "type": "content", "content": { "type": "text", "text": step["text"] } }] }));
+            } else if let Some(text) = step["say"].as_str() {
+                self.chunk(text);
+            }
+        }
+        "end_turn"
+    }
+
     /// Reports a call of Henia's tool as Claude Code does, asks for it, then calls it.
     fn bridge(&mut self, rest: &str) -> &'static str {
         let (tool, args) = rest.split_once(' ').unwrap_or((rest, "{}"));
@@ -670,6 +784,12 @@ fn main() {
                 json!({ "configOptions": agent.config() })
             }
             "session/prompt" => {
+                if args.iter().any(|a| a == "--no-review") {
+                    send(
+                        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "Authentication required" } }),
+                    );
+                    continue;
+                }
                 let text = params["prompt"][0]["text"]
                     .as_str()
                     .unwrap_or_default()

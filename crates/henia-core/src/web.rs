@@ -927,11 +927,16 @@ mod tests {
 
     /// A one-page PDF with a text layer, with a correct cross-reference table.
     fn tiny_pdf(text: &str) -> Vec<u8> {
+        pdf_with(text, "")
+    }
+
+    /// The same PDF with `extra` as one more entry of its page.
+    fn pdf_with(text: &str, extra: &str) -> Vec<u8> {
         let stream = format!("BT /F1 24 Tf 72 720 Td ({text}) Tj ET");
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> {extra} >>"),
             format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
@@ -982,6 +987,18 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("PDF"), "{error}");
+    }
+
+    /// A stack overflow ends the whole process and cannot be caught, so what matters is that
+    /// this returns at all (GHSA-6fj4-rcr3-r7rr in lopdf before 0.42).
+    #[tokio::test]
+    async fn a_deeply_nested_pdf_does_not_end_the_process() {
+        let depth = 100_000;
+        let nested = format!("/Deep {}{}", "[".repeat(depth), "]".repeat(depth));
+        let pdf = pdf_with("Deep", &nested);
+        let _ = tokio::task::spawn_blocking(move || pdf_text(&pdf))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -24,6 +24,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::evidence_side::{Ended, Watch};
 use super::{blank_message, Session};
 use crate::acp::{Connection, Incoming, RpcError};
 use crate::agents::SearchPath;
@@ -31,7 +32,7 @@ use crate::permissions::{default_prefix, rule_matches};
 use crate::tools::{self, is_sensitive};
 use crate::{lock, new_id};
 
-const PROTOCOL_VERSION: u64 = 1;
+const PROTOCOL_VERSION: u64 = crate::agents::ACP_VERSION;
 /// How long a stopped turn may take to wind down before the agent is ended.
 const CANCEL_GRACE: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -77,6 +78,8 @@ struct Grant {
 pub(super) struct AgentTurn {
     /// True only between sending session/prompt and closing its drained response.
     active: bool,
+    /// When the update that is being looked at came from the agent.
+    arrived: Option<u64>,
     /// The agent's id of the message being streamed.
     agent_message: Option<String>,
     tools: HashMap<String, ToolState>,
@@ -94,11 +97,15 @@ struct ToolState {
     raw_input: Value,
     content: Vec<Value>,
     raw_output: Value,
+    /// What a command of the agent itself printed, and its exit code once the agent named one.
+    ran: Option<(String, Option<i32>)>,
     finished: bool,
     /// A call of Henia's own tool through the bridge: the Henia tool it runs. Its card
     /// is Henia's own and shows once Henia runs it (`shown`), with Henia's result.
     bridge: Option<&'static str>,
     shown: bool,
+    /// The check the agent runs itself, once its command is known.
+    watch: Option<Watch>,
 }
 
 struct Terminal {
@@ -203,15 +210,21 @@ impl Session {
         tokio::spawn(self.clone().serve(conn.clone(), incoming, agent_id.clone()));
 
         let setup = async {
+            let mut capabilities = json!({
+                "fs": { "readTextFile": true, "writeTextFile": true },
+                "terminal": true
+            });
+            // Claude Code's adapter names the exit code of a command only to a client that
+            // asks for its output this way. Codex's names it in any case.
+            if agent_id == "claude-acp" {
+                capabilities["_meta"] = json!({ "terminal_output": true });
+            }
             let init = conn
                 .request(
                     "initialize",
                     json!({
                         "protocolVersion": PROTOCOL_VERSION,
-                        "clientCapabilities": {
-                            "fs": { "readTextFile": true, "writeTextFile": true },
-                            "terminal": true
-                        },
+                        "clientCapabilities": capabilities,
                         "clientInfo": { "name": "henia", "title": "Henia", "version": env!("CARGO_PKG_VERSION") }
                     }),
                 )
@@ -855,6 +868,7 @@ impl Session {
             }
             if lock(&self.data).queue.is_empty() {
                 if let Some(feedback) = self.turn_end_hooks(&mut hook_rounds, cancel).await {
+                    self.evidence_feedback(&feedback);
                     self.add_user_message(None, feedback)?;
                     continue;
                 }
@@ -1133,8 +1147,9 @@ impl Session {
                 Incoming::Drain { done } => {
                     let _ = done.send(());
                 }
-                Incoming::Notification { method, params } => {
+                Incoming::Notification { method, params, at } => {
                     if method == "session/update" {
+                        lock(&self.data).agent_turn.arrived = Some(at);
                         if let Err(error) = self.on_update(&params["update"]) {
                             self.emit(Event::Error { message: error });
                         }
@@ -1366,9 +1381,11 @@ impl Session {
                     raw_input: update["rawInput"].clone(),
                     content: Vec::new(),
                     raw_output: Value::Null,
+                    ran: None,
                     finished: false,
                     bridge: Some(inner),
                     shown: false,
+                    watch: None,
                 },
             );
         }
@@ -1405,9 +1422,11 @@ impl Session {
                     raw_input,
                     content: Vec::new(),
                     raw_output: Value::Null,
+                    ran: None,
                     finished: false,
                     bridge: None,
                     shown: false,
+                    watch: None,
                 },
             );
             self.emit(Event::ToolCallStarted {
@@ -1437,9 +1456,28 @@ impl Session {
             if !update["rawOutput"].is_null() {
                 tool.raw_output = update["rawOutput"].clone();
             }
+            let meta = &update["_meta"];
+            if let Some(text) = ["terminal_output", "terminal_output_delta"]
+                .iter()
+                .find_map(|key| meta[*key]["data"].as_str())
+            {
+                tool.ran.get_or_insert_default().0.push_str(text);
+            }
+            if let Some(exit) = meta["terminal_exit"].as_object() {
+                tool.ran.get_or_insert_default().1 = exit
+                    .get("exit_code")
+                    .and_then(Value::as_i64)
+                    .and_then(|code| i32::try_from(code).ok());
+            }
             if let Some(content) = update["content"].as_array() {
+                // A terminal named after its own call is the agent's, not one Henia runs.
+                let content: Vec<Value> = content
+                    .iter()
+                    .filter(|item| item["terminalId"].as_str() != Some(call_id.as_str()))
+                    .cloned()
+                    .collect();
                 tool.content = content.clone();
-                for item in content {
+                for item in &content {
                     if let Some(terminal) = item["terminalId"].as_str() {
                         turn.terminal_calls
                             .insert(terminal.to_string(), call_id.clone());
@@ -1452,10 +1490,95 @@ impl Session {
                 _ => None,
             }
         };
+        self.watch_agent_command(&call_id);
         match finished {
             Some(failure) => self.finish_tool(&call_id, failure),
             None => Ok(()),
         }
+    }
+
+    /// The agent runs a check itself, not in a terminal of Henia's: the files as they are
+    /// before it.
+    fn watch_agent_command(&self, call_id: &str) {
+        let (line, cwd, arrived) = {
+            let data = lock(&self.data);
+            let Some(tool) = data.agent_turn.tools.get(call_id) else {
+                return;
+            };
+            if tool.finished || tool.watch.is_some() || tool.bridge.is_some() {
+                return;
+            }
+            let line = match &tool.raw_input["command"] {
+                Value::String(line) => line.clone(),
+                Value::Array(words) => {
+                    let words: Vec<String> = words
+                        .iter()
+                        .filter_map(|w| w.as_str().map(str::to_string))
+                        .collect();
+                    let Some((program, args)) = words.split_first() else {
+                        return;
+                    };
+                    crate::evidence_command::from_argv(program, args)
+                }
+                _ => return,
+            };
+            let project = PathBuf::from(&data.info.project_path);
+            let cwd = ["cwd", "workdir"]
+                .iter()
+                .find_map(|key| tool.raw_input[*key].as_str())
+                .map_or(project.clone(), |cwd| tools::resolve(&project, cwd).0);
+            (
+                line,
+                cwd,
+                data.agent_turn.arrived.unwrap_or_else(crate::now_ms),
+            )
+        };
+        let watch = self.evidence_watch_since(
+            &line,
+            &cwd,
+            henia_protocol::EvidenceSource::AgentLog,
+            false,
+            arrived,
+        );
+        if let Some(tool) = lock(&self.data).agent_turn.tools.get_mut(call_id) {
+            tool.watch = watch;
+        }
+    }
+
+    /// The agent's own command ended: its exit code, where the tool log has one. A call
+    /// that is only `completed` proves nothing.
+    fn agent_command_ended(&self, call_id: &str, failed: bool) {
+        let (watch, code, at) = {
+            let mut data = lock(&self.data);
+            let at = data.agent_turn.arrived.unwrap_or_else(crate::now_ms);
+            let Some(tool) = data.agent_turn.tools.get_mut(call_id) else {
+                return;
+            };
+            // Henia ran it in a terminal and noted it there.
+            let terminal = tool.content.iter().any(|c| c["type"] == "terminal");
+            let Some(watch) = tool.watch.take().filter(|_| !terminal) else {
+                return;
+            };
+            let named = tool.ran.as_ref().and_then(|(_, code)| *code);
+            let code = named.or_else(|| super::evidence_side::reported_code(&tool.raw_output));
+            let code = code.or_else(|| {
+                // Claude Code words it: "Exit code 1" and the output.
+                let text = tool
+                    .content
+                    .iter()
+                    .find_map(|c| c["content"]["text"].as_str())
+                    .filter(|_| failed)?;
+                let text = text.trim_start_matches(['`', '\n', ' ']);
+                let digits = text.strip_prefix("Exit code ")?;
+                digits
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            });
+            (watch, code, at)
+        };
+        self.evidence_ran_at(watch, code.map_or(Ended::Unknown, Ended::Code), at);
     }
 
     /// Emits the result of an agent's tool call. `failure` marks it as an error.
@@ -1482,6 +1605,7 @@ impl Session {
             }
             None => {}
         }
+        self.agent_command_ended(call_id, failure.is_some());
         // Files the agent changed itself: what they were, as it reports, is the point.
         let edits: Vec<(String, Option<String>)> = lock(&self.data)
             .agent_turn
@@ -2308,6 +2432,14 @@ impl Session {
             let session = self.clone();
             crate::apps::watch(child.id(), Arc::new(move |event| session.emit(event)))
         };
+        // What runs, not what the agent calls it. The environment may hold secrets.
+        let ran = crate::evidence_command::from_argv(program, &args);
+        let mut watch = self.evidence_watch(
+            &ran,
+            &run_in,
+            henia_protocol::EvidenceSource::Tool,
+            cfg!(windows) && args.is_empty(),
+        );
         let terminal = Arc::new(Terminal {
             output: Mutex::default(),
             limit: params["outputByteLimit"]
@@ -2352,6 +2484,7 @@ impl Session {
         }
         let pid = child.id();
         let waiter = terminal.clone();
+        let session = self.clone();
         tokio::spawn(async move {
             let code = tokio::select! {
                 status = child.wait() => status.ok().and_then(|s| s.code()),
@@ -2374,6 +2507,12 @@ impl Session {
                 {
                     abort.abort();
                 }
+            }
+            if let Some(watch) = watch.take() {
+                let ended = code.map_or(Ended::Unknown, Ended::Code);
+                // Kept before the agent hears of the end: it may finish the turn at once.
+                let _ =
+                    tokio::task::spawn_blocking(move || session.evidence_ran(watch, ended)).await;
             }
             *lock(&waiter.exit) = Some(code);
             waiter.exited.cancel();
@@ -2513,6 +2652,12 @@ fn tool_result(
                 }
             }
         }
+    }
+    if command.is_none() {
+        command = tool
+            .ran
+            .clone()
+            .map(|(output, exit_code)| (output, exit_code, false));
     }
     let mut media_content = content;
     if tool.kind == Some(ToolCallKind::Read)
@@ -3206,9 +3351,11 @@ mod tests {
             raw_input: json!({"command":"print('source-only.mp4')"}),
             content: vec![json!({"type":"content","content":{"type":"text","text":"done"}})],
             raw_output: Value::Null,
+            ran: None,
             finished: true,
             bridge: None,
             shown: false,
+            watch: None,
         };
         assert!(!matches!(
             tool_result(project.path(), data.path(), "s", &tool, None),

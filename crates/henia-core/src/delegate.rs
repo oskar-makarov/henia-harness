@@ -133,6 +133,9 @@ pub fn save_agent_type(store: &Store, agent_type: AgentType) -> Result<(), Strin
     if name.is_empty() {
         return Err("A subagent type needs a name.".into());
     }
+    if name.starts_with("henia:") {
+        return Err("Names that start with `henia:` are kept for Henia.".into());
+    }
     if builtin_types().iter().any(|t| t.name == name) {
         return Err(format!(
             "`{name}` is a built-in type and cannot be replaced."
@@ -318,6 +321,14 @@ mod tests {
             &store,
             AgentType {
                 name: "explorer".into(),
+                ..builtin_types()[0].clone()
+            }
+        )
+        .is_err());
+        assert!(save_agent_type(
+            &store,
+            AgentType {
+                name: crate::review::REVIEW_TYPE.into(),
                 ..builtin_types()[0].clone()
             }
         )

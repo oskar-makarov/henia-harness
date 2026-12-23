@@ -29,6 +29,7 @@ import type { Schedule } from "./Schedule";
 import type { SerialLine } from "./SerialLine";
 import type { SessionInfo } from "./SessionInfo";
 import type { SpaceRuntimeUpdate } from "./SpaceRuntimeUpdate";
+import type { TaskEvidence } from "./TaskEvidence";
 import type { TaskNotice } from "./TaskNotice";
 import type { ToolCallKind } from "./ToolCallKind";
 import type { ToolResult } from "./ToolResult";
@@ -63,7 +64,12 @@ cost: number | null,
 /**
  * False when the engine did not report its tokens: `usage` is then not a measurement.
  */
-usage_known: boolean, } | { "type": "InputSentNow", queue_id: string, } | { "type": "UsageRecorded", record: UsageRecord, session_total: UsageTotals, root_session_id: string, root_total: UsageTotals, } | { "type": "LimitsUpdated", limits: ProviderLimits, } | { "type": "TurnPaused", wait: LimitWait, } | { "type": "TurnResumed", 
+usage_known: boolean, 
+/**
+ * What backs the result of a turn that changed files, as it was when the turn
+ * ended. A field here and not an event of its own: older clients ignore it.
+ */
+evidence?: TaskEvidence, } | { "type": "InputSentNow", queue_id: string, } | { "type": "UsageRecorded", record: UsageRecord, session_total: UsageTotals, root_session_id: string, root_total: UsageTotals, } | { "type": "LimitsUpdated", limits: ProviderLimits, } | { "type": "TurnPaused", wait: LimitWait, } | { "type": "TurnResumed", 
 /**
  * The user continued it before the wait ended.
  */

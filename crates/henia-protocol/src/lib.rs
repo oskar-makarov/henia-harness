@@ -184,7 +184,9 @@ pub enum Command {
     CaptureReview {
         session_id: String,
     },
-    /// Use the existing Eyes action path from the local desktop review panel.
+    /// Use the existing Eyes action path from the local desktop review panel. The action
+    /// `second_opinion` with a `SecondOpinion` as `args` has another engine review the
+    /// change of a finished turn; it answers as soon as the review has started.
     ReviewAction {
         session_id: String,
         action: String,
@@ -891,6 +893,10 @@ pub enum Command {
     /// Engines a session can go on with, the limited ones marked.
     ListEngineTargets {
         session_id: String,
+        /// Marks the engines that wrote this evidence and the one that would review it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        evidence_id: Option<String>,
     },
     /// Goes on with the same task on another engine: the session's own engine is
     /// replaced and the turn continues there with a handoff package.
@@ -1137,6 +1143,17 @@ pub enum Command {
     /// with the verify commands the gate would run.
     GetQuality {
         project_path: String,
+        /// Also the evidence of this session's latest turns, checked against the files as
+        /// they are now. The project is then the session's, and the answer has its evidence
+        /// and settings only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        session_id: Option<String>,
+        /// With `session_id`: the user looked at the result of the turn that ended then
+        /// (`SessionInfo::unseen`). The answer has no evidence.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        seen: Option<u64>,
     },
     SaveQuality {
         project_path: String,
@@ -1173,6 +1190,29 @@ pub enum Command {
     ReleaseBoardClaim {
         project_path: String,
         claim_id: String,
+    },
+    /// The pull request of the session's branch, asked through the user's `gh` at most now
+    /// and then: between that the last answer comes back.
+    GetPullRequest {
+        session_id: String,
+        /// The user asked to look now.
+        #[serde(default)]
+        now: bool,
+    },
+    /// What a push and a new pull request would be made of. Changes nothing.
+    PreparePullRequest {
+        session_id: String,
+    },
+    /// Commits, pushes and, with `open`, creates the pull request, just as the user saw it.
+    /// Never a force push, never into the branch it asks to merge into.
+    SendPullRequest {
+        session_id: String,
+        send: PullRequestSend,
+    },
+    /// Gives the session's agent what failed in CI, or what the reviewers ask for.
+    FixPullRequest {
+        session_id: String,
+        what: PullRequestFix,
     },
 }
 
@@ -1601,6 +1641,9 @@ pub enum ResponseData {
     },
     Quality {
         quality: QualityView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        evidence: Option<Vec<TaskEvidence>>,
     },
     VisualAccepted {
         keys: Vec<String>,
@@ -1611,6 +1654,20 @@ pub enum ResponseData {
     },
     Board {
         board: BoardView,
+    },
+    PullRequest {
+        view: PullRequestView,
+    },
+    PullRequestDraft {
+        draft: PullRequestDraft,
+    },
+    /// `cleaned`: the texts had values of secrets or folders of this computer in them.
+    /// Nothing was sent; the user looks at them again.
+    PullRequestSent {
+        #[ts(optional = nullable)]
+        view: Option<PullRequestView>,
+        #[ts(optional = nullable)]
+        cleaned: Option<PullRequestTexts>,
     },
 }
 
@@ -1760,6 +1817,11 @@ pub enum Event {
         /// False when the engine did not report its tokens: `usage` is then not a measurement.
         #[serde(default = "yes")]
         usage_known: bool,
+        /// What backs the result of a turn that changed files, as it was when the turn
+        /// ended. A field here and not an event of its own: older clients ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        evidence: Option<Box<TaskEvidence>>,
     },
     /// A queued message was asked to go now (`SendNow` or `Delivery::Now`).
     InputSentNow {
@@ -2011,6 +2073,19 @@ pub struct OwnerQuestion {
     pub created_at: u64,
 }
 
+/// How the last turn ended, until the user looks at it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UnseenResult {
+    /// When it ended, Unix time in milliseconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// What backs it, when it changed files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outcome: Option<EvidenceOutcome>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SessionInfo {
@@ -2089,6 +2164,11 @@ pub struct SessionInfo {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub task_id: Option<String>,
+    /// Set when a turn finished or failed and the user has not opened the session since.
+    /// Never for a subagent: its work is part of its parent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unseen: Option<UnseenResult>,
     /// How many questions of `ask_owner` wait for the owner.
     #[serde(default, skip_serializing_if = "is_zero")]
     #[ts(as = "Option<u32>", optional)]
@@ -5263,6 +5343,14 @@ pub struct EngineTarget {
     pub limited_until: Option<u64>,
     /// The engine the session runs on now.
     pub current: bool,
+    /// Worked on the change of the evidence that was asked about.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<_>", optional)]
+    pub author: bool,
+    /// Reviews that change unless the user picks another.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<_>", optional)]
+    pub reviewer: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -5350,6 +5438,60 @@ pub struct Review {
     pub engine_label: String,
     #[ts(type = "number | null")]
     pub cost_usd: Option<f64>,
+    /// The evidence whose change was reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub evidence_id: Option<String>,
+    /// When it ended, Unix time in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub at: Option<u64>,
+    /// `comments` with the file and line taken out of the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub findings: Vec<ReviewFinding>,
+    /// Why there is no result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    /// Files changed while the reviewer read them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<_>", optional)]
+    pub changed_during: bool,
+    /// Whether the project changed since the review began. `None`: not looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed_since: Option<bool>,
+    /// The reviewer still works. Never set in an event.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<_>", optional)]
+    pub running: bool,
+}
+
+/// One comment of a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewFinding {
+    /// Relative to the project, when the reviewer named a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+    pub text: String,
+}
+
+/// `args` of the review action `second_opinion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SecondOpinion {
+    pub evidence_id: String,
+    /// `None`: the engine marked `reviewer` in `ListEngineTargets`. A choice is remembered
+    /// for the engine that wrote the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<RunTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -6234,6 +6376,224 @@ pub struct GateRun {
     pub changed: Vec<String>,
 }
 
+/// What is known about the result of a turn, from the least to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceOutcome {
+    /// Nothing Henia saw checks the change.
+    Unverified,
+    /// Every check that ran did so before the last change.
+    Stale,
+    /// Something passed, and something that should have been checked was not.
+    Partial,
+    Passed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceFileStatus {
+    Added,
+    Modified,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceFile {
+    /// Relative to the project.
+    pub path: String,
+    pub status: EvidenceFileStatus,
+    /// Lines this turn added and removed. `None`: not known (a binary or large file, or
+    /// one whose earlier text Henia did not see).
+    #[ts(optional = nullable)]
+    pub added: Option<u32>,
+    #[ts(optional = nullable)]
+    pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Test,
+    Types,
+    Lint,
+    Build,
+    /// A command of the project's own whose purpose Henia cannot tell.
+    Command,
+    /// `ui_check`.
+    Layout,
+    /// `visual_compare`.
+    Visual,
+}
+
+/// Who saw the check run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceSource {
+    /// Henia ran it before the turn ended.
+    Gate,
+    /// The agent ran it through Henia.
+    Tool,
+    /// The external agent ran it itself; the exit code is from its tool log.
+    AgentLog,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceResult {
+    Passed,
+    Failed,
+    /// Screens differ from the baseline: neither good nor bad until somebody looks.
+    Changed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceCheck {
+    pub kind: EvidenceKind,
+    /// The command; empty for the layout and the visual check.
+    pub name: String,
+    /// Relative to the project; empty for the project folder.
+    pub cwd: String,
+    pub source: EvidenceSource,
+    pub result: EvidenceResult,
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    /// Layout errors, or screens that changed.
+    #[ts(optional = nullable)]
+    pub count: Option<u32>,
+    /// When it ended, Unix time in milliseconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    /// Files changed after it, still in this turn.
+    pub stale: bool,
+    /// How many times it ran in the turn; this is the last run.
+    pub runs: u32,
+}
+
+/// Why something is not verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceGapKind {
+    /// A check of the project that covers the change did not run: its command.
+    NotRun,
+    /// The user did not allow the command.
+    NotAllowed,
+    /// The command ran, its exit code did not reach Henia.
+    NoExitCode,
+    /// The command ran, its exit code is that of another program (a pipe, `|| true`).
+    ExitHidden,
+    /// Started in the background: Henia did not see how it ended.
+    Background,
+    /// Nothing in the project says how to check this change.
+    NoChecks,
+    /// Something passed, but no tests ran.
+    NoTests,
+    /// UI files changed and nobody looked at the screen.
+    NotSeen,
+    /// The layout check did not work.
+    LayoutFailed,
+    /// Outside git Henia sees only the files changed with its tools.
+    NoGit,
+    /// Henia restarted during the turn: what came before is not recorded.
+    Restarted,
+    /// The turn did not reach its end.
+    Unfinished,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceGap {
+    pub kind: EvidenceGapKind,
+    /// The command, when it is about one.
+    #[ts(optional = nullable)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceShot {
+    /// The PNG in Henia's data folder. Never part of what is copied out.
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    #[ts(optional = nullable)]
+    pub theme: Option<AppTheme>,
+    /// Files changed after it.
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EvidenceEngine {
+    /// The external agent, or the provider.
+    pub name: String,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    /// `agent:<id>` or `henia:<provider>:<model>`. Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+}
+
+/// What backs "done" for a turn that changed files: only what Henia or the tool log saw.
+/// What the agent says about it is no part of it. No absolute path of the project in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TaskEvidence {
+    pub id: String,
+    pub session_id: String,
+    /// The user message the turn answered.
+    #[ts(optional = nullable)]
+    pub message_id: Option<String>,
+    /// The start of that message.
+    pub request: String,
+    /// When the turn ended, Unix time in milliseconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub ended: TurnEnd,
+    pub outcome: EvidenceOutcome,
+    /// At most a few hundred; `files_total` counts all.
+    pub files: Vec<EvidenceFile>,
+    pub files_total: u32,
+    pub checks: Vec<EvidenceCheck>,
+    pub gaps: Vec<EvidenceGap>,
+    pub shots: Vec<EvidenceShot>,
+    /// The engines that worked in the turn, in order.
+    pub engines: Vec<EvidenceEngine>,
+    /// USD, when known.
+    #[ts(optional = nullable)]
+    pub cost: Option<f64>,
+    #[ts(optional = nullable)]
+    pub branch: Option<String>,
+    /// The commit the project was at when the turn ended.
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    /// The files were not all committed: the state is the commit and the changes on it.
+    pub uncommitted: bool,
+    /// A short hash of the files as they were.
+    pub state: String,
+    /// Whether the project changed since the turn ended. `None`: not looked at.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub changed_since: Option<bool>,
+    /// What other engines said about the change, latest first. An opinion, no check: the
+    /// outcome does not depend on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<_>", optional)]
+    pub reviews: Vec<Review>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BoardClaim {
@@ -6345,4 +6705,202 @@ pub struct SessionContent {
 pub struct HistorySeed {
     pub message_id: String,
     pub before_index: Option<String>,
+}
+
+// ---- Pull requests ----
+
+/// Why there is nothing to show or to open, for the interface to say what to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestBlock {
+    NoGit,
+    /// No commit yet.
+    NoCommit,
+    /// No remote on GitHub.
+    NoRemote,
+    /// `gh` is not installed.
+    NoGh,
+    SignedOut,
+    /// The account of `gh` does not see the repository.
+    NoAccess,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestReview {
+    Approved,
+    ChangesRequested,
+    /// The repository wants a review that is not there yet.
+    Required,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestCheck {
+    pub name: String,
+    /// Only an https address.
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+    /// The log can be read: a job of GitHub Actions.
+    pub log: bool,
+}
+
+/// What a reviewer asks for and nobody has resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestRemark {
+    pub author: String,
+    #[ts(optional = nullable)]
+    pub path: Option<String>,
+    #[ts(optional = nullable)]
+    pub line: Option<u32>,
+    pub text: String,
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequest {
+    pub number: u32,
+    pub url: String,
+    pub title: String,
+    /// `owner/name` it asks to merge into.
+    pub repo: String,
+    pub base: String,
+    pub branch: String,
+    pub state: PullRequestState,
+    pub conflicts: bool,
+    pub passed: u32,
+    pub pending: u32,
+    /// Skipped, neutral or cancelled.
+    pub skipped: u32,
+    /// More checks than were read.
+    pub unread: u32,
+    pub failed: Vec<PullRequestCheck>,
+    #[ts(optional = nullable)]
+    pub review: Option<PullRequestReview>,
+    pub remarks: Vec<PullRequestRemark>,
+    /// Open remarks of people without a role in the repository. They stay on GitHub and are
+    /// not given to the agent.
+    pub outside: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestView {
+    #[ts(optional = nullable)]
+    pub pull: Option<PullRequest>,
+    #[ts(optional = nullable)]
+    pub block: Option<PullRequestBlock>,
+    /// The last look failed; `pull` is then what was known before.
+    #[ts(optional = nullable)]
+    pub error: Option<String>,
+    #[ts(optional = nullable, type = "number | null")]
+    pub checked_at: Option<u64>,
+    /// Commits of the branch that are not on GitHub.
+    pub ahead: u32,
+    /// Files changed and not committed.
+    pub changed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestChange {
+    /// Relative to the repository.
+    pub path: String,
+    pub status: EvidenceFileStatus,
+    /// Its content as it was shown, to notice a later change.
+    pub stamp: String,
+    /// Changed by this session, and not a file that usually holds secrets.
+    pub picked: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestDraft {
+    #[ts(optional = nullable)]
+    pub block: Option<PullRequestBlock>,
+    /// `owner/name` the pull request goes to.
+    pub repo: String,
+    /// `owner/name` the branch goes to: another one for a fork.
+    pub from: String,
+    /// Everyone can read the repository.
+    pub public: bool,
+    pub base: String,
+    pub branch: String,
+    /// The branch does not exist yet: the project is on the main branch, or on none.
+    pub new_branch: bool,
+    /// The commit the project is at.
+    pub head: String,
+    pub changes: Vec<PullRequestChange>,
+    /// Changed files past the ones listed.
+    pub more_changes: u32,
+    /// Subjects of the commits it would have, newest first.
+    pub commits: Vec<String>,
+    /// Files those commits change.
+    pub files: Vec<String>,
+    pub title: String,
+    /// The project's template for descriptions.
+    #[ts(optional = nullable)]
+    pub template: Option<String>,
+    /// The open pull request the branch has already: a push updates it.
+    #[ts(optional = nullable)]
+    pub number: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestPick {
+    pub path: String,
+    pub stamp: String,
+}
+
+/// The texts others will read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestTexts {
+    pub title: String,
+    pub body: String,
+    /// The message of the commit.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullRequestSend {
+    /// `repo`, `from`, `base` and `head` of the draft: when one is another by now, nothing
+    /// is sent.
+    pub repo: String,
+    pub from: String,
+    pub base: String,
+    pub head: String,
+    pub branch: String,
+    /// Files to commit first; empty commits nothing.
+    pub files: Vec<PullRequestPick>,
+    pub texts: PullRequestTexts,
+    /// Create the pull request after the push; `false` only pushes to the one that is there.
+    pub open: bool,
+    pub draft: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestFix {
+    Ci,
+    Remarks,
 }

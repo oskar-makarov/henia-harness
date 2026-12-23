@@ -1,8 +1,8 @@
 # Henia
 
-Henia is a free, open source desktop harness for AI coding agents. It runs on Windows and
-Linux and works with any model behind an OpenAI-compatible API, or with an agent CLI you
-already have installed, such as Claude Code, Codex or Gemini CLI.
+Henia is a free, open source desktop harness for AI coding agents. It runs on Windows,
+Linux and macOS and works with any model behind an OpenAI-compatible API, or with an agent
+CLI you already have installed, such as Claude Code, Codex or Gemini CLI.
 
 Website and downloads: **[henia.tech](https://henia.tech)**
 
@@ -47,10 +47,11 @@ until you restart.
   "Windows protected your PC" on the first start: click **More info**, then **Run anyway**.
 - **Linux**: the AppImage. Make it executable (`chmod +x Henia_*.AppImage`) and run it.
   It needs FUSE (`libfuse2` on Ubuntu 22.04 and later).
-- **macOS** (Apple silicon and Intel): not part of the releases yet. The `macOS build`
-  workflow builds them. They are not notarized (there is no Apple Developer account), so
-  after the first start attempt open System Settings, Privacy & Security, and click
-  **Open Anyway**.
+- **macOS** (Apple silicon and Intel): the disk image; drag Henia to Applications. The
+  builds are signed ad hoc, not by Apple, and not notarized (there is no Apple Developer
+  account), so after the first start attempt open System Settings, Privacy & Security, and
+  click **Open Anyway**. They are built on GitHub and have not been tested by us on a real
+  Mac: please report what does not work.
 
 ## Build from source
 

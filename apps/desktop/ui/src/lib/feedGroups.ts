@@ -17,6 +17,34 @@ function parts(item: Answer) {
   return cached;
 }
 
+type Turn = Extract<FeedItem, { type: 'turn' }>;
+type Gate = Extract<FeedItem, { type: 'gate' }>;
+const carded = new WeakMap<Turn, { gate: Gate; turn: Turn }>();
+
+/** The turn with its last checks inside its card: they are not told twice. */
+function withGate(turn: Turn, gate: Gate): Turn {
+  let cached = carded.get(turn);
+  if (cached?.gate !== gate) {
+    cached = { gate, turn: { ...turn, gate: gate.gate } };
+    carded.set(turn, cached);
+  }
+  return cached.turn;
+}
+
+/** Takes the line of the turn's last checks out of the rows. */
+function takeGate(rows: FeedRow[]): Gate | null {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.type !== 'item') continue;
+    if (row.item.type === 'user' || row.item.type === 'turn') return null;
+    if (row.item.type !== 'gate') continue;
+    if (!row.item.gate.passed && !row.item.gate.gave_up) return null;
+    rows.splice(i, 1);
+    return row.item;
+  }
+  return null;
+}
+
 /** Keep answers and questions visible, while adjacent internal steps share one disclosure. */
 export function groupFeed(items: FeedItem[], queued: SessionState['queued'] = []): FeedRow[] {
   const rows: FeedRow[] = [];
@@ -30,6 +58,9 @@ export function groupFeed(items: FeedItem[], queued: SessionState['queued'] = []
     else if (item.type === 'assistant') {
       if (item.reasoning || !item.text) action(parts(item).action);
       if (item.text) rows.push({ type: 'item', item: parts(item).answer });
+    } else if (item.type === 'turn' && item.evidence) {
+      const gate = takeGate(rows);
+      rows.push({ type: 'item', item: gate ? withGate(item, gate) : item });
     } else rows.push({ type: 'item', item });
   }
   const pending = queued.filter((input) => input.state !== 'delivered' && queuedChildReport(input));

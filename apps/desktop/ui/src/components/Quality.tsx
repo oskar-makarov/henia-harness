@@ -319,7 +319,18 @@ function checkStatus(c: GateCheck): string {
   return t('gate.red');
 }
 
-function CheckRow({ c }: { c: GateCheck }) {
+/** What a check of the gate left to look at: a command's output, the measured or compared screens. */
+export function CheckBody({ c }: { c: GateCheck }) {
+  return (
+    <>
+      {c.output && <pre className="hookline-b mono">{c.output}</pre>}
+      {c.result?.kind === 'ui_check' && <UiCheckCard r={c.result} />}
+      {c.result?.kind === 'visual' && <VisualCard r={c.result} />}
+    </>
+  );
+}
+
+export function CheckRow({ c }: { c: GateCheck }) {
   const [open, setOpen] = useState(!c.ok);
   const body = c.output || c.result || (c.kind === 'board' && c.summary);
   const warn = c.kind === 'visual' && c.summary.startsWith('changed');
@@ -333,9 +344,7 @@ function CheckRow({ c }: { c: GateCheck }) {
         {c.duration_ms > 0 && <span className="xs t3 num">{fmtDuration(c.duration_ms)}</span>}
         {body ? <Icon name={open ? 'down' : 'right'} size="xs" /> : <span className="i i-xs" aria-hidden="true" />}
       </button>
-      {open && c.output && <pre className="hookline-b mono">{c.output}</pre>}
-      {open && c.result?.kind === 'ui_check' && <UiCheckCard r={c.result} />}
-      {open && c.result?.kind === 'visual' && <VisualCard r={c.result} />}
+      {open && <CheckBody c={c} />}
     </li>
   );
 }

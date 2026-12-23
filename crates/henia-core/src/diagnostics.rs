@@ -51,7 +51,18 @@ choices!(UiAction {
     Click,
     Change,
     Navigation,
-    Shutdown
+    Shutdown,
+    Scroll
+});
+// What moved a feed's scroll position.
+choices!(UiReason {
+    Wheel,
+    Follow,
+    Restore,
+    Older,
+    Unhide,
+    Shrink,
+    External
 });
 choices!(UiPhase { Begin, End, State });
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +146,18 @@ pub struct UiEntry {
     pub target: Option<UiTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<UiReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_from: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_to: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stick: Option<u8>,
 }
 
 // Separate wire type keeps both serde callers and Rust callers on the same validator.
@@ -158,6 +181,12 @@ struct UiWire {
     code: Option<UiCode>,
     target: Option<UiTarget>,
     dropped: Option<u32>,
+    reason: Option<UiReason>,
+    scroll_from: Option<u32>,
+    scroll_to: Option<u32>,
+    scroll_height: Option<u32>,
+    items: Option<u32>,
+    stick: Option<u8>,
 }
 
 impl TryFrom<UiWire> for UiEntry {
@@ -180,6 +209,12 @@ impl TryFrom<UiWire> for UiEntry {
             code: w.code,
             target: w.target,
             dropped: w.dropped,
+            reason: w.reason,
+            scroll_from: w.scroll_from,
+            scroll_to: w.scroll_to,
+            scroll_height: w.scroll_height,
+            items: w.items,
+            stick: w.stick,
         };
         entry.validate()?;
         Ok(entry)
@@ -207,6 +242,12 @@ impl UiEntry {
             || self.elapsed_ms.is_some_and(|n| n > 86_400_000)
             || self.bytes.is_some_and(|n| n > 50_331_648)
             || self.close_code.is_some_and(|n| !(1000..=4999).contains(&n))
+            || [self.scroll_from, self.scroll_to, self.scroll_height]
+                .into_iter()
+                .flatten()
+                .any(|n| n > 50_331_648)
+            || self.items.is_some_and(|n| n > 1_000_000)
+            || self.stick.is_some_and(|n| n > 1)
         {
             return Err("invalid_ui_entry");
         }
@@ -1071,12 +1112,10 @@ struct Rotating {
 }
 impl Rotating {
     fn open(data_dir: &Path, limit: u64) -> io::Result<Self> {
-        for ancestor in data_dir.ancestors() {
-            if ancestor.exists() && !no_links(ancestor)?.is_dir() {
-                return Err(io::Error::other("diagnostics_directory"));
-            }
-        }
+        // The data folder may lie behind a link the user or the system made (`/var` on macOS);
+        // everything else of Henia is there too. Inside it no link is followed.
         fs::create_dir_all(data_dir)?;
+        let data_dir = &fs::canonicalize(data_dir)?;
         let dir = data_dir.join("diagnostics");
         let builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -1409,6 +1448,30 @@ mod tests {
         assert!(serde_json::from_value::<UiEntry>(serde_json::to_value(valid).unwrap()).is_ok());
     }
 
+    /// The page and the core keep the same list: an entry the core does not know would take
+    /// its whole batch with it.
+    #[test]
+    fn everything_the_schema_allows_from_the_page_is_accepted() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../diagnostics/schema.json")).unwrap();
+        let base = serde_json::json!({ "area": "ui", "action": "click", "phase": "state" });
+        let accepted = |key: &str, value: &serde_json::Value| {
+            let mut entry = base.clone();
+            entry[key] = value.clone();
+            serde_json::from_value::<UiEntry>(entry).is_ok()
+        };
+        for (key, values) in schema["ui"]["enums"].as_object().unwrap() {
+            for value in values.as_array().unwrap() {
+                assert!(accepted(key, value), "{key}: {value}");
+            }
+        }
+        for (key, range) in schema["ui"]["numbers"].as_object().unwrap() {
+            for value in range.as_array().unwrap() {
+                assert!(accepted(key, value), "{key}: {value}");
+            }
+        }
+    }
+
     #[test]
     fn entire_ui_batch_validates_before_any_record_is_sent() {
         let dir = tempfile::tempdir().unwrap();
@@ -1656,6 +1719,12 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         symlink(outside.path(), dir.path().join("diagnostics")).unwrap();
         assert!(!DiagnosticsOwner::open(dir.path()).handle().is_enabled());
+        // The way to the data folder may be a link, the journal in it may not.
+        let link = outside.path().join("data");
+        let real = tempfile::tempdir().unwrap();
+        symlink(real.path(), &link).unwrap();
+        assert!(DiagnosticsOwner::open(&link).handle().is_enabled());
+        assert!(real.path().join("diagnostics/harness.jsonl").exists());
         fs::remove_file(dir.path().join("diagnostics")).unwrap();
         fs::create_dir(dir.path().join("diagnostics")).unwrap();
         fs::set_permissions(

@@ -995,6 +995,10 @@ html.kb .win.remote{padding-bottom:0}
   .remote .comp-opts{flex-wrap:nowrap}
   .remote :is(.msg-fold,.thread-line){min-height:var(--size-touch)}
   .remote .msg-fold{margin-block:0 calc(-1 * var(--space-2))}
+  .remote :is(.turn-ev,.attn-entry,.ev-card .btn,button.ev-row){min-height:var(--size-touch)}
+  .remote button.ev-row{align-items:center}
+  .remote button.ev-row>.i{align-self:center;margin-top:0}
+  .remote .ev-shot{height:var(--size-touch)}
   /* A subagent keeps its name, its tokens and the arrow. */
   .remote .sub-main{grid-template-columns:var(--size-col-icon) minmax(0,1fr) auto var(--size-icon-sm)}
   .remote .sub-main>.sub-model,.remote .sub-main>.sub-act{display:none}
@@ -1484,9 +1488,85 @@ html.quick-win #root{height:100vh}
 /* ---------- The end of a turn: one quiet line ---------- */
 .turn-line{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-height:var(--size-control-sm);margin-top:calc(-1 * var(--space-1));font-size:var(--text-xs);color:var(--color-text-tertiary)}
 .turn-line>span{display:inline-flex;align-items:center;gap:var(--space-1);padding-inline:var(--space-1-5)}
-.turn-info,.turn-files{display:inline-flex;align-items:center;gap:var(--space-1);height:var(--size-control-sm);padding:0 var(--space-1-5);border-radius:var(--rin);color:inherit;line-height:1}
-.turn-info:hover,.turn-files:hover{background:var(--color-hover);color:var(--color-text-secondary)}
-.turn-info:focus-visible,.turn-files:focus-visible{outline:none;box-shadow:inset var(--shadow-focus)}
+.turn-info,.turn-files,.turn-ev{display:inline-flex;align-items:center;gap:var(--space-1);height:var(--size-control-sm);padding:0 var(--space-1-5);border-radius:var(--rin);color:inherit;line-height:1}
+.turn-info:hover,.turn-files:hover,.turn-ev:hover,.turn-ev[aria-expanded="true"]{background:var(--color-hover);color:var(--color-text-secondary)}
+.turn-info:focus-visible,.turn-files:focus-visible,.turn-ev:focus-visible{outline:none;box-shadow:inset var(--shadow-focus)}
+.turn-ev{min-width:0;color:var(--color-text-secondary)}
+/* The card behind it: what backs the result, in the agent's own bubble. */
+.ev-card{display:flex;flex-direction:column;gap:var(--space-3);box-sizing:border-box;min-width:0;padding:var(--space-3) var(--space-4);border-radius:var(--radius-card);background:var(--color-msg-agent);font-size:var(--text-sm)}
+.turn-line+.ev-card{margin-top:calc(-1 * var(--space-2))}
+.ev-card :is(p,h4,ul){margin:0;padding:0}
+.ev-card ul{list-style:none}
+.ev-req{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--color-text-secondary);overflow-wrap:anywhere}
+.ev-sec{display:flex;flex-direction:column;gap:var(--space-1);min-width:0}
+.ev-sec h4{font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--color-text-secondary)}
+.ev-row{display:flex;align-items:baseline;gap:var(--space-2);width:100%;min-width:0;padding-block:var(--space-1);border-radius:var(--radius-xs);font-size:var(--text-xs);color:var(--color-text-primary);text-align:start}
+.ev-row>.i{flex:none;align-self:flex-start;margin-top:var(--space-0-5)}
+button.ev-row:hover{background:var(--color-hover)}
+button.ev-row:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+.ev-k{flex:none}
+.ev-n{display:flex;flex-wrap:wrap;flex:1 1 0;gap:0 var(--space-2);min-width:0;overflow-wrap:anywhere}
+.ev-n>*{min-width:0}
+.ev-s,.ev-lines{flex:none;max-width:50%;color:var(--color-text-secondary);text-align:end}
+.ev-s.del{color:var(--color-danger-text)}
+@media (max-width:640px){
+  /* How a check ended goes under its command. */
+  .ev-row:has(>.ev-s){display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:0 var(--space-2)}
+  .ev-row>.ev-s{grid-column:2/-1;grid-row:2;max-width:none;text-align:start}
+}
+.ev-more{align-self:flex-start}
+.attn-entry{display:flex;align-items:center;gap:var(--space-2);width:100%;min-height:var(--size-control-sm);padding:var(--space-1-5) var(--space-3);border-radius:var(--rin);color:var(--color-text-secondary);text-align:start}
+.attn-entry:hover{background:var(--color-hover)}
+.attn-entry:focus-visible,.attn-row:focus-visible{outline:none;box-shadow:inset var(--shadow-focus)}
+.attn-entry>.caps{flex:1;min-width:0}
+.attn-n{min-width:18px;padding-inline:var(--space-1-5);border-radius:var(--radius-full);background:var(--color-accent);color:var(--color-on-accent);font-size:var(--text-2xs);font-weight:var(--weight-medium);line-height:18px;text-align:center}
+.attn-r{display:inline-flex;align-items:center;gap:var(--space-0-5);font-size:var(--text-2xs);color:var(--color-text-tertiary)}
+.sb-toggle{position:relative}
+.sb-toggle.asks::after{content:"";position:absolute;inset-block-start:2px;inset-inline-end:2px;width:7px;height:7px;border-radius:50%;background:var(--color-accent);pointer-events:none}
+.space-choice.asks::after{content:"";position:absolute;inset-block-start:3px;inset-inline-end:3px;width:7px;height:7px;border-radius:50%;background:var(--color-accent);pointer-events:none}
+.modal.attn{max-width:min(640px,calc(100vw - 2 * var(--space-6)))}
+.attn-list{display:flex;flex-direction:column;gap:var(--space-4);outline:none}
+.attn-list :is(h5,ul){margin:0;padding:0}
+.attn-list ul{display:flex;flex-direction:column;gap:var(--space-1);list-style:none}
+.attn-list h5{padding-block-end:var(--space-1)}
+.attn-item{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;box-sizing:border-box}
+.attn-item:has(.perm){padding-block-end:var(--space-3)}
+.attn-item.settled{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;align-items:center;gap:0 var(--space-3);padding:var(--space-1-5) var(--space-2)}
+.attn-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);width:100%;min-height:var(--size-touch);padding:var(--space-1) var(--space-2);border-radius:var(--rin);color:var(--color-text-primary);text-align:start}
+.attn-row:hover{background:var(--color-hover)}
+.attn-t{display:flex;flex-direction:column;min-width:0;line-height:var(--leading-snug)}
+[dir="rtl"] .attn-t>.trunc{unicode-bidi:normal}
+.attn-t>.xs{display:flex;flex-wrap:wrap;gap:0 var(--space-2);min-width:0}
+.attn-t>.xs>*{min-width:0;overflow-wrap:anywhere}
+.attn-note{margin:0;padding-inline:var(--space-2)}
+.attn-empty{margin:0;padding-block:var(--space-4);text-align:center}
+.attn-all{align-self:flex-start}
+@media (max-width:640px){
+  .scrim.overlay:has(>.attn){grid-template:minmax(0,1fr)/minmax(0,1fr);padding:0;place-items:stretch}
+  .scrim.overlay>.modal.attn{max-width:none;height:100%;max-height:none;border-radius:0;padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}
+  .modal.attn .modal-b{padding-inline:var(--space-3)}
+  .attn-entry,.modal.attn :is(.perm-f .btn,.attn-note .btn,.attn-all,.modal-h .btn){min-height:var(--size-touch)}
+  .modal.attn .modal-h .btn{min-width:var(--size-touch)}
+}
+.op{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;padding-block-end:var(--space-1)}
+.op+.op{margin-top:var(--space-2)}
+.op>.ev-row>.spin{align-self:center}
+.op-text,.op-list{padding-inline-start:calc(var(--space-2) + 14px)!important;font-size:var(--text-xs);color:var(--color-text-secondary);overflow-wrap:anywhere}
+.op-list{display:flex;flex-direction:column;gap:var(--space-1)}
+.op-list>li{display:flex;flex-wrap:wrap;gap:0 var(--space-2);color:var(--color-text-primary)}
+.op-list bdi{min-width:0}
+.op-acts{display:flex;flex-wrap:wrap;gap:var(--space-2);padding-inline-start:calc(var(--space-2) + 14px)}
+.op-ask,.op-none{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.op-go{max-width:100%}
+ul+.op-ask,ul+.op-none{margin-top:var(--space-2)}
+.turn-op{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev-shots{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.ev-shot{display:grid;grid-template:100%/100%;place-items:center;width:96px;height:60px;overflow:hidden;border-radius:var(--radius-xs);background:var(--color-bg-sunken)}
+.ev-shot img{width:100%;height:100%;object-fit:cover;object-position:top}
+.ev-shot.stale img{opacity:.5}
+.ev-shot:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
+.ev-foot{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
+.ev-note{display:flex;flex-wrap:wrap;gap:0 var(--space-3);font-size:var(--text-xs);color:var(--color-text-secondary)}
 .tip.rich .tip-h{font-weight:var(--weight-medium)}
 
 /* ---------- A folded list with its count ---------- */

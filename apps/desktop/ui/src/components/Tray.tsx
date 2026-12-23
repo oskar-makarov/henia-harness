@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { fmtCost, fmtTokens } from '../lib/format';
 import { shell, type TrayItem, type TrayState } from '../lib/shell';
 import { Modal } from './ui';
+import { asks, attention } from '../lib/attention';
 import { useUpdates, type UpdateView } from '../lib/updates';
 import { updateLine } from './Updates';
 import { feature } from '../lib/privacy';
@@ -30,7 +31,9 @@ function updateItem(update: UpdateView | null): TrayItem {
 function trayState(all: SessionInfo[], usage: UsageSummary | null, update: UpdateView | null = null): TrayState {
   const summaries = all.filter((s) => s.kind !== 'subagent');
   const working = summaries.filter((s) => WORKING.has(s.state));
-  const needs = summaries.filter((s) => NEEDS_YOU.has(s.state));
+  // The same list as in the queue: a session once, whoever in it asks.
+  const waiting = new Set(attention(all).filter(asks).map((i) => i.sessionId));
+  const needs = summaries.filter((s) => waiting.has(s.id));
   const item = (id: string, label: string, enabled = true): TrayItem => ({ id, label, enabled });
   const sep = item('', '', false);
   const items: TrayItem[] = [item('open', t('tray.open')), sep];

@@ -8,7 +8,7 @@
 // a session with a model, one turn. It also checks that nothing was written outside the
 // data folder it was given. On Linux run it under xvfb-run. Exits non-zero on failure.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -51,7 +51,9 @@ const providerUrl = `http://127.0.0.1:${provider.address().port}/v1`;
 
 // ---------- The app ----------
 
-const work = mkdtempSync(join(tmpdir(), 'henia-smoke-'));
+// The real path: the app keeps no diagnostics journal when a folder above its data is a link,
+// and on macOS the temp folder is under /var, a link to /private/var.
+const work = realpathSync(mkdtempSync(join(tmpdir(), 'henia-smoke-')));
 const data = join(work, 'data');
 const report = join(work, 'report.json');
 const app = spawn(exe, [], { env: { ...process.env, HENIA_DATA_DIR: data, HENIA_SMOKE_REPORT: report }, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -129,13 +131,25 @@ try {
   console.log('ok   one turn ran to the end');
   core.close();
 
-  const journal = await until(() => {
+  const readJournal = () => {
     const dir = join(data, 'diagnostics');
     if (!existsSync(dir)) return null;
-    const text = readdirSync(dir).filter(name => /^harness.*\.jsonl$/.test(name)).map(name => readFileSync(join(dir, name), 'utf8')).join('');
+    const files = readdirSync(dir).filter(name => /^harness.*\.jsonl$/.test(name));
+    const text = files.map(name => readFileSync(join(dir, name), 'utf8')).join('');
     const entries = text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
-    return entries.some(entry => entry.name === 'SendMessage' && entry.phase === 'end') && entries.some(entry => entry.ui?.area === 'startup') && { text, entries };
-  }, 'local harness diagnostics', 5000);
+    return { text, entries, files: files.length, sent: entries.some(entry => entry.name === 'SendMessage' && entry.phase === 'end'), startup: entries.some(entry => entry.ui?.area === 'startup') };
+  };
+  const journal = await until(() => {
+    const now = readJournal();
+    return now?.sent && now.startup && now;
+  }, 'local harness diagnostics', 5000).catch(error => {
+    // Counts only, never the records themselves.
+    const now = readJournal();
+    if (!now) throw new Error(`${error.message}: the app made no diagnostics folder, so its journal is off`);
+    const count = (test) => now.entries.filter(test).length;
+    const dropped = now.entries.reduce((sum, entry) => sum + (entry.dropped ?? 0) + (entry.ui?.dropped ?? 0), 0);
+    throw new Error(`${error.message}: end of SendMessage ${now.sent ? 'found' : 'MISSING'}, startup from the UI ${now.startup ? 'found' : 'MISSING'} (${now.files} files, ${now.entries.length} records, ${count(entry => entry.ui)} from the UI, ${dropped} dropped)`);
+  });
   for (const secret of ['smoke-key', providerUrl, r.endpoint, 'Reply with the single word: ready.']) {
     if (journal.text.includes(secret)) throw new Error('private fixture content leaked into diagnostics');
   }

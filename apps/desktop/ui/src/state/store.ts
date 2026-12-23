@@ -18,6 +18,7 @@ import { useTerminals } from '../lib/terminals';
 import { followFeed, revealWaiting } from '../lib/feedScroll';
 import { sessionProject, withoutCopyProjects } from '../lib/sessionProject';
 import { usableAgents } from '../lib/agentPrefs';
+import { answeredRequests } from '../lib/attention';
 
 const restored = loadWorkspace();
 const PANEL_TABS: PanelTab[] = ['plan', 'changes', 'terminal', 'agents', 'board', 'schedules', 'browser', 'preview', 'files', 'serial'];
@@ -82,6 +83,8 @@ interface AppState {
   historyPaging: Record<string, HistoryPaging>;
   loadOlder(id: string): Promise<void>;
   retryHistory(id: string): void;
+  /** Asks whether the evidence of the session's turns still holds for its files. `again`: even just after the last answer. */
+  refreshEvidence(id: string, again?: boolean): Promise<void>;
   loadHistoryContent(id: string, ref: HistoryRef): Promise<void>;
   connection: ConnectionState;
   /** Folders known as projects: from sessions and from folders the user opened. */
@@ -153,8 +156,8 @@ interface AppState {
   cancelQueued(queueId: string): void;
   /** `owner`: the session that asked, when not the active one (a subagent). */
   resolvePermission(requestId: string, decision: Decision, command?: string, owner?: string): Promise<void>;
-  /** Answers a question of the agent in the open session; `null` skips it. */
-  answerQuestion(questionId: string, answer: string | null): Promise<void>;
+  /** Answers a question of the agent; `null` skips it. `owner`: the session that asked, when not the open one. */
+  answerQuestion(questionId: string, answer: string | null, owner?: string): Promise<void>;
   /** Loads a session's history without opening it: a subagent's own feed. */
   loadSession(id: string): void;
   setModel(providerId: string, model: string): void;
@@ -265,6 +268,10 @@ function upsert(list: SessionInfo[], s: SessionInfo): SessionInfo[] {
 }
 
 const withProject = (projects: string[], path: string) => (path && !projects.includes(path) && !read<string[]>(HIDDEN_PROJECTS_KEY, []).includes(path) ? [...projects, path] : projects);
+
+/** Answers about the evidence of a session, shared for a moment. */
+const evidenceReads = new Map<string, Promise<void>>();
+const EVIDENCE_FRESH_MS = 1_000;
 
 export const useApp = create<AppState>((set, get) => {
   const applyLocal = (sessionId: string, e: LocalEvent) =>
@@ -566,6 +573,19 @@ export const useApp = create<AppState>((set, get) => {
     loadOlder: older,
     loadHistoryContent: hydrate,
     retryHistory(id) { fragmentRefreshes.delete(id); void load(id); },
+    refreshEvidence(id, again) {
+      const asked = evidenceReads.get(id);
+      if (asked && !again) return asked;
+      const project_path = get().sessions[id]?.summary.project_path;
+      if (project_path === undefined) return Promise.resolve();
+      // Every card of the feed asks as it appears: one answer is for all of them. A core
+      // that cannot tell leaves the cards saying that it is not known.
+      const read = transport.request({ type: 'GetQuality', project_path, session_id: id })
+        .then((r) => { if (r.evidence?.length) applyLocal(id, { type: 'EvidenceRead', evidence: r.evidence }); }, () => undefined)
+        .finally(() => setTimeout(() => evidenceReads.delete(id), EVIDENCE_FRESH_MS));
+      evidenceReads.set(id, read);
+      return read;
+    },
     connection: 'connecting',
     projects: read<string[]>(PROJECTS_KEY, []),
     projectPath: '',
@@ -828,8 +848,8 @@ export const useApp = create<AppState>((set, get) => {
       const id = active();
       if (id) void call(() => transport.request({ type: 'CancelQueued', session_id: id, queue_id }));
     },
-    async answerQuestion(question_id, answer) {
-      const id = active();
+    async answerQuestion(question_id, answer, owner) {
+      const id = owner ?? active();
       if (!id) return;
       try {
         await transport.request({ type: 'AnswerQuestion', session_id: id, question_id, answer });
@@ -841,9 +861,8 @@ export const useApp = create<AppState>((set, get) => {
     },
     async resolvePermission(request_id, decision, command, owner) {
       if (get().historyPaging[owner ?? get().activeId ?? '']?.livePending) throw Error(t('feed.historyLivePending'));
-      const id = active();
-      if (!id) return;
-      const asker = owner ?? id;
+      const asker = owner ?? active();
+      if (!asker) return;
       const wire =
         decision === 'deny'
           ? ({ type: 'Deny' } as const)
@@ -857,7 +876,12 @@ export const useApp = create<AppState>((set, get) => {
         if (remoteClient && wire.type !== 'Deny' && !(await confirmPresence())) return;
         await transport.request({ type: 'ResolvePermission', session_id: asker, request_id, decision: wire });
         // Only an ACK settles the original card; an invalidated cache stays absent.
-        set((st) => st.sessions[id] ? ({ sessions: { ...st.sessions, [id]: reduce(st.sessions[id], { type: 'PermissionAnswered', request_id, decision }, Date.now()) } }) : st);
+        answeredRequests.add(request_id);
+        // The card is in the asker's feed and, for a subagent, in its parent's.
+        set((st) => {
+          const shown = Object.entries(st.sessions).filter(([, s]) => s.items.some((it) => it.type === 'permission' && it.id === request_id));
+          return shown.length ? { sessions: { ...st.sessions, ...Object.fromEntries(shown.map(([id, s]) => [id, reduce(s, { type: 'PermissionAnswered', request_id, decision }, Date.now())])) } } : st;
+        });
       } catch (error) {
         get().fail(error);
         throw error;

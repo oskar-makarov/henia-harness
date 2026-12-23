@@ -21,7 +21,10 @@ import { useChildren } from '../state/children';
 import { fmtList, t, type Key } from '../i18n';
 import { fmtMemory } from '../lib/memorySize';
 import { coreText } from '../i18n/core';
+import { enterAllows, simplePermission } from '../lib/attention';
+import { useSettled } from '../lib/settled';
 import { isSignInError, startSignIn } from '../lib/signin';
+import { useAttention } from '../state/attention';
 import { cx, fmtClock, fmtDecimal, fmtCost, fmtDuration, fmtMessageTime, fmtSpan, fmtTokens } from '../lib/format';
 import { DocumentCards, Markdown } from './Markdown';
 import { fileName, splitAttachments } from '../lib/attachments';
@@ -32,6 +35,7 @@ import { CopyButton, Elapsed, Icon, IconButton, Mark, useNow, type MenuTrigger }
 import { PickMenu } from './PickMenu';
 import { AppShotCard, ImageGrid, ShotCard, UiCheckCard, VideoCard } from './Widgets';
 import { CaptureCard, MqttCard, SerialCard, SimulatorCard } from './Hardware';
+import { EvidenceButton, EvidenceCard } from './Evidence';
 import { AppLogsCard, GateLine, LogsBadge, useLastAppView, VisualCard } from './Quality';
 import { budgetNoticeText } from './Budget';
 import { UserText } from './UserText';
@@ -871,11 +875,17 @@ function Removal({ removal }: { removal: NonNullable<Item<'permission'>['request
   );
 }
 
-function Permission({ item }: { item: Item<'permission'> }) {
+/**
+ * `queue`: shown in the queue of what waits, away from its session. It says the same as in
+ * the feed and answers once or not at all; what the queue may not allow leads to the session.
+ */
+export function Permission({ item, queue }: { item: Item<'permission'>; queue?: { args: string | undefined; layout: string; onOpen(): void; onAnswered(): void } }) {
   const resolvePermission = useApp((s) => s.resolvePermission);
-  const [answering, setAnswering] = useState(false);
+  const [busy, setAnswering] = useState(false);
+  const answering = !useSettled(queue?.layout) || busy;
   const inFlight = useRef(false);
   const pending = item.decision === null;
+  const answered = queue?.onAnswered;
   // A subagent's request is answered in its own session.
   const resolve = useCallback(async (rid: string, d: Decision, cmd?: string) => {
     if (!pending || inFlight.current) return;
@@ -883,40 +893,44 @@ function Permission({ item }: { item: Item<'permission'> }) {
     setAnswering(true);
     try {
       await resolvePermission(rid, d, cmd, item.owner);
+      answered?.();
     } catch {
       // The store shows the error; the pending card remains available for retry.
     } finally {
       inFlight.current = false;
       setAnswering(false);
     }
-  }, [resolvePermission, item.owner, pending]);
+  }, [resolvePermission, item.owner, pending, answered]);
   const [edited, setEdited] = useState<string | null>(null);
   const id = item.id;
   const r = item.request;
   const text = permissionText(r);
   const paths = r.kind === 'edit' || r.kind === 'read_outside' ? r.paths ?? [] : [];
   // A connector tool is shown with the arguments the call really carries, not only its name.
-  const args = useActive((s) => (r.kind === 'tool' ? s.items.flatMap((it) => (it.type === 'tools' ? it.calls : [])).find((c) => c.id === r.call_id)?.arguments : undefined));
+  const own = useActive((s) => (r.kind === 'tool' ? s.items.flatMap((it) => (it.type === 'tools' ? it.calls : [])).find((c) => c.id === r.call_id)?.arguments : undefined));
+  const args = queue ? queue.args : own;
+  const inPlace = !queue || simplePermission(r, args);
+  const quiet = !!queue;
   const subject = args ? `${text.subject} ${args}` : paths.length === 1 ? paths[0] : text.subject;
 
   // Enter allows only when no text field or control has focus, so a
   // keystroke meant for the composer can never approve a command by accident.
   useEffect(() => {
-    if (!pending || answering) return;
+    if (!pending || answering || quiet) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement;
       const typing = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target.isContentEditable;
       const onControl = target.closest('button, a, summary, [role="menu"], [role="dialog"]') !== null;
-      if (typing || onControl) return;
-      if (e.key === 'Enter') {
+      // The queue lies over the feed: a key meant for it answers nothing behind it.
+      if (enterAllows(e.key, { typing, onControl, queueOpen: useAttention.getState().open })) {
         e.preventDefault();
         resolve(id, 'allow_once');
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [pending, answering, id, resolve]);
+  }, [pending, answering, id, resolve, quiet]);
 
   if (!pending) {
     const denied = item.decision === 'deny' || item.decision === 'stopped';
@@ -981,22 +995,23 @@ function Permission({ item }: { item: Item<'permission'> }) {
         <p className="xs">{r.kind === 'secret' ? t('perm.secretNote') : r.kind === 'hardware' ? t('perm.wantsHardware') : isCommand ? t('perm.wantsRun', { tool: r.tool }) : merge ? t('perm.wantsMerge') : r.kind === 'budget' ? t('perm.wantsBudget') : r.kind === 'promise' ? t('perm.wantsPromise') : r.kind === 'tool' ? t('perm.wantsTool', { tool: r.tool }) : r.kind === 'site' ? t('perm.wantsSite'): r.kind === 'internet' ? t(r.tool === 'web_search' ? 'perm.wantsSearch' : 'perm.wantsFetch') : t('perm.wantsEdit', { tool: r.tool })}</p>
       </div>
       <div className="perm-f">
-        <button
+        {!inPlace && <button type="button" className="btn btn-primary btn-sm" disabled={answering} onClick={queue?.onOpen}>{t('attention.decideThere')}</button>}
+        {inPlace && <button
           type="button"
           className="btn btn-primary btn-sm"
           disabled={answering || (edited !== null && !edited.trim())}
           onClick={() => (edited === null ? resolve(id, 'allow_once') : resolve(id, 'modify', edited))}
         >
-          {edited === null ? t('perm.allowOnce') : t('perm.runEdited')}<kbd>{t('key.enter')}</kbd>
-        </button>
-        {text.always && !remoteClient && (
+          {edited === null ? t('perm.allowOnce') : t('perm.runEdited')}{!queue && <kbd>{t('key.enter')}</kbd>}
+        </button>}
+        {text.always && !remoteClient && !queue && (
           <button type="button" className="btn btn-secondary btn-sm" disabled={answering} onClick={() => resolve(id, 'allow_always')}>
             {text.always.prefix ? t('perm.alwaysCommand', { prefix: text.always.prefix }) : r.kind === 'secret' || r.kind === 'hardware' ? t('perm.secretSession') : r.kind === 'scope' ? t('perm.widen') : r.kind === 'site' ? t('perm.alwaysSite'): r.kind === 'tool' || r.kind === 'internet' ? t('perm.alwaysTool', { tool: r.tool }) : t('perm.alwaysEdits')}
           </button>
         )}
-        <button type="button" className="btn btn-ghost btn-sm" disabled={answering} onClick={() => resolve(id, 'deny')}>{r.kind === 'scope' ? t('perm.keepScope') : t('perm.deny')}<kbd>{t('key.esc')}</kbd></button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={answering} onClick={() => resolve(id, 'deny')}>{r.kind === 'scope' ? t('perm.keepScope') : t('perm.deny')}{!queue && <kbd>{t('key.esc')}</kbd>}</button>
         <span className="grow" />
-        {editable && !remoteClient && (
+        {editable && !remoteClient && !queue && (
           <button type="button" className="btn btn-ghost btn-sm" disabled={answering} onClick={() => { if (!inFlight.current) setEdited(edited === null ? (r.command ?? '') : null); }}>
             <Icon name={edited === null ? 'pencil' : 'undo'} size="sm" />{edited === null ? t('perm.editCommand') : t('perm.cancelEdit')}
           </button>
@@ -1027,11 +1042,13 @@ function turnTip(item: Item<'turn'>): string {
 /** The end of a turn: one quiet line, its numbers in a tooltip on the time. */
 function Turn({ item }: { item: Item<'turn'> }) {
   const setPanel = useApp((s) => s.setPanel);
+  const [open, setOpen] = useState(false);
   const tip = turnTip(item);
-  return (
+  const line = (
     <div className={cx('turn-line', item.reason)}>
       {item.reason === 'stopped' && <span className="warnc"><Icon name="stop" size="xs" />{t('turn.stopped')}</span>}
       {item.reason === 'error' && <span className="del"><Icon name="alert" size="xs" />{t('turn.failed')}</span>}
+      {item.evidence && <EvidenceButton e={item.evidence} open={open} onToggle={() => setOpen(!open)} />}
       <button type="button" className="turn-info" aria-label={tip} data-tip={tip}>
         <Icon name="info" size="xs" />
         <span className="num">{fmtClock(item.at)}</span>
@@ -1045,6 +1062,8 @@ function Turn({ item }: { item: Item<'turn'> }) {
       )}
     </div>
   );
+  if (!item.evidence || !open) return line;
+  return <>{line}<EvidenceCard e={item.evidence} gate={item.gate} /></>;
 }
 
 // ---------- Errors ----------

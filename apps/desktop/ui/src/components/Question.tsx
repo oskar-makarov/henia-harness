@@ -5,18 +5,22 @@ import { useApp } from '../state/store';
 import { remoteClient } from '../transport';
 import { t } from '../i18n';
 import { Icon } from './ui';
+import { useSettled } from '../lib/settled';
 
-export function Question({ question }: { question: OwnerQuestion }) {
+/** `owner`: the session that asks, when it is not the one on screen. */
+export function Question({ question, owner, layout, onAnswered }: { question: OwnerQuestion; owner?: string; layout?: string; onAnswered?: () => void }) {
   const answerQuestion = useApp((s) => s.answerQuestion);
   const [text, setText] = useState(question.draft ?? '');
-  const [answering, setAnswering] = useState(false);
+  const [busy, setAnswering] = useState(false);
+  const answering = !useSettled(layout) || busy;
   const inFlight = useRef(false);
   const answer = async (value: string | null) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setAnswering(true);
     try {
-      await answerQuestion(question.id, value);
+      await answerQuestion(question.id, value, owner);
+      onAnswered?.();
     } catch {
       // The store shows the error; the card stays for another try.
     } finally {
@@ -50,7 +54,7 @@ export function Question({ question }: { question: OwnerQuestion }) {
           aria-label={t('ask.own')}
           placeholder={t('ask.own')}
           value={text}
-          disabled={answering}
+          disabled={busy}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             // On a phone Enter is a new line: the button sends.

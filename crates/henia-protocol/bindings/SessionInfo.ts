@@ -7,6 +7,7 @@ import type { RelayReturn } from "./RelayReturn";
 import type { SessionKind } from "./SessionKind";
 import type { SessionState } from "./SessionState";
 import type { TaskScope } from "./TaskScope";
+import type { UnseenResult } from "./UnseenResult";
 
 export type SessionInfo = { id: string, title: string, project_path: string, state: SessionState, permission_mode: PermissionMode, provider_id: string | null, model: string | null, 
 /**
@@ -87,6 +88,11 @@ title_by_user: boolean,
  * The task whose run started this session, for a new session per run.
  */
 task_id?: string | null, 
+/**
+ * Set when a turn finished or failed and the user has not opened the session since.
+ * Never for a subagent: its work is part of its parent's.
+ */
+unseen?: UnseenResult, 
 /**
  * How many questions of `ask_owner` wait for the owner.
  */

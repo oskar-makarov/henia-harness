@@ -469,21 +469,36 @@ pub fn plan(store: &Store, root: &Path, changed: Option<&[String]>) -> Vec<Plann
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     files: HashMap<String, String>,
+    /// The commit then; `None` in a repository without one.
+    commit: Option<String>,
 }
 
-fn git_status(root: &Path) -> Option<Vec<String>> {
+/// The tree of a repository without a commit.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn git_text(root: &Path, args: &[&str]) -> Option<String> {
     let mut command = std::process::Command::new("git");
     command
-        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     crate::process::hide_window_std(&mut command);
     let out = command.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn commit(root: &Path) -> Option<String> {
+    git_text(root, &["rev-parse", "--verify", "-q", "HEAD"]).map(|text| text.trim().to_string())
+}
+
+fn git_status(root: &Path) -> Option<Vec<String>> {
+    let text = git_text(
+        root,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?;
     let mut files = Vec::new();
     let mut parts = text.split('\0').filter(|p| !p.is_empty());
     while let Some(entry) = parts.next() {
@@ -523,11 +538,12 @@ pub fn snapshot(root: &Path) -> Option<Snapshot> {
                 (f, hash)
             })
             .collect(),
+        commit: commit(root),
     })
 }
 
-/// The files that differ from the snapshot: dirty now and not the same as then, or dirty
-/// then and changed back.
+/// The files that differ from the snapshot: dirty now and not the same as then, dirty then
+/// and changed back, or committed since.
 pub fn changed_since(root: &Path, before: &Snapshot) -> Vec<String> {
     let Some(now) = git_status(root) else {
         return Vec::new();
@@ -541,6 +557,21 @@ pub fn changed_since(root: &Path, before: &Snapshot) -> Vec<String> {
     for (f, hash) in &before.files {
         if !now.contains(f) && hash_file(&root.join(f)) != *hash {
             out.insert(f.clone());
+        }
+    }
+    let commit = commit(root);
+    if commit != before.commit {
+        let then = before.commit.as_deref().unwrap_or(EMPTY_TREE);
+        let since = git_text(
+            root,
+            &["diff", "--name-only", "--no-renames", "-z", then, "HEAD"],
+        );
+        for f in since.iter().flat_map(|s| s.split('\0')) {
+            // Dirty before the turn and only committed in it: not the turn's change.
+            let same = || before.files.get(f) == Some(&hash_file(&root.join(f)));
+            if !f.is_empty() && !same() {
+                out.insert(f.to_string());
+            }
         }
     }
     out.into_iter().collect()
@@ -765,6 +796,11 @@ mod tests {
             changed_since(root, &before),
             ["a.txt", "b.txt", "new/c.txt"]
         );
+        // What the turn commits is still its change; what was dirty before it is not.
+        write(root, "a.txt", "dirty");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "y"]);
+        assert_eq!(changed_since(root, &before), ["b.txt", "new/c.txt"]);
         let outside = tempfile::tempdir().unwrap();
         assert!(snapshot(outside.path()).is_none());
     }

@@ -1,8 +1,10 @@
 // The demo's quality tools: the gate settings of the project, its board, the open app's
 // log and accepting a visual change, kept in memory like the core keeps them.
+import { DEMO_EVIDENCE, demoReviews, evidencePassed } from './demoEvidence';
 import type { Command, Event, ResponseData } from '../protocol/types';
 import type { AppLogEntry } from '@protocol/AppLogEntry';
 import type { BoardView } from '@protocol/BoardView';
+import type { Review } from '@protocol/Review';
 import type { QualityView } from '@protocol/QualityView';
 
 const MIN = 60_000;
@@ -47,6 +49,7 @@ export class QualityMock {
   private views = new Map<string, QualityView>();
   private boards = new Map<string, BoardView>();
   private logs: AppLogEntry[] = demoLogs(Date.now());
+  private reviews = demoReviews();
 
   constructor(private emit: (sessionId: string, event: Event) => void) {}
 
@@ -81,10 +84,26 @@ export class QualityMock {
     return b;
   }
 
+  /** `second_opinion`: runs for a moment, then finds one thing. */
+  review(sessionId: string, evidenceId: string, engine_label: string) {
+    const before = this.reviews[evidenceId] ?? [];
+    if (before.some((r) => r.running)) throw new Error('This change is being reviewed already.');
+    const base: Review = { verdict: 'unclear', summary: '', comments: [], session_id: `review-${before.length}-${evidenceId}`, engine_label, cost_usd: null, evidence_id: evidenceId };
+    this.reviews[evidenceId] = [{ ...base, running: true }, ...before];
+    setTimeout(() => {
+      const review: Review = {
+        ...base, at: Date.now(), verdict: 'changes', summary: 'The button is no longer cut off. One width was missed.', cost_usd: 0.03,
+        comments: ['src/landing/Hero.css:18 below 360 px the label still wraps'], findings: [{ path: 'src/landing/Hero.css', line: 18, text: 'Below 360 px the label still wraps to a second line.' }],
+      };
+      this.reviews[evidenceId] = [{ ...review, changed_since: false }, ...before];
+      this.emit(sessionId, { type: 'ReviewReady', review });
+    }, 2500);
+  }
+
   handle(cmd: Command): ResponseData | null {
     switch (cmd.type) {
       case 'GetQuality':
-        return { type: 'Quality', quality: this.view(cmd.project_path) };
+        return { type: 'Quality', quality: this.view(cmd.project_path), ...(cmd.session_id && { evidence: [...DEMO_EVIDENCE, evidencePassed([])].filter((e) => e.session_id === cmd.session_id).map((e) => ({ ...e, reviews: this.reviews[e.id] })) }) };
       case 'SaveQuality': {
         const v = { ...this.view(cmd.project_path), settings: { ...cmd.settings, max_attempts: Math.min(5, Math.max(1, cmd.settings.max_attempts)) } };
         this.views.set(cmd.project_path, v);

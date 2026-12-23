@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { t } from '../i18n';
 import { useApp } from '../state/store';
+import { useCounts } from './Attention';
+import { cx } from '../lib/format';
 import { IconButton } from './ui';
 import { isMac } from './WindowControls';
 
@@ -11,9 +13,10 @@ export const sidebarShortcut = () => (isMac ? t('key.sidebar').replace('Ctrl', '
 export function SidebarToggle() {
   const off = useApp((s) => s.sidebarOff);
   const set = useApp((s) => s.setSidebarOff);
-  const label = `${t(off ? 'sidebar.show' : 'sidebar.hide')} (${sidebarShortcut()})`;
+  const asking = useCounts().asking;
+  const label = [`${t(off ? 'sidebar.show' : 'sidebar.hide')} (${sidebarShortcut()})`, off && asking > 0 && t('attention.asking', { count: asking })].filter(Boolean).join('. ');
   return (
-    <span className="sb-toggle">
+    <span className={cx('sb-toggle', off && asking > 0 && 'asks')}>
       <IconButton small label={label} icon="panel-l" onClick={() => set(!off)} />
     </span>
   );

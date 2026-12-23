@@ -1,5 +1,6 @@
 // A stand-in for the core for development and tests. It speaks the real protocol:
 // the same commands, answers and events, played with a realistic streaming tempo.
+import type { TaskEvidence } from '@protocol/TaskEvidence';
 import type { OwnerQuestion } from '@protocol/OwnerQuestion';
 import type {
   Command,
@@ -50,6 +51,9 @@ import type { GenerationSettings } from '@protocol/GenerationSettings';
 import type { AutoSettings } from '@protocol/AutoSettings';
 import { MockMemory, MockPrivacy } from './mockPrivacy';
 import { ProjectMock } from './mockProject';
+import { PullMock } from './mockPull';
+import { ATTENTION_REQUESTS, attentionQuestions } from './demoAttention';
+import { DEMO_EVIDENCE } from './demoEvidence';
 import { QualityMock } from './mockQuality';
 import { VaultMock } from './mockVault';
 import { HardwareMock, hardwareAsk } from './mockHardware';
@@ -540,17 +544,18 @@ export class Ctx {
     }
   }
 
-  async finish() {
+  async finish(evidence?: TaskEvidence) {
     await this.step();
-    this.end('finished');
+    this.end('finished', null, evidence);
   }
 
-  private end(reason: 'finished' | 'stopped' | 'error', error: string | null = null) {
+  private end(reason: 'finished' | 'stopped' | 'error', error: string | null = null, evidence?: TaskEvidence) {
     const model = MODELS.find((m) => m.id === this.s.info.model);
     const prompt_tokens = this.s.info.context_tokens + 4200;
     const completion_tokens = Math.round(prompt_tokens * 0.06);
     const cost = model?.input_usd != null && model.output_usd != null ? (prompt_tokens * model.input_usd + completion_tokens * model.output_usd) / 1e6 : null;
-    this.emit({ type: 'TurnFinished', reason, usage: { prompt_tokens, completion_tokens, reasoning_tokens: 0 }, cost, usage_known: !(this.s.info.engine.kind === 'agent' && this.s.info.engine.agent_id === 'codex') });
+    this.emit({ type: 'TurnFinished', reason, usage: { prompt_tokens, completion_tokens, reasoning_tokens: 0 }, cost, usage_known: !(this.s.info.engine.kind === 'agent' && this.s.info.engine.agent_id === 'codex'), ...(evidence && { evidence: { ...evidence, at: this.now() } }) });
+    if (!this.instant && reason !== 'stopped' && this.s.info.kind !== 'subagent') this.s.info = { ...this.s.info, unseen: { at: Date.now(), ...(evidence && { outcome: evidence.outcome }) } };
     this.state(reason === 'finished' ? 'done' : reason === 'stopped' ? 'idle' : 'error', error);
   }
 
@@ -592,6 +597,7 @@ export class MockTransport implements Transport {
     return set;
   }
   private merge = new MergeMock((sid, e) => this.listeners.forEach((l) => l(sid, e)));
+  private pulls = new PullMock();
   private quality = new QualityMock((sid, e) => this.listeners.forEach((l) => l(sid, e)));
   private copies = new CopiesMock((sid, e) => this.listeners.forEach((l) => l(sid, e)), new URLSearchParams(globalThis.location?.search ?? '').has('orphans'), new URLSearchParams(globalThis.location?.search ?? '').has('copybusy'));
   private sessions = new Map<string, Runtime>();
@@ -627,6 +633,7 @@ export class MockTransport implements Transport {
       this.questions.set(first.info.id, DEMO_QUESTIONS);
       first.info = { ...first.info, open_questions: DEMO_QUESTIONS.length };
     }
+    if (this.sessions.has('demo-42')) for (const [id, open] of Object.entries(attentionQuestions())) this.questions.set(id, open);
     this.groups = new GroupsMock(new URLSearchParams(globalThis.location?.search ?? ''), {
       sessions: () => [...this.sessions.values()].map((x) => x.info),
       update: (info, quiet) => {
@@ -836,7 +843,10 @@ export class MockTransport implements Transport {
     if (s.loaded) return;
     s.loaded = true;
     this.quiet = true;
+    const { updated_at, state } = s.info;
     for (const turn of s.history) await turn(new Ctx(this, s, true));
+    // As in the core, the time of the last change never goes back.
+    s.info = { ...s.info, updated_at: Math.max(updated_at, s.info.updated_at), ...(state === 'waiting_for_user' && { state }) };
     this.quiet = false;
     // The PTY fix was asked for twice: the switcher shows the earlier answer.
     if (s.info.id === 'demo-4') this.history.seed(s, 'The test fails because the resize event can arrive late. I added a 200 ms sleep before the assertion.');
@@ -872,7 +882,11 @@ export class MockTransport implements Transport {
     const sid = 'session_id' in cmd ? cmd.session_id : null;
     const s = sid ? this.sessions.get(sid) : undefined;
     if (sid && !s) throw new Error('This session does not exist.');
-    const copies = this.copies.handle(cmd) ?? this.merge.handle(cmd) ?? this.project.handle(cmd) ?? this.vault.handle(cmd) ?? this.hardware.handle(cmd) ?? this.quality.handle(cmd);
+    if (cmd.type === 'GetQuality' && cmd.seen !== undefined && s) {
+      s.info = { ...s.info, unseen: undefined };
+      this.emit(s, { type: 'SessionUpdated', session: s.info }, Date.now());
+    }
+    const copies = this.copies.handle(cmd) ?? this.merge.handle(cmd) ?? this.project.handle(cmd) ?? this.vault.handle(cmd) ?? this.hardware.handle(cmd) ?? this.quality.handle(cmd) ?? this.pulls.handle(cmd);
     if (copies) return copies;
     switch (cmd.type) {
       case 'OpenExternalSession':
@@ -992,6 +1006,10 @@ export class MockTransport implements Transport {
 
       case 'CaptureReview':
       case 'ReviewAction':
+        if (cmd.type === 'ReviewAction' && cmd.action === 'second_opinion') {
+          const { evidence_id, target } = cmd.args as { evidence_id: string; target?: { agent_id?: string; model?: string } };
+          this.quality.review(sid!, evidence_id, target?.model ?? this.agents.find((a) => a.id === target?.agent_id)?.name ?? 'Codex');
+        }
         return { type: 'ReviewCapture', draft: this.reviewDrafts.get(sid!) ?? { comments: [] }, capture: null };
 
       case 'AddReviewComment': {
@@ -1056,7 +1074,7 @@ export class MockTransport implements Transport {
         if (!open.some((q) => q.id === cmd.question_id)) throw new Error('This question is already closed.');
         const rest = open.filter((q) => q.id !== cmd.question_id);
         this.questions.set(cmd.session_id, rest);
-        s!.info = { ...s!.info, open_questions: rest.length, updated_at: Date.now() };
+        s!.info = { ...s!.info, open_questions: rest.length, ...(s!.info.state === 'waiting_for_user' && !rest.length && { state: 'running' as const }), updated_at: Date.now() };
         this.emit(s!, { type: 'QuestionClosed', question_id: cmd.question_id }, Date.now());
         this.emit(s!, { type: 'SessionUpdated', session: s!.info }, Date.now());
         return { type: 'Ok' };
@@ -1069,6 +1087,11 @@ export class MockTransport implements Transport {
         return { type: 'Ok' };
 
       case 'ResolvePermission': {
+        if (!s!.ctx && ATTENTION_REQUESTS.has(cmd.request_id)) {
+          s!.info = { ...s!.info, state: 'idle', updated_at: Date.now() };
+          this.emit(s!, { type: 'SessionUpdated', session: s!.info }, Date.now());
+          return { type: 'Ok' };
+        }
         if (!s!.ctx) throw new Error('This permission request is no longer waiting for an answer.');
         s!.ctx.resolve(cmd.request_id, cmd.decision);
         return { type: 'Ok' };
@@ -1382,7 +1405,13 @@ export class MockTransport implements Transport {
             current: s!.info.engine.kind !== 'agent' && s!.info.provider_id === p.id && s!.info.model === m.id,
           })),
         );
-        return { type: 'EngineTargets', targets: [...agents, ...models] };
+        const all = [...agents, ...models];
+        if (!cmd.evidence_id) return { type: 'EngineTargets', targets: all };
+        // `?reviewers=none`: only the engine that wrote the change is there.
+        const wrote = DEMO_EVIDENCE.find((e) => e.id === cmd.evidence_id)?.engines[0].name ?? 'Claude Code';
+        const offered = new URLSearchParams(globalThis.location?.search ?? '').get('reviewers') === 'none' ? agents.filter((x) => x.label === wrote) : all;
+        const first = offered.find((x) => x.label !== wrote);
+        return { type: 'EngineTargets', targets: offered.map((x) => ({ ...x, author: x.label === wrote, reviewer: x === first })) };
       }
 
       case 'ContinueOn': {
@@ -1975,6 +2004,10 @@ export class MockTransport implements Transport {
       case 'GetAppLogs':
       case 'GetBoard':
       case 'ReleaseBoardClaim':
+      case 'GetPullRequest':
+      case 'PreparePullRequest':
+      case 'SendPullRequest':
+      case 'FixPullRequest':
         throw new Error('Not handled.');
     }
   }

@@ -827,6 +827,14 @@ async fn serve_with_handler_traced<F, Fut>(
                     Command::ContinueOn { target, .. } => {
                         crate::engines::phone_target_may(&shared, target)
                     }
+                    Command::ReviewAction { args, .. } => {
+                        serde_json::from_value::<henia_protocol::SecondOpinion>(args.clone())
+                            .is_ok_and(|wanted| {
+                                wanted.target.is_none_or(|target| {
+                                    crate::engines::phone_target_may(&shared, &target)
+                                })
+                            })
+                    }
                     _ => true,
                 };
             if !allowed {
