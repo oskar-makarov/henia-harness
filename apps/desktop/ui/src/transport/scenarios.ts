@@ -489,6 +489,21 @@ cargo install henia --version 0.3.0
 
 - The wire protocol is *backward compatible*: older clients ignore new events.`);
   await c.finish();
+  c.user(`Good draft. Before it goes out, please go over it once more with these points in mind:
+
+- Keep every highlight to one sentence. People skim the list, they do not read it.
+- Name the setting next to each change that has one, so nobody has to search for it.
+- Check each highlight against the merged pull requests, not against the plan.
+- Move the upgrade command to the top. It is the first thing most readers look for.
+- Leave out the internal refactoring, it changes nothing for the people who use the app.
+- Say plainly what stays compatible and what does not.
+
+When you are done, start a subsession for the check and tell me what it found.`);
+  await c.say('I started a subsession that checks the notes against the merged pull requests.');
+  await c.finish();
+  c.user('All highlights match a merged pull request. PR 226 is listed under the wrong area.', null, { kind: 'child_report', child_session_id: 'demo-11', title: 'Check the notes against the merged PRs', status: 'done' });
+  await c.say('The check is back: every highlight matches a merged pull request. PR 226 was listed under the wrong area, I moved it to **Runner**.');
+  await c.finish();
 };
 
 // ---------- Pictures: generated images, a page and the screen ----------

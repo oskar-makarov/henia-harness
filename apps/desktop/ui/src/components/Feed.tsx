@@ -158,6 +158,17 @@ export function Feed() {
   return (
     <>
       <div className="feed scroll" data-sid={sessionId ?? undefined} ref={scroller} onScroll={onScroll} onWheel={(e) => { if (e.deltaY < 0) stick.current = false; }}
+        onClickCapture={(e) => {
+          // Unfolding the last message must not carry the reader to its end.
+          if (!(e.target as HTMLElement).closest('[data-feed-fold]')) return;
+          stick.current = false;
+          requestAnimationFrame(() => {
+            const el = scroller.current;
+            if (!el || !measurable()) return;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+            setAway(!stick.current);
+          });
+        }}
         onTouchStart={(e) => { if (e.touches.length === 1) { if (settleTimer.current !== null) clearTimeout(settleTimer.current); touch.current = { y: e.touches[0].clientY, moved: false, followed: stick.current, active: true }; stick.current = false; } }}
         onTouchMove={(e) => { if (touch.current && e.touches.length && Math.abs(e.touches[0].clientY - touch.current.y) > 4) touch.current.moved = true; }}
         onTouchEnd={(e) => { if (!e.touches.length) releaseTouch(); }} onTouchCancel={releaseTouch} tabIndex={-1}>

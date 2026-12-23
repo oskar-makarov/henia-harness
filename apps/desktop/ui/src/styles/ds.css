@@ -336,7 +336,7 @@ textarea.input{height:auto;padding:var(--space-2) var(--space-3);line-height:var
 .main-h h3{font-size:var(--text-sm);font-weight:var(--weight-medium)}
 .feed{overflow:auto;min-height:0;padding:var(--space-2) var(--space-4) var(--size-composer-clear)}
 .feed-in{max-width:var(--size-feed);margin:0 auto;display:flex;flex-direction:column;gap:var(--space-4)}
-.msg-u{align-self:flex-end;max-width:84%;padding:var(--space-2) var(--space-4);border-radius:var(--radius-card) var(--radius-card) var(--radius-xs) var(--radius-card);background:var(--color-surface-2);font-size:var(--text-md);line-height:var(--leading-normal)}
+.msg-u{align-self:flex-end;max-width:84%;padding:var(--space-2) var(--space-4);border-radius:var(--radius-card);background:var(--color-msg-user);font-size:var(--text-md);line-height:var(--leading-normal)}
 .who{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-xs);color:var(--color-text-tertiary)}
 .who svg.mk{width:var(--size-icon);height:var(--size-icon);color:var(--color-accent-text)}
 .who b{color:var(--color-text-primary);font-weight:var(--weight-semibold)}

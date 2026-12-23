@@ -44,6 +44,9 @@ export const de: Dictionary = {
   'media.noSession': "Wählen Sie eine Sitzung zum Lesen der Datei.",
   'childReport.attention': 'Aufmerksamkeit erforderlich',
   'childReport.title': 'Bericht der Untersitzung',
+  'childReport.reply': 'Neue Antwort',
+  'msg.showAll': 'Vollständig anzeigen',
+  'msg.showLess': 'Einklappen',
   "space.adapter": "Connection type",
   "space.generic": "Protected Henia bridge",
   "space.runtime": "Workspace chat",
@@ -327,7 +330,7 @@ export const de: Dictionary = {
   'error.updateKey': 'Schlüssel ändern',
   'error.openSettings': 'Anbieter-Einstellungen',
   'warning.conversationReset': 'Eine neue Unterhaltung wurde gestartet',
-  'warning.conversationResetText': '{name} konnte die vorherige Unterhaltung nicht wiederherstellen. Die aktuelle Anfrage wird in einer neuen Unterhaltung bearbeitet. Der bisherige interne Kontext wurde nicht wiederhergestellt.',
+  'warning.conversationResetText': '{name} konnte die vorherige Unterhaltung nicht wiederherstellen und macht in einer neuen weiter. Henia übergibt mit der Nachricht den gespeicherten Verlauf dieser Sitzung.',
   'error.retry': 'Jetzt wiederholen',
   'error.continueMessage': 'Weiter',
 

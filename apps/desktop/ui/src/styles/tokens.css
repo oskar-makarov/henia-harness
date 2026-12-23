@@ -156,6 +156,9 @@
   --color-surface-2: #2A2F27;
   --color-surface-3: #343A30;
   --color-surface-overlay: #2A2F27;
+  /* Message bubbles: the user's carries the accent */
+  --color-msg-user: #4E4327;
+  --color-msg-agent: #2A2F27;
   --color-field-bg: #141712;
   --color-scrim: rgba(9, 11, 8, 0.64);
 
@@ -274,6 +277,8 @@
   --color-surface-2: #F0ECE5;
   --color-surface-3: #E5E0D7;
   --color-surface-overlay: #FFFFFF;
+  --color-msg-user: #E9DABF;
+  --color-msg-agent: #EAE5DC;
   --color-field-bg: #FFFFFF;
   --color-scrim: rgba(34, 38, 31, 0.36);
 

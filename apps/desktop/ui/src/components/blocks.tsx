@@ -34,6 +34,7 @@ import { AppShotCard, ImageGrid, ShotCard, UiCheckCard, VideoCard } from './Widg
 import { CaptureCard, MqttCard, SerialCard, SimulatorCard } from './Hardware';
 import { AppLogsCard, GateLine, LogsBadge, useLastAppView, VisualCard } from './Quality';
 import { budgetNoticeText } from './Budget';
+import { UserText } from './UserText';
 import { EditMessage, MessageActions, useHistoryUi } from './History';
 
 type Item<T extends FeedItem['type']> = Extract<FeedItem, { type: T }>;
@@ -98,7 +99,7 @@ const Assistant = ({ item }: { item: Item<'assistant'> }) => {
         thinking && <div className="live"><Reins /><span className="sheen">{t('feed.thinking')}</span></div>
       )}
       {warnings.map((w, i) => <div key={i} className="live agent-warn"><Icon name="alert" size="sm" /><span>{w}</span></div>)}
-      <Markdown text={text} streaming={item.streaming} />
+      {text.trim() && <div className="msg-a"><Markdown text={text} streaming={item.streaming} /></div>}
       {!item.streaming && <DocumentCards text={text} />}
       {item.interrupted && <div className="live cut"><Icon name="stop" size="sm" /><span>{t('feed.interrupted')}</span></div>}
       {!thinking && <div className="msg-foot">
@@ -121,7 +122,7 @@ const User = ({ item }: { item: Item<'user'> }) => {
         <div className={cx('msg-u', (item.interjected || item.scheduled) && 'now')}>
           {item.interjected && <span className="msg-tag"><Icon name="arrow" size="xs" />{t('feed.sentNow')}</span>}
           {item.scheduled && <span className="msg-tag"><Icon name="clock" size="xs" />{t('sched.mark')}</span>}
-          {sent.text}
+          {sent.text && <UserText text={sent.text} />}
           {sent.files.length > 0 && (
             <span className="msg-files">
               {sent.files.map((path) => (
@@ -662,7 +663,21 @@ export function FeedActions({ items, pending = [] }: { items: ActionItem[]; pend
       </div>
     </details>
     {calls.map((call) => <ToolWidgets key={call.id} call={call} />)}
+    {[...new Map(items.flatMap((item) => item.type === 'child_report' ? [[item.report.child_session_id, item.report] as const] : [])).values()]
+      .map((report) => <ThreadLine key={report.child_session_id} id={report.child_session_id} title={report.title} />)}
   </>;
+}
+
+/** A subsession wrote back: a line tied to the answer under it, which opens the subsession. */
+function ThreadLine({ id, title }: { id: string; title: string }) {
+  return (
+    <button type="button" className="thread-line" onClick={() => void useApp.getState().open(id)}>
+      <Icon name="chat" />
+      <span className="trunc">{title}</span>
+      <span aria-hidden="true">·</span>
+      <span className="thread-new">{t('childReport.reply')}</span>
+    </button>
+  );
 }
 
 /** A decision the agent proposed for the project card: one click adds it. */

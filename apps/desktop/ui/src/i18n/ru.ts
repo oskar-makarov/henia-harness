@@ -41,6 +41,9 @@ export const ru: Dictionary = {
   'media.noSession': "Выберите сессию для чтения файла.",
   'childReport.attention': 'Требует внимания',
   'childReport.title': 'Отчёт дочерней сессии',
+  'childReport.reply': 'Новый ответ',
+  'msg.showAll': 'Показать полностью',
+  'msg.showLess': 'Свернуть',
   "space.adapter": "Тип подключения",
   "space.generic": "Защищенный мост Henia",
   "space.runtime": "Чат пространства",
@@ -324,7 +327,7 @@ export const ru: Dictionary = {
   'error.updateKey': 'Обновить ключ',
   'error.openSettings': 'Открыть настройки провайдера',
   'warning.conversationReset': 'Начата новая беседа',
-  'warning.conversationResetText': '{name} не смог восстановить предыдущую беседу. Текущий запрос выполняется в новой беседе. Прежний внутренний контекст агента не восстановлен.',
+  'warning.conversationResetText': '{name} не смог восстановить предыдущую беседу и продолжает в новой. Henia передаёт ему сохранённую историю этой сессии вместе с сообщением.',
   'error.retry': 'Повторить',
   'error.continueMessage': 'Продолжить',
 

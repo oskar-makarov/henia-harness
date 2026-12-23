@@ -43,6 +43,9 @@ export const ar: Dictionary = {
   'media.noSession': "اختر جلسة لقراءة الملف.",
   'childReport.attention': 'بحاجة إلى اهتمام',
   'childReport.title': 'تقرير الجلسة الفرعية',
+  'childReport.reply': 'رد جديد',
+  'msg.showAll': 'عرض الرسالة كاملة',
+  'msg.showLess': 'طي',
   "space.adapter": "Connection type",
   "space.generic": "Protected Henia bridge",
   "space.runtime": "Workspace chat",
@@ -326,7 +329,7 @@ export const ar: Dictionary = {
   'error.updateKey': 'تحديث المفتاح',
   'error.openSettings': 'فتح إعدادات المزوّد',
   'warning.conversationReset': 'بدأت محادثة جديدة',
-  'warning.conversationResetText': 'تعذر على {name} استعادة المحادثة السابقة. يستمر تنفيذ الطلب الحالي في محادثة جديدة. لم تتم استعادة السياق الداخلي السابق للوكيل.',
+  'warning.conversationResetText': 'تعذر على {name} استعادة المحادثة السابقة، ويتابع في محادثة جديدة. ترسل إليه Henia السجل المحفوظ لهذه الجلسة مع الرسالة.',
   'error.retry': 'إعادة المحاولة الآن',
   'error.continueMessage': 'متابعة',
 

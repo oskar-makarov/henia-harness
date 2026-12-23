@@ -166,6 +166,13 @@ export function tokens(seed: Seed, raw = false): Derived {
   const accentActive = activeOf(A);
   const accentText = ensure(dark ? mix(A, WHITE, 0.1) : mix(A, BLACK, 0.3), [...flat, ...lying, mix(s1, A, 0.15)], 4.6, toward);
 
+  // The user's messages carry the accent of the theme, as much of it as their text allows.
+  let userBubble = s2;
+  for (let share = dark ? 0.3 : 0.24; share > 0; share -= 0.02) {
+    const c = mix(B, A, share);
+    if (contrast(I, c) >= 7 && contrast(secondary, c) >= 4.6 && contrast(accentText, c) >= 4.5) { userBubble = c; break; }
+  }
+
   const out: Derived = {
     '--color-canvas': C,
     '--color-bg-app': app,
@@ -175,6 +182,8 @@ export function tokens(seed: Seed, raw = false): Derived {
     '--color-surface-2': s2,
     '--color-surface-3': s3,
     '--color-surface-overlay': overlay,
+    '--color-msg-user': userBubble,
+    '--color-msg-agent': dark ? s2 : mix(B, I, 0.065),
     '--color-field-bg': field,
     '--color-scrim': rgba(dark ? BLACK : I, dark ? 0.64 : 0.36),
     '--color-hover': rgba(I, dark ? 0.06 : 0.05),

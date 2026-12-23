@@ -49,6 +49,9 @@ export const zh: Dictionary = {
   'media.noSession': "请选择会话以读取文件。",
   'childReport.attention': '需要关注',
   'childReport.title': '子会话报告',
+  'childReport.reply': '新回复',
+  'msg.showAll': '显示全部',
+  'msg.showLess': '收起',
   "space.adapter": "Connection type",
   "space.generic": "Protected Henia bridge",
   "space.runtime": "Workspace chat",
@@ -332,7 +335,7 @@ export const zh: Dictionary = {
   'error.updateKey': '更新密钥',
   'error.openSettings': '打开服务商设置',
   'warning.conversationReset': '已开始新对话',
-  'warning.conversationResetText': '{name} 无法恢复之前的对话。当前请求将在新对话中继续执行。智能体之前的内部上下文未恢复。',
+  'warning.conversationResetText': '{name} 无法恢复之前的对话，将在新对话中继续。Henia 会随消息把此会话已保存的历史记录一并交给它。',
   'error.retry': '立即重试',
   'error.continueMessage': '继续',
 

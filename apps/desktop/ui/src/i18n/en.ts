@@ -16,6 +16,9 @@ export const en = {
   'media.noSession': "Select a session to read this file.",
   'childReport.attention': 'Needs attention',
   'childReport.title': 'Child report',
+  'childReport.reply': 'New reply',
+  'msg.showAll': 'Show full message',
+  'msg.showLess': 'Show less',
   "space.adapter": "Connection type",
   "space.generic": "Protected Henia bridge",
   "space.runtime": "Workspace chat",
@@ -299,7 +302,7 @@ export const en = {
   'error.updateKey': 'Update key',
   'error.openSettings': 'Open provider settings',
   'warning.conversationReset': 'A new conversation was started',
-  'warning.conversationResetText': '{name} could not restore the previous conversation. The current request continues in a new conversation. The previous native context was not restored.',
+  'warning.conversationResetText': '{name} could not restore the previous conversation and continues in a new one. Henia gives it the saved history of this session with the message.',
   'error.retry': 'Retry now',
   'error.continueMessage': 'Continue',
 

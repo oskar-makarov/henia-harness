@@ -40,6 +40,9 @@ export const fr: Dictionary = {
   'media.noSession': "Sélectionnez une session pour lire le fichier.",
   'childReport.attention': 'Attention requise',
   'childReport.title': 'Rapport de session enfant',
+  'childReport.reply': 'Nouvelle réponse',
+  'msg.showAll': 'Afficher en entier',
+  'msg.showLess': 'Réduire',
   "space.adapter": "Connection type",
   "space.generic": "Protected Henia bridge",
   "space.runtime": "Workspace chat",
@@ -323,7 +326,7 @@ export const fr: Dictionary = {
   'error.updateKey': 'Changer la clé',
   'error.openSettings': 'Paramètres du fournisseur',
   'warning.conversationReset': 'Une nouvelle conversation a commencé',
-  'warning.conversationResetText': '{name} n’a pas pu restaurer la conversation précédente. La demande actuelle continue dans une nouvelle conversation. Le contexte interne précédent n’a pas été restauré.',
+  'warning.conversationResetText': '{name} n’a pas pu restaurer la conversation précédente et continue dans une nouvelle. Henia lui transmet l’historique enregistré de cette session avec le message.',
   'error.retry': 'Réessayer',
   'error.continueMessage': 'Continuer',
 

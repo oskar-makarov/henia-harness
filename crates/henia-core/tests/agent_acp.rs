@@ -1247,6 +1247,62 @@ async fn conversation_reset_warns_and_continues_with_persisted_history() {
     }
 }
 
+/// The agent does not keep a conversation it never got a message in: losing it is no news,
+/// and the first message still brings the history.
+#[tokio::test]
+async fn an_unused_conversation_that_is_gone_is_not_reported_as_lost() {
+    let record = tempfile::NamedTempFile::new().unwrap();
+    let path = record.path().display().to_string();
+    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+    h.send("the goal of this session").await;
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    let agent = CustomAgent {
+        id: "mock-2".into(),
+        name: "Second mock".into(),
+        command: mock_agent().display().to_string(),
+        args: vec![
+            "--external-history".into(),
+            "--external-load-error".into(),
+            "--record-rpc".into(),
+            path,
+        ],
+    };
+    request(&h.app, Command::SaveCustomAgent { agent }).await;
+    let switch = Command::ContinueOn {
+        session_id: h.session.clone(),
+        target: henia_protocol::RunTarget::Agent {
+            agent_id: "mock-2".into(),
+            model: None,
+        },
+    };
+    request(&h.app, switch).await;
+    for _ in 0..2 {
+        h.app.close().await;
+        h.app = App::open(&DataDir {
+            path: h._data.path().to_path_buf(),
+            portable: true,
+        })
+        .unwrap();
+        h.events = h.app.subscribe();
+        let list = Command::ListSessionModels {
+            session_id: h.session.clone(),
+        };
+        request(&h.app, list).await;
+    }
+    h.send("go on").await;
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    let history = h.snapshot().await.history;
+    assert!(!history
+        .iter()
+        .any(|e| matches!(e.event, Event::ConversationReset { .. })));
+    let calls = rpc_log(record.path());
+    let last = calls.iter().rfind(|c| c["method"] == "session/prompt");
+    let text = last.unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("the goal of this session"), "{text}");
+}
+
 async fn assert_conversation_reset(args: &[&str]) {
     let mut h = Harness::new(PermissionMode::Ask, args).await;
     h.send("crash").await;

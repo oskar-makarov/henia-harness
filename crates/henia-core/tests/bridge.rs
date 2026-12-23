@@ -225,7 +225,8 @@ fn server(given: &Value) -> Value {
 #[tokio::test]
 async fn cancelling_a_tool_question_clears_the_pending_request_and_waiting_status() {
     let mut b = Bench::new();
-    let (session, given) = b.session(&["--mcp-http"], PermissionMode::FullAccess).await;
+    // Full access asks nothing about sites: it would open a real browser instead.
+    let (session, given) = b.session(&["--mcp-http"], PermissionMode::Ask).await;
     let henia = server(&given);
     let url = henia["url"].as_str().unwrap().to_string();
     let auth = henia["headers"][0]["value"].as_str().unwrap().to_string();

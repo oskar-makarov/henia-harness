@@ -59,7 +59,11 @@ describe('reports inside actions', () => {
     expect(html).not.toContain('queue.sendNow');
     expect(html.indexOf('DELIVERED BODY')).toBeGreaterThan(html.indexOf('feed-actions-body'));
     expect(html.indexOf('PENDING BODY')).toBeGreaterThan(html.indexOf('feed-actions-body'));
-    expect(html.trim().endsWith('</details>')).toBe(true);
+    expect(html.lastIndexOf('</details>')).toBeGreaterThan(html.indexOf('PENDING BODY'));
+    // Only the title of a delivered report shows outside, once per subsession.
+    const outside = html.slice(html.lastIndexOf('</details>'));
+    expect(outside.match(/class="thread-line"/g)).toHaveLength(1);
+    expect(outside).not.toContain('BODY');
     expect(html).toContain('queue.state.queued');
     expect(html).toContain('feed.actions:2');
   });

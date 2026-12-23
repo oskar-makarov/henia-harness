@@ -418,7 +418,11 @@ impl Session {
                     (id, result)
                 }
             };
-            if stored.is_some() && !resumed {
+            // A conversation nothing was sent to yet is not kept by the agent, and nothing is
+            // lost with it: Henia's history still goes with the first message.
+            let unused_key = format!("acp_unused:{}", self.id);
+            let unused = self.shared.store.setting(&unused_key)?;
+            if stored.is_some() && !resumed && stored != unused {
                 self.emit(Event::ConversationReset {
                     id: new_id(),
                     agent_name: launch.name.clone(),
@@ -431,6 +435,9 @@ impl Session {
                 self.shared
                     .store
                     .set_setting(&recovery::key(&self.id), Some(&acp_session))?;
+                self.shared
+                    .store
+                    .set_setting(&unused_key, Some(&acp_session))?;
                 self.fresh_agent_conversation();
             }
             Ok((acp_session, result, memory, bridged))
@@ -679,6 +686,9 @@ impl Session {
             };
             let pending = lock(&self.data).agent_prompt.clone();
             let text = recovery::prompt(self, &link.acp_session, &pending)?;
+            self.shared
+                .store
+                .set_setting(&format!("acp_unused:{}", self.id), None)?;
             let text = self.brief_agent(&link.acp_session, text);
             lock(&self.data).agent_prompt.clear();
             lock(&self.data).agent_turn = AgentTurn {

@@ -58,6 +58,7 @@ import type { WaitInfo } from '@protocol/WaitInfo';
 import { GroupsMock } from './mockGroups';
 import { SignInMock } from './signinMock';
 import { PROJECT, BROWSER_FRAME, BY_PURPOSE, MCP_PROMPTS, MCP_RESOURCES, MCP_SERVERS, MCP_TOOLS, SKILLS, AGENT_TYPES, APP_INFO, DEVICES, BY_MODEL, byDay, INVENTORY, PRESETS, REGISTRY, SETUP_SCENARIO, AGENTS, BY_ENGINE, DEMO_QUESTIONS, LIMITS, MAIN_SESSION, QUEUE_LANES, HANDOFF_PACKAGE, COMPARE_ANSWERS, compareHistory, limitsPanel, MODELS, MODELS_BY_PROVIDER, PROVIDERS, SCHEDULE_USAGE, USAGE_SUMMARY, buildPrompt, buildSchedules, buildSessions, lastRequest, output, task } from './scenarios';
+import type { MessageOrigin } from '@protocol/MessageOrigin';
 import type { UsageTotals } from '@protocol/UsageTotals';
 import type { ReviewDraft } from '@protocol/ReviewDraft';
 
@@ -208,8 +209,8 @@ export class Ctx {
     this.emit({ type: 'SessionUpdated', session: this.s.info });
   }
 
-  user(text: string, queue_id: string | null = null) {
-    const m = message(this.mock.id('m'), 'user', text);
+  user(text: string, queue_id: string | null = null, origin?: MessageOrigin) {
+    const m = { ...message(this.mock.id('m'), 'user', text), ...(origin && { origin }) };
     this.s.messages.push(m);
     if (this.s.info.title === 'New session') this.s.info = { ...this.s.info, title: text.slice(0, 60) };
     this.emit({ type: 'InputDelivered', queue_id, message: m });

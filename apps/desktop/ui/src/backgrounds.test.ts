@@ -42,6 +42,13 @@ function check(label: string, t: Record<string, RGB>, canvas: RGB[], islandAlpha
     it('the text on an accent fill reads', () => {
       for (const fill of fills) expect(contrast(t['--color-on-accent'], t[fill]), fill).toBeGreaterThanOrEqual(AA);
     });
+    it('message text reads on both bubbles, and the bubbles stand out', () => {
+      for (const bg of [t['--color-msg-user'], t['--color-msg-agent']]) {
+        for (const name of ['--color-text-primary', '--color-text-secondary', '--color-accent-text']) expect(contrast(t[name], bg), `${name} on ${bg}`).toBeGreaterThanOrEqual(AA);
+        expect(bg).not.toEqual(t['--color-bg-base']);
+      }
+      expect(t['--color-msg-user']).not.toEqual(t['--color-msg-agent']);
+    });
     it('status colours read on the panels', () => {
       for (const name of STATUS) for (const bg of panels.slice(0, 5)) expect(contrast(t[name], bg), `${name} on ${bg}`).toBeGreaterThanOrEqual(AA);
     });
