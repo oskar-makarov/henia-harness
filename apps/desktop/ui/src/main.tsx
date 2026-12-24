@@ -34,7 +34,7 @@ async function start() {
     root.render(<StrictMode><QuickEntry /></StrictMode>);
     return;
   }
-  const [{ App }, { useApp }, { begin, useStartup }, { shell }, { remoteClient }, { Gate }, { readScale, zoomWindow }] = await Promise.all([
+  const [{ App }, { useApp }, { begin, useStartup }, { shell }, { remoteClient }, { Gate }, { readScale, zoomWindow }, { followLinks }] = await Promise.all([
     import('./App'),
     import('./state/store'),
     import('./lib/startup'),
@@ -42,6 +42,7 @@ async function start() {
     import('./transport'),
     import('./remote/Gate'),
     import('./lib/scale'),
+    import('./lib/links'),
   ]);
   // Set the theme and the interface scale before the first paint.
   useStartup.subscribe((state, previous) => {
@@ -56,6 +57,7 @@ async function start() {
   });
   document.documentElement.dataset.theme = useApp.getState().theme;
   startAppearance();
+  followLinks();
   await zoomWindow(readScale()).catch(() => undefined);
   // The desktop window waits hidden: it shows with the app ready, or with the splash screen
   // once the start takes long enough to notice. Shown after the next paint, so never blank.

@@ -2274,3 +2274,27 @@ async fn an_agent_of_both_versions_is_used_with_the_first() {
         .collect();
     assert_eq!(asked, [1]);
 }
+
+#[tokio::test]
+async fn a_call_named_later_is_corrected_in_the_feed_and_the_history() {
+    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+    h.send("name it later").await;
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    // Told once, however often the agent repeats it.
+    assert_eq!(
+        h.count(
+            |e| matches!(e, Event::ToolCallStarted { call_id, title: Some(t), arguments, .. }
+            if call_id == "n1" && t == "echo ok" && arguments.contains("Say ok"))
+        ),
+        1
+    );
+    assert_eq!(h.count(|e| matches!(e, Event::ToolCallStarted { .. })), 2);
+    let snapshot = h.snapshot().await;
+    let call = snapshot
+        .messages
+        .iter()
+        .find_map(|m| m.tool_calls.first())
+        .unwrap();
+    assert!(call.arguments.contains("Say ok"), "{}", call.arguments);
+    h.app.close().await;
+}

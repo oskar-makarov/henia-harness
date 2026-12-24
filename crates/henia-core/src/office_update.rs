@@ -19,6 +19,8 @@ struct Jobs {
     starting: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     /// Spaces with a repeat of the update already waiting, and how often it was repeated.
     repeats: HashMap<String, (bool, u32)>,
+    /// Spaces whose leftover connection projects are waiting to be removed, or could not be.
+    tidying: HashSet<String>,
     lifecycle_tasks: Vec<tokio::task::JoinHandle<()>>,
     stopped: bool,
 }
@@ -416,6 +418,38 @@ fn repeat_later(shared: &Arc<crate::app::Shared>, id: &str, state: &State, code:
         // A closed space is left alone; opening it checks again.
         if shared.spaces.existing_cdp(&id).await.is_some() {
             let _ = start(&shared, &id);
+        }
+    });
+}
+
+/// Removes the connection projects earlier starts of the module left behind. Right after a
+/// start the old one may still hold processes that are ending, so this comes later, and
+/// again when something was still running there.
+pub(crate) fn tidy_later(shared: &Arc<crate::app::Shared>, id: &str) {
+    const PAUSES: [u64; 3] = [90, 600, 3600];
+    if !crate::lock(&shared.office_updates.jobs)
+        .tidying
+        .insert(id.into())
+    {
+        return;
+    }
+    let (weak, id) = (Arc::downgrade(shared), id.to_owned());
+    let stop = shared.office_updates.stop.child_token();
+    tokio::spawn(async move {
+        for pause in PAUSES {
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(pause)) => {}
+            }
+            let Some(shared) = weak.upgrade() else { return };
+            let done = tokio::select! {
+                _ = stop.cancelled() => return,
+                done = crate::space_runtime::tidy(&shared, &id) => done,
+            };
+            if done {
+                crate::lock(&shared.office_updates.jobs).tidying.remove(&id);
+                return;
+            }
         }
     });
 }

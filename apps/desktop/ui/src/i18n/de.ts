@@ -418,6 +418,8 @@ export const de: Dictionary = {
   'spend.noSource': 'Henia erhält von diesem Anbieter noch keine Kostendaten. Token und Kosten jedes Durchlaufs werden oben gezählt.',
   'spend.inOut': '{in} ein · {out} aus',
   'spend.cost': 'Kosten',
+  'spend.cached': 'Eingabe aus dem Cache',
+  'spend.planNote': 'Die Kosten sind zu API-Preisen berechnet. Bei einem Abo wird dieser Betrag nicht abgebucht.',
   'spend.na': 'k. A.',
   'spend.noPricing': 'keine Preise',
   'spend.usage': 'Verbrauch',

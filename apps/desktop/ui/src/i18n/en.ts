@@ -390,6 +390,8 @@ export const en = {
   'spend.noSource': 'Henia gets no spend figures for this provider yet. Tokens and cost of each turn are counted above.',
   'spend.inOut': '{in} in · {out} out',
   'spend.cost': 'cost',
+  'spend.cached': 'Input read from the cache',
+  'spend.planNote': 'The cost is at API prices. A subscription is not charged this amount.',
   'spend.na': 'n/a',
   'spend.noPricing': 'no pricing',
   'spend.usage': 'Usage',

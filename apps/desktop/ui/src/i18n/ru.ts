@@ -415,6 +415,8 @@ export const ru: Dictionary = {
   'spend.noSource': 'Henia пока не получает данные о расходах от этого провайдера. Токены и стоимость каждого хода посчитаны выше.',
   'spend.inOut': 'ввод {in} · вывод {out}',
   'spend.cost': 'стоимость',
+  'spend.cached': 'Ввод из кэша',
+  'spend.planNote': 'Стоимость посчитана по ценам API. При подписке эта сумма не списывается.',
   'spend.na': 'н/д',
   'spend.noPricing': 'нет цен',
   'spend.usage': 'Расход',

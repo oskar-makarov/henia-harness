@@ -367,6 +367,22 @@ impl Agent {
             self.chunk(outcome);
             return "end_turn";
         }
+        if text == "name it later" {
+            // As Claude Code does: the call first, what it is a moment later.
+            self.update(
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "n1", "title": "Terminal",
+                "kind": "execute", "status": "pending", "rawInput": {} }),
+            );
+            self.update(
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "n1", "title": "echo ok",
+                "rawInput": { "command": "echo ok", "description": "Say ok" } }),
+            );
+            self.update(
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "n1", "title": "echo ok",
+                "status": "completed" }),
+            );
+            return "end_turn";
+        }
         if let Some(rest) = text.strip_prefix("perm ") {
             // `perm A B`: ask to run `--say A`, then run `--say B` in a Henia terminal.
             // `-` skips a step.

@@ -9,6 +9,7 @@ import { transport } from '../transport';
 import { t, type Key } from '../i18n';
 import { cx } from '../lib/format';
 import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import { pickFolder } from '../lib/folder';
 import {
   CATALOG,
@@ -59,8 +60,7 @@ type Group = 'all' | 'popular' | Category;
 type KindFilter = 'all' | Kind;
 
 function openUrl(url: string) {
-  if (shell) void shell.openUrl(url);
-  else window.open(url, '_blank', 'noopener');
+  void openLink(url);
 }
 
 /** What runs it, in a few words: sign in, a key, or the program it needs here. */

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { cx, fmtWhen } from '../lib/format';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import { onCard } from '../lib/card';
 import { CollectedList } from '../components/Collected';
 import { ConsentDialog } from '../components/ConsentDialog';
@@ -78,7 +78,7 @@ export function Privacy() {
     void load();
     void loadSchema();
   }, [load, loadSchema]);
-  const open = () => (shell ? void shell.openUrl(PRIVACY_URL) : void window.open(PRIVACY_URL, '_blank', 'noopener'));
+  const open = () => void openLink(PRIVACY_URL);
   const on = status?.consent === 'on';
   const decided = status?.decided_at ?? null;
   const since = decided ? t(on ? 'privacy.onSince' : 'privacy.offSince', { date: fmtWhen(decided) }) : status?.consent === 'unset' ? t('privacy.unset') : t(on ? 'privacy.on' : 'privacy.off');

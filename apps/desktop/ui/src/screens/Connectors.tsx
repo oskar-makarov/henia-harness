@@ -11,7 +11,7 @@ import { useApp } from '../state/store';
 import { transport } from '../transport';
 import { t, type Key } from '../i18n';
 import { cx } from '../lib/format';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import { Icon, IconButton } from '../components/ui';
 import { isMemoryServer } from '../lib/memory';
 import { onCard } from '../lib/card';
@@ -28,8 +28,7 @@ export const where = (tr: McpTransport) => (tr.type === 'stdio' ? [tr.command, .
 /** Opens the provider sign-in of a server in the browser. */
 async function signIn(id: string) {
   const { url } = await transport.request({ type: 'McpLogin', server_id: id });
-  if (shell) await shell.openUrl(url);
-  else window.open(url, '_blank', 'noopener');
+  await openLink(url);
 }
 
 // ---------- Add and edit ----------

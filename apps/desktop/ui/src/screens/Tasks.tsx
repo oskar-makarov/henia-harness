@@ -10,7 +10,7 @@ import { cx, fmtClock, fmtIn, fmtWhen } from '../lib/format';
 import { BLOCK } from '../lib/pull';
 import { describeKind, eventName, taskName, watchText } from '../lib/tasks';
 import { CopyButton, Icon, IconButton, useNow } from '../components/ui';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 
 const KIND_ICON: Record<Schedule['kind']['type'], string> = { every: 'repeat', cron: 'calendar', self_paced: 'refresh', once: 'clock', event: 'zap' };
 
@@ -49,7 +49,7 @@ function RunEvents({ run }: { run: TaskRun }) {
         <span key={i} className="task-sw">
           <Icon name="zap" size="xs" />
           <span className="trunc">{eventName(x.source)}{x.title && <>: <bdi>{x.title}</bdi></>}</span>
-          {x.url?.startsWith('https://') && <IconButton small label={t('task.openEvent')} icon="ext" onClick={() => (shell ? void shell.openUrl(x.url!) : void window.open(x.url!, '_blank', 'noopener'))} />}
+          {x.url?.startsWith('https://') && <IconButton small label={t('task.openEvent')} icon="ext" onClick={() => void openLink(x.url!)} />}
         </span>
       ))}
     </>

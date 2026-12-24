@@ -2,6 +2,7 @@
 import type { Key } from '../i18n';
 import type { PermissionRequest } from './types';
 import type { ToolCallKind } from '@protocol/ToolCallKind';
+import type { ToolResult } from '@protocol/ToolResult';
 
 export type ToolView = 'read' | 'edit' | 'run' | 'search' | 'plan' | 'mcp' | 'browser' | 'screen' | 'image' | 'web' | 'app' | 'check' | 'serial' | 'camera' | 'mqtt' | 'sim';
 
@@ -102,8 +103,92 @@ const AGENT_KINDS: Partial<Record<ToolCallKind, { view: ToolView; labelKey: Key 
 
 export function describeAgentCall(name: string, argumentsJson: string, title: string | null, kind: ToolCallKind | null) {
   const base = describeCall(name, argumentsJson);
-  const known = kind ? AGENT_KINDS[kind] : undefined;
-  return { ...base, ...(known ?? {}), title: title ?? base.title };
+  if (KINDS[name]) return { ...base, title: title ?? base.title };
+  // The history keeps only the name and the arguments: they tell the kind as well.
+  const a = args(argumentsJson);
+  const known = AGENT_KINDS[kind ?? (ofConnector(name, a) ? null : kindOf(a)) ?? 'other'];
+  return { ...base, ...(known ?? {}), title: title ?? (commandOf(a) || fileOf(a) || base.title) };
+}
+
+const text = (a: Record<string, unknown>, ...keys: string[]) => {
+  for (const key of keys) if (typeof a[key] === 'string' && a[key]) return a[key] as string;
+  return '';
+};
+
+/** A tool of a connector says nothing of its kind: one that deletes takes a path as well. */
+const CONNECTOR = /^mcp(?:__|\.)(.+?)(?:__|\.)(.+)$/;
+const ofConnector = (name: string, a: Record<string, unknown>) => CONNECTOR.test(name) || (text(a, 'server') !== '' && text(a, 'tool') !== '');
+
+/** Each CLI names the file of a call in its own way. */
+const fileOf = (a: Record<string, unknown>) => text(a, 'file_path', 'filePath', 'path', 'absolute_path', 'notebook_path', 'target_file');
+
+/** The command of a call without the shell some CLIs start it through. */
+function commandOf(a: Record<string, unknown>): string {
+  const words = Array.isArray(a.command) ? a.command.filter((w): w is string => typeof w === 'string') : null;
+  if (words) return words.length > 2 && /^-(l?c|command)$/i.test(words[words.length - 2]) ? words[words.length - 1] : words.join(' ');
+  return unwrapShell(text(a, 'command', 'cmd'));
+}
+
+function unwrapShell(command: string): string {
+  const inner = /^(?:"[^"]*[\\/]|'[^']*[\\/]|\S*[\\/])?(?:pwsh|powershell|bash|zsh|sh)(?:\.exe)?["']?\s+(?:-\w+\s+)*?-(?:l?c|command)\s+([\s\S]+)$/i.exec(command.trim())?.[1];
+  if (!inner) return command;
+  const quote = inner[0];
+  return (quote === '"' || quote === "'") && inner.length > 1 && inner.endsWith(quote) ? inner.slice(1, -1) : inner;
+}
+
+function kindOf(a: Record<string, unknown>): ToolCallKind | null {
+  if (commandOf(a)) return 'execute';
+  if (text(a, 'pattern')) return 'search';
+  if (fileOf(a)) return ['old_string', 'new_string', 'content', 'edits', 'diff'].some((key) => key in a) ? 'edit' : 'read';
+  return null;
+}
+
+/** One line of the feed: what was done, and to what. */
+export interface ToolLine {
+  /** The kind of work. Not said when the agent described the call itself. */
+  verb: Key | string | null;
+  /** `verb` is a key of the dictionary. */
+  translated: boolean;
+  text: string;
+  /** Shown as code. */
+  code: boolean;
+  /** The whole command or path, for the opened call. */
+  full: string;
+}
+
+const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+const firstLine = (value: string) => value.trim().split('\n')[0];
+/** Names agents give a call before they know what it is. */
+const BLANK = /^(terminal|tool|file|read file|read|edit|write|bash|shell|exec_command|editing files?)$/i;
+
+/** The same line for the tools of Henia and for whatever a CLI calls its own. */
+export function toolLine(call: { name: string; arguments: string; view: ToolView; label: string; labelKey: Key | null; title: string; result: ToolResult | null }): ToolLine {
+  const a = args(call.arguments);
+  const verb = { verb: call.labelKey ?? call.label.replace(/_/g, ' '), translated: call.labelKey !== null };
+  if (call.view === 'run' && (call.name === 'shell' || !KINDS[call.name])) {
+    const command = commandOf(a) || (BLANK.test(call.title) ? '' : unwrapShell(call.title));
+    const said = text(a, 'description', 'command_description');
+    if (said) return { verb: null, translated: false, text: firstLine(said), code: false, full: command };
+    return { ...verb, text: firstLine(command), code: true, full: command };
+  }
+  if (call.view === 'read' || call.view === 'edit') {
+    const path = fileOf(a) || (call.result?.kind === 'diff' || call.result?.kind === 'file' ? call.result.path : '');
+    const from = typeof a.offset === 'number' && a.offset > 0 ? a.offset : 0;
+    const range = typeof a.limit === 'number' && a.limit > 0 ? ` ${from || 1}-${(from || 1) + a.limit - 1}` : '';
+    if (path) return { ...verb, text: baseName(path) + (call.view === 'read' ? range : ''), code: false, full: path };
+    return { ...verb, text: BLANK.test(call.title) ? '' : call.title.replace(/^(read|edit|write|delete|move)\s+/i, ''), code: false, full: '' };
+  }
+  if (KINDS[call.name]) return { ...verb, text: call.title, code: false, full: '' };
+  if (call.view === 'search') return { ...verb, text: text(a, 'pattern', 'query') || call.title, code: false, full: '' };
+  // A tool of a connector: `mcp__server__tool`, or the server and the tool apart.
+  const inner = a.arguments && typeof a.arguments === 'object' ? (a.arguments as Record<string, unknown>) : a;
+  const joined = CONNECTOR.exec(call.name);
+  const server = joined?.[1] ?? text(a, 'server');
+  const tool = joined?.[2] ?? text(a, 'tool');
+  const about = firstLine(Object.entries(inner).map(([key, v]) => (/id$/i.test(key) || typeof v !== 'string' ? '' : v.trim())).find(Boolean) ?? '');
+  if (server && tool) return { verb: server.replace(/_/g, ' '), translated: false, text: [tool.replace(/_/g, ' '), about].filter(Boolean).join(' · '), code: false, full: '' };
+  const own = call.title && !/^[{[]/.test(call.title) ? call.title : about;
+  return own && own !== call.label ? { ...verb, text: own, code: false, full: '' } : { verb: null, translated: false, text: call.label.replace(/_/g, ' '), code: false, full: '' };
 }
 
 /** The rule the core stores for "always allow": the same as `default_prefix` in henia-core. */

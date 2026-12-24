@@ -53,6 +53,7 @@ async fn fixture() -> (Arc<Session>, Arc<AgentLink>, tempfile::TempDir) {
         legacy: HashMap::new(),
         terminals: Mutex::default(),
         cost_usd: Mutex::default(),
+        resumed: false,
         grants: Mutex::default(),
     });
     lock(&session.data).agent = Some(link.clone());
@@ -238,4 +239,38 @@ async fn idle_cleanup_leaves_live_terminals_and_replacement_links_alone() {
     session.drop_agent(&link).await;
     other.drop_agent(&replacement).await;
     assert!(!cleaned && preserved);
+}
+
+#[tokio::test]
+async fn a_resumed_conversation_is_charged_only_for_what_it_added() {
+    let (session, link, _dir) = fixture().await;
+    let usage = json!({ "inputTokens": 2, "outputTokens": 10, "cachedReadTokens": 900,
+        "cachedWriteTokens": 88, "totalTokens": 1000 });
+    let turn = |conversation: &str, resumed, total| {
+        session.record_agent_turn(&usage, conversation, resumed, Some(total));
+        session.shared.store.usage().unwrap().pop().unwrap()
+    };
+    // The agent names the cost of the whole conversation, also after it slept.
+    assert_eq!(turn("one", false, 5.0).cost_usd, Some(5.0));
+    assert_eq!(turn("one", false, 7.0).cost_usd, Some(2.0));
+    let record = turn("one", true, 7.5);
+    assert_eq!(record.cost_usd, Some(0.5));
+    assert_eq!(
+        (
+            record.input_tokens,
+            record.cached_tokens,
+            record.cache_write_tokens
+        ),
+        (990, 900, 88)
+    );
+    // A budget in tokens leaves out what the agent read again from its cache.
+    let budget = crate::budget::session_report(&session.shared, &session).unwrap();
+    assert_eq!(budget.tokens, 300);
+    // An agent that counts from zero again, and a new conversation.
+    assert_eq!(turn("one", true, 0.25).cost_usd, Some(0.25));
+    assert_eq!(turn("two", false, 9.0).cost_usd, Some(9.0));
+    // Nothing is known of what an imported conversation cost before.
+    assert_eq!(turn("imported", true, 40.0).cost_usd, None);
+    assert_eq!(turn("imported", true, 41.0).cost_usd, Some(1.0));
+    session.drop_agent(&link).await;
 }

@@ -1779,6 +1779,9 @@ pub enum Event {
         message_id: String,
         text: String,
     },
+    /// Sent again with the same `call_id` when an external agent says more about the call:
+    /// many name it first and send the command or the file a moment later. Clients from
+    /// before 0.1.71 pass over the repeat.
     ToolCallStarted {
         message_id: String,
         call_id: String,
@@ -3170,6 +3173,15 @@ pub struct UsageRecord {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub routed_saved_usd: Option<f64>,
+    /// The external agent's conversation. Unset in records from before 0.1.71.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub conversation: Option<String>,
+    /// What that whole conversation had cost by then, as the agent reported it.
+    /// `cost_usd` is only what was added since the record before.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub conversation_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]

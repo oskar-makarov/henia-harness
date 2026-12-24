@@ -417,6 +417,8 @@ export const ar: Dictionary = {
   'spend.noSource': 'لا يتلقى Henia أرقام إنفاق من هذا المزوّد بعد. الرموز وتكلفة كل دورة محسوبة في الأعلى.',
   'spend.inOut': 'إدخال {in} · إخراج {out}',
   'spend.cost': 'التكلفة',
+  'spend.cached': 'إدخال مقروء من ذاكرة التخزين المؤقت',
+  'spend.planNote': 'التكلفة محسوبة بأسعار API. لا يُخصم هذا المبلغ عند استخدام اشتراك.',
   'spend.na': 'غير متاح',
   'spend.noPricing': 'بلا تسعير',
   'spend.usage': 'الاستخدام',

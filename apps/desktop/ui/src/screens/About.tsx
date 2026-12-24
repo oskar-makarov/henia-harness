@@ -6,7 +6,7 @@ import { restartSetup } from '../state/setup';
 import { feature } from '../lib/privacy';
 import { transport } from '../transport';
 import { t } from '../i18n';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import { useUpdates } from '../lib/updates';
 import { CopyButton, Icon } from '../components/ui';
 import { Page } from './Settings';
@@ -35,7 +35,7 @@ export function About() {
       live = false;
     };
   }, []);
-  const open = () => (shell ? void shell.openUrl(REPO) : void window.open(REPO, '_blank', 'noopener'));
+  const open = () => void openLink(REPO);
   const again = () => {
     feature('setup_again');
     restartSetup();

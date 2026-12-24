@@ -397,7 +397,9 @@ impl Store {
     /// Usage of these sessions stays in the totals without naming them.
     pub fn unlink_usage(&self, session_ids: &HashSet<String>) -> Result<(), String> {
         let conn = lock(&self.conn);
-        let mut statement = conn.prepare("SELECT seq, body FROM usage").map_err(err)?;
+        let mut statement = conn
+            .prepare("SELECT seq, body FROM usage ORDER BY seq")
+            .map_err(err)?;
         let rows = statement
             .query_map([], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -405,14 +407,18 @@ impl Store {
             .map_err(err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
-        for (seq, body) in rows {
-            let Ok(mut record) = serde_json::from_str::<UsageRecord>(&body) else {
-                continue;
-            };
+        let (seqs, records): (Vec<i64>, Vec<UsageRecord>) = rows
+            .into_iter()
+            .filter_map(|(seq, body)| Some((seq, serde_json::from_str(&body).ok()?)))
+            .unzip();
+        // Without the session they can no longer be put right later.
+        for (seq, mut record) in seqs.into_iter().zip(crate::usage::repaired(records)) {
             if !session_ids.contains(&record.session_id) {
                 continue;
             }
             record.session_id = String::new();
+            record.conversation = None;
+            record.conversation_usd = None;
             let body = serde_json::to_string(&record).map_err(err)?;
             conn.execute(
                 "UPDATE usage SET body = ?2 WHERE seq = ?1",
@@ -502,10 +508,11 @@ impl Store {
     /// Every usage record, oldest first.
     pub fn usage(&self) -> Result<Vec<UsageRecord>, String> {
         let rows = self.column("SELECT body FROM usage ORDER BY seq", params![])?;
-        Ok(rows
-            .iter()
-            .filter_map(|json| serde_json::from_str(json).ok())
-            .collect())
+        Ok(crate::usage::repaired(
+            rows.iter()
+                .filter_map(|json| serde_json::from_str(json).ok())
+                .collect(),
+        ))
     }
 
     /// The session and time of each finished turn, from `from` up to before `to`, in ms.

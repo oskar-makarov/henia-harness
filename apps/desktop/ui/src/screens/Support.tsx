@@ -6,7 +6,7 @@ import type { SupportDiagnosticsPreview } from '@protocol/SupportDiagnosticsPrev
 import { useSpaces } from '../state/spaces';
 import { t } from '../i18n';
 import { cx } from '../lib/format';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import {
   checkForm, imageProblem, outcomeField, outcomeText, recallContact, sendSupport, toBase64, prepareSupportDiagnostics,
   IMAGE_TYPES, SUPPORT_PRIVACY_URL, TERMS_URL, type Attached, type FormErrors, type SupportForm,
@@ -14,7 +14,7 @@ import {
 import { Icon, IconButton } from '../components/ui';
 import { Page } from './Settings';
 
-const openUrl = (url: string) => (shell ? void shell.openUrl(url) : void window.open(url, '_blank', 'noopener'));
+const openUrl = (url: string) => void openLink(url);
 
 function Link({ url, children }: { url: string; children: ReactNode }) {
   return <a href={url} className="lnk" onClick={(e) => { e.preventDefault(); e.stopPropagation(); openUrl(url); }}>{children}</a>;

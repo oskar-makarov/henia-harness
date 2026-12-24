@@ -5,7 +5,7 @@ import type { MemoryState } from '@protocol/MemoryState';
 import type { MemoryUsage } from '@protocol/MemoryUsage';
 import { t } from '../i18n';
 import { cx } from '../lib/format';
-import { shell } from '../lib/shell';
+import { openLink } from '../lib/links';
 import { useMemory, usageLevel } from '../lib/memory';
 import { onCard } from '../lib/card';
 import { Icon } from './ui';
@@ -19,7 +19,7 @@ export function MemoryBadge({ state }: { state: MemoryState }) {
   return <span className="badge">{t('memory.state.off')}</span>;
 }
 
-export const openUrl = (url: string) => (shell ? void shell.openUrl(url) : void window.open(url, '_blank', 'noopener'));
+export const openUrl = (url: string) => void openLink(url);
 
 /** What memory is, where it lives, its state and the one action that fits it. */
 export function MemoryCard() {

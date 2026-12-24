@@ -918,6 +918,21 @@ const shortHistory = (ask: string, answer: string): Script => async (c) => {
   await c.finish();
 };
 
+/** Calls named by the agent's own CLI, not by Henia. */
+const agentHistory: Script = async (c) => {
+  c.user('Check every highlight against the merged pull requests.');
+  await c.sleep(4_000);
+  await c.tool('Bash', { command: 'gh pr list --state merged --limit 40 --json number,title,labels', description: 'List the merged pull requests' }, output('226\tQueue: keep the order after a restart\n231\tSettings: search'), 2400);
+  await c.tool('Read', { file_path: 'C:\\dev\\henia\\docs\\releases\\0.3.0.md', offset: 1, limit: 80 }, text('# Henia 0.3.0\n\nQueue, search and quieter tool calls.'), 120);
+  await c.tool('Grep', { pattern: 'PR 226', path: 'docs' }, text('docs/releases/0.3.0.md:14: PR 226'), 90);
+  await c.tool('Bash', { command: 'npm run check:links -- docs/releases/0.3.0.md', description: 'Check the links of the notes' }, output('1 broken link: #settings-search', 1), 5200);
+  await c.tool('Edit', { file_path: 'C:\\dev\\henia\\docs\\releases\\0.3.0.md', old_string: 'x', new_string: 'y' }, { kind: 'diff', path: 'docs/releases/0.3.0.md', diff: '--- a/docs/releases/0.3.0.md\n+++ b/docs/releases/0.3.0.md\n@@ -12,3 +12,4 @@\n ## Highlights\n-- [Search](#settings-search)\n+- [Search](#search)\n+- Queue: keeps the order after a restart (PR 226)\n ' }, 80);
+  await c.tool('exec_command', { command: '"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "npm run check:links"', cwd: 'C:\\dev\\henia' }, output('0 broken links'), 267_000);
+  await c.tool('mcp__github__get_pull_request', { url: 'henia-app/henia#226' }, text('Merged by the owner.'), 900);
+  await c.say('All highlights match a merged pull request. PR 226 is listed under the wrong area.');
+  await c.finish();
+};
+
 /** A long transcript for scroll and render measurements. */
 const perfHistory = (count: number): Script => async (c) => {
   for (let i = 0; i < count / 2; i++) {
@@ -1267,7 +1282,7 @@ export function buildSessions(perf: number): MockSession[] {
   if (HARDWARE_DEMO) list.push(make(22, 'Flash the plant waterer to the ESP32', 'done', today(150), [hardwareHistory], new URLSearchParams(globalThis.location?.search ?? '').has('hwask') ? hardwareLive : undefined));
   if (new URLSearchParams(globalThis.location?.search ?? '').has('attention')) list.push(...attentionSessions(make));
   // A subsession of the release notes, run by another engine and model.
-  const sub = make(11, 'Check the notes against the merged PRs', 'done', today(230), [shortHistory('Check every highlight against the merged pull requests.', 'All highlights match a merged pull request. PR 226 is listed under the wrong area.')]);
+  const sub = make(11, 'Check the notes against the merged PRs', 'done', today(230), [agentHistory]);
   sub.info = { ...sub.info, parent_id: 'demo-5', kind: 'subsession', depth: 1, model: 'claude-sonnet', model_info: null, context_limit: 1_000_000, engine: { kind: 'agent', agent_id: 'claude-code', agent_name: 'Claude Code', prompt: 'managed_by_agent', options: [], agent_picks_model: false } };
   list.push(sub);
   // The relay session went on on Codex; the Claude Code limit has reset since.

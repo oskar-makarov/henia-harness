@@ -423,6 +423,8 @@ export const zh: Dictionary = {
   'spend.noSource': 'Henia 暂时拿不到这个服务商的花费数据。每轮的 token 和费用已在上方统计。',
   'spend.inOut': '输入 {in} · 输出 {out}',
   'spend.cost': '费用',
+  'spend.cached': '从缓存读取的输入',
+  'spend.planNote': '费用按 API 价格计算。使用订阅时不会扣除这笔金额。',
   'spend.na': '无',
   'spend.noPricing': '无定价',
   'spend.usage': '用量',

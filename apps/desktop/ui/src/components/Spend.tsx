@@ -162,6 +162,20 @@ export type ContextFill = { tokens: number; limit: number | null };
 export function SpendChip({ context }: { context: ContextFill }) {
   const items = useActive((s) => s.items) ?? [];
   const s = sessionSpend(items);
+  const sessionId = useApp((st) => st.activeId);
+  // The same total as in the popover. The feed alone does not know turns that are not
+  // loaded, nor the sessions this one started.
+  const [spent, setSpent] = useState<{ id: string; totals: UsageTotals } | null>(null);
+  useEffect(() => {
+    if (!sessionId) return;
+    let live = true;
+    usage(sessionId).then((r) => live && setSpent({ id: sessionId, totals: r.total }), () => {});
+    return () => {
+      live = false;
+    };
+  }, [sessionId, s.turns]);
+  const total = spent?.id === sessionId ? spent.totals : null;
+  const cost = total && total.requests > total.unknown_cost_requests ? total.cost_usd : s.cost;
   const used = context.limit ? context.tokens / context.limit : 0;
   const ctxTip = context.limit
     ? t('session.context', { used: fmtTokens(context.tokens), limit: fmtTokens(context.limit) })
@@ -172,7 +186,7 @@ export function SpendChip({ context }: { context: ContextFill }) {
       trigger={(p) => (
         <button type="button" className="chip num spend-chip" aria-label={`${t('spend.open')}. ${ctxTip}`} data-tip={ctxTip} {...p}>
           <Icon name="wallet" />
-          <b>{s.cost === null ? t('spend.na') : fmtCost(s.cost)}</b>
+          <b>{cost === null ? t('spend.na') : fmtCost(cost)}</b>
           <span className="spend-sep" aria-hidden="true" />
           {context.limit ? (
             <svg className="ring" viewBox="0 0 16 16" aria-hidden="true">
@@ -193,6 +207,7 @@ function SpendSummary({ context }: { context: string }) {
   const sessionId = useApp((s) => s.activeId);
   const providerId = useActive((s) => s.summary.provider_id);
   const provider = useApp((s) => s.providers.find((p) => p.id === providerId));
+  const agent = useActive((s) => s.summary.engine?.kind === 'agent');
   const report = useCore<UsageReport>(sessionId, () => usage(sessionId));
   const sum = useCore<UsageSummary>('summary', summary);
   const lim = useCore<Limits>('limits', limits);
@@ -211,6 +226,13 @@ function SpendSummary({ context }: { context: string }) {
           <div className="stat k-sky"><b>{fmtTokens(report.total.input_tokens)}</b><span>{t('spend.tokensIn')}</span></div>
           <div className="stat k-sea"><b>{fmtTokens(report.total.output_tokens)}</b><span>{t('spend.tokensOut')}</span></div>
           <div className="stat k-plum"><Cost u={report.total} /></div>
+        </div>
+      )}
+      {report && report.total.cached_tokens > 0 && (
+        <div className="spend-row">
+          <Icon name="repeat" size="sm" />
+          <span className="grow">{t('spend.cached')}</span>
+          <span className="num t2">{fmtTokens(report.total.cached_tokens)}</span>
         </div>
       )}
       {report && serviceShare(report).requests > 0 && (
@@ -243,6 +265,7 @@ function SpendSummary({ context }: { context: string }) {
           )}
         </div>
       )}
+      {agent && report && report.total.cost_usd > 0 && <p className="xs t3 spend-empty">{t('spend.planNote')}</p>}
       <div className="mh caps">{t('spend.allEngines')}</div>
       {sum === undefined ? (
         <div className="skel w55" />

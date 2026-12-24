@@ -9,7 +9,7 @@ import type { LimitWait, PlanStatus } from '../protocol/types';
 import type { ToolResult } from '../protocol/types';
 import type { WaitCondition } from '@protocol/WaitCondition';
 import type { WaitInfo } from '@protocol/WaitInfo';
-import { parseDiff, permissionText, type DiffLine, type ErrorKind, type ToolView } from '../protocol/tools';
+import { parseDiff, permissionText, type DiffLine, type ErrorKind, toolLine } from '../protocol/tools';
 import type { Decision, FeedItem, SessionState, ToolCall } from '../state/reducer';
 import { isLive, type Subagent, type SubagentStatus } from '../state/view';
 import { useActive, useApp } from '../state/store';
@@ -354,31 +354,12 @@ function ReviewBlock({ item }: { item: Item<'review'> }) {
 
 // ---------- Tool cards ----------
 
-const TOOL: Record<ToolView, { cat: string; icon: string }> = {
-  read: { cat: 'k-sky', icon: 'file' },
-  edit: { cat: 'k-clay', icon: 'pencil' },
-  run: { cat: 'k-sea', icon: 'term' },
-  search: { cat: 'k-moss', icon: 'search' },
-  plan: { cat: 'k-acc', icon: 'list' },
-  mcp: { cat: 'k-plum', icon: 'node' },
-  browser: { cat: 'k-sky', icon: 'globe' },
-  screen: { cat: 'k-rose', icon: 'monitor' },
-  image: { cat: 'k-rose', icon: 'image' },
-  web: { cat: 'k-sea', icon: 'globe' },
-  app: { cat: 'k-sky', icon: 'eye' },
-  check: { cat: 'k-moss', icon: 'grid' },
-  serial: { cat: 'k-clay', icon: 'zap' },
-  camera: { cat: 'k-rose', icon: 'camera' },
-  mqtt: { cat: 'k-sea', icon: 'chart' },
-  sim: { cat: 'k-plum', icon: 'cpu' },
-};
-
 const lineCount = (text: string) => (text ? text.split('\n').length : 0);
 const refused = (call: ToolCall) => call.is_error && call.result?.kind === 'text' && call.result.text.includes('did not allow');
 
 function toolMeta(call: ToolCall): ReactNode {
   const r = call.result;
-  if (!r) return <><Reins /><Elapsed since={call.at} /></>;
+  if (!r) return null;
   if (call.is_error) return <span className="del">{refused(call) ? t('tool.denied') : t('tool.failed')}</span>;
   if (r.kind === 'text') return <span>{call.name === 'update_plan' ? t('tool.updated') : t('tool.lines', { count: lineCount(r.text) })}</span>;
   if (r.kind === 'diff') {
@@ -408,8 +389,9 @@ function toolMeta(call: ToolCall): ReactNode {
     const warnings = r.entries.length - errors;
     return <span className={cx('num', errors ? 'del' : warnings ? 'warnc' : 'add')}>{r.entries.length ? t('logs.counts', { errors, warnings }) : t('logs.none')}</span>;
   }
-  const status = r.exit_code === null ? (r.timed_out ? t('tool.timedOut') : t('tool.killed')) : t('tool.exit', { code: r.exit_code });
-  return <><span className={r.exit_code === 0 ? 'add' : 'del'}>{status}</span><span>{fmtDuration(call.duration_ms)}</span></>;
+  // A command that went well says nothing: only the others stand out.
+  if (r.exit_code === 0) return null;
+  return <span className="del">{r.exit_code === null ? (r.timed_out ? t('tool.timedOut') : t('tool.killed')) : t('tool.exit', { code: r.exit_code })}</span>;
 }
 
 /** Under a failed command, when a write outside the project may be why. */
@@ -598,39 +580,42 @@ const silent = (call: ToolCall) => {
   return r.kind === 'text' && !r.text.trim();
 };
 
+/** What was done, and to what, in words. */
+function LineText({ call }: { call: ToolCall }) {
+  const line = toolLine(call);
+  const text = call.name === 'update_plan' ? t('tool.updatePlan') : line.text;
+  return <>
+    {line.verb && call.name !== 'update_plan' && <span className="tool-k">{line.translated ? t(line.verb as Key) : line.verb}</span>}
+    {text && <span className={cx('tool-t trunc', !line.verb && 'said', line.code && 'mono')}>{text}</span>}
+  </>;
+}
+
 const ToolRow = memo(function ToolRow({ call, widgets = true }: { call: ToolCall; widgets?: boolean }) {
   const [open, setOpen] = useState(false);
-  const { cat, icon } = call.is_error ? { cat: 'k-bad', icon: 'alert' } : TOOL[call.view];
+  const { full } = toolLine(call);
   const quiet = silent(call);
+  const meta = toolMeta(call);
   const head = (
     <>
-      <span className="tool-ic"><Icon name={icon} /></span>
-      <span className="tool-k trunc">{call.labelKey ? t(call.labelKey) : call.label}</span>
-      <span className="tool-t trunc">{call.name === 'update_plan' ? t('tool.updatePlan') : call.title}</span>
+      <LineText call={call} />
+      {meta && <span className="tool-m">{meta}</span>}
     </>
   );
-  if (quiet) {
-    const r = call.result!;
-    return (
-      <div className={cx('tool', cat)}>
-        <div className="tool-h">
-          {head}
-          <span className="tool-m">
-            {r.kind === 'command' && r.exit_code !== 0 && toolMeta(call)}
-            <span>{t('tool.noOutput')}</span>
-            <span className="i i-sm" />
-          </span>
-        </div>
-      </div>
-    );
-  }
+  const time = call.result ? call.duration_ms >= 1000 && <span className="tool-d num">{fmtDuration(call.duration_ms)}</span> : <span className="tool-d num"><Elapsed since={call.at} /></span>;
+  if (quiet && !full) return <div className="tool"><div className="tool-h">{head}{time}</div></div>;
   return (
-    <div className={cx('tool', cat, open && 'open')}>
+    <div className={cx('tool', open && 'open', !call.result && 'live')}>
       <button type="button" className="tool-h" aria-expanded={open} onClick={() => setOpen(!open)}>
         {head}
-        <span className="tool-m">{toolMeta(call)}<Icon name="right" size="sm" className="chv" /></span>
+        <Icon name="right" size="sm" className="chv" />
+        {time}
       </button>
-      {open && <div className="tool-b"><ToolBody call={call} /></div>}
+      {open && (
+        <div className="tool-b">
+          {full && <div className="tool-full"><code>{full}</code><CopyButton text={full} label={t('common.copy')} /></div>}
+          {quiet ? <p className="tool-none">{t('tool.noOutput')}</p> : <ToolBody call={call} />}
+        </div>
+      )}
       {widgets && <ToolWidgets call={call} />}
     </div>
   );
@@ -664,17 +649,20 @@ export function FeedActions({ items, pending = [] }: { items: ActionItem[]; pend
   const calls = items.flatMap((item) => item.type === 'tools' ? item.calls : []);
   const count = calls.length + items.filter((item) => item.type === 'child_report' || (item.type === 'assistant' && item.reasoning)).length + pending.filter((input) => input.state !== 'delivered' && queuedChildReport(input)).length;
   const sum = actionSummary(calls);
+  const now = busy ? calls.findLast((call) => !call.result) : undefined;
   const working = busy && items.some((item) => item.type === 'assistant' ? item.streaming : item.type === 'tools' && item.calls.some((call) => !call.result));
   return <>
     <details className="disc feed-actions">
       <summary>
-        <Icon name="right" size="sm" />{working && <Reins />}<span>{working && !count ? t('feed.thinking') : t('feed.actions', { count })}</span>
-        {sum.read + sum.edited + sum.ran > 0 && (
+        {working && <Reins />}
+        {now ? <span className="feed-now"><LineText call={now} /></span> : <span>{working && !count ? t('feed.thinking') : t('feed.actions', { count })}</span>}
+        {!now && sum.read + sum.edited + sum.ran > 0 && (
           <span className="feed-actions-sum trunc">
             {[sum.read && t('feed.sumRead', { count: sum.read }), sum.edited && t('feed.sumEdited', { count: sum.edited }), sum.ran && t('feed.sumRan', { count: sum.ran })].filter(Boolean).join(' · ')}
           </span>
         )}
-        {sum.failed > 0 && <span className="feed-actions-bad"><Icon name="alert" size="xs" />{t('feed.sumFailed', { count: sum.failed })}</span>}
+        {sum.failed > 0 && <span className="feed-actions-bad">{t('feed.sumFailed', { count: sum.failed })}</span>}
+        <Icon name="right" size="sm" className="chv" />
       </summary>
       <div className="feed-actions-body">
         {items.map((item) => item.type === 'child_report' ? <ChildReportCard key={item.id} report={item.report} text={item.text} /> : item.type === 'tools' ? <div className="tools nest" key={item.id} data-calls={item.calls.map((call) => call.id).join(' ')}>{item.calls.map((call) => <ToolRow key={call.id} call={call} widgets={false} />)}</div> : item.reasoning ? <pre key={item.id}>{item.reasoning}</pre> : null)}

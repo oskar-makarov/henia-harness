@@ -231,6 +231,15 @@ describe('reduce', () => {
     expect(of(st, 'compacted')).toEqual([{ type: 'compacted', id: 'k1', at: 101, compaction }]);
   });
 
+  it('corrects a call the agent explains later, and passes over events it does not know', () => {
+    const late = (args: string, title: string): Event => ({ type: 'ToolCallStarted', message_id: 'a', call_id: 'c1', name: 'Terminal', arguments: args, title, kind: 'execute' });
+    const st = run([user('u', 'x'), late('{}', 'Terminal'), late('{"command":"cargo test"}', 'cargo test')]);
+    expect(of(st, 'tools')).toHaveLength(1);
+    expect(of(st, 'tools')[0].calls.map((c) => [c.title, c.arguments])).toEqual([['cargo test', '{"command":"cargo test"}']]);
+    expect(st.turn.calls).toBe(1);
+    expect(reduce(st, { type: 'FromTheFuture' } as unknown as Event, 1)).toBe(st);
+  });
+
   it('names the web tools and shows what they fetch or search', () => {
     const st = run([user('u', 'x'), call('c1', 'web_fetch', '{"url":"https://example.com"}'), call('c2', 'web_search', '{"query":"henia"}')]);
     expect(of(st, 'tools')[0].calls.map((c) => [c.view, c.labelKey, c.title])).toEqual([['web', 'tool.kind.fetchPage', 'https://example.com'], ['web', 'tool.kind.search', 'henia']]);

@@ -1,5 +1,6 @@
 import { useSpacePanel, SPACE_PANEL_EVENT } from '../state/spacePanel';
 import { SPACE_SESSION_EVENT, useAttention } from '../state/attention';
+import { openLink, webLink } from '../lib/links';
 import { spaceItems } from '../lib/attention';
 import { useEffect, useRef, useState } from 'react';
 import type { Space } from '@protocol/Space';
@@ -209,6 +210,12 @@ export function SpaceRuntime({ space }: { space: Space }) {
       }
       if (data.type === 'update-settings') {
         if (!remoteClient && (data.channel === 'stable' || data.channel === 'beta') && typeof data.auto === 'boolean') useUpdates.getState().setSettings(data.channel, data.auto);
+        return;
+      }
+      // A link in the space opens in the browser of this computer, not on the server.
+      if (data.type === 'link') {
+        const url = webLink(data.url);
+        if (url && !remoteClient) void openLink(url).catch(() => undefined);
         return;
       }
       // The page's own theme button: it changes the look of the space on screen, which is this one.

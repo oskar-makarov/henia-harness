@@ -344,8 +344,15 @@ pub(crate) fn report(
     let (policy, _) = policy(store, Some(session_id));
     let sessions = store.load_sessions().unwrap_or_default();
     let family = usage::subtree(&sessions, session_id);
-    let mine = usage::totals(records.iter().filter(|r| family.contains(&r.session_id)));
-    let tokens = mine.input_tokens + mine.output_tokens;
+    let of_family = || records.iter().filter(|r| family.contains(&r.session_id));
+    let mine = usage::totals(of_family());
+    // An external agent reads its whole context from the cache at every step: that would use
+    // up a budget in tokens within a few turns.
+    let reread: u64 = of_family()
+        .filter(|r| r.engine.starts_with("agent:"))
+        .map(|r| u64::from(r.cached_tokens.min(r.input_tokens)))
+        .sum();
+    let tokens = mine.input_tokens + mine.output_tokens - reread;
     let mut keys = vec![(engines.current.clone(), Some(engines.current_label.clone()))];
     for target in &engines.chain {
         let key = engine_key(target);

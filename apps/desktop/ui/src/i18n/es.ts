@@ -423,6 +423,8 @@ export const es: Dictionary = {
   'spend.noSource': 'Henia aún no recibe datos de gasto de este proveedor. Los tokens y el coste de cada turno se cuentan arriba.',
   'spend.inOut': 'entrada: {in} · salida: {out}',
   'spend.cost': 'coste',
+  'spend.cached': 'Entrada leída de la caché',
+  'spend.planNote': 'El coste está calculado con precios de API. Con una suscripción no se cobra este importe.',
   'spend.na': 'n/d',
   'spend.noPricing': 'sin precios',
   'spend.usage': 'Uso',

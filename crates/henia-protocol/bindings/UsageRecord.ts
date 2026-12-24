@@ -39,4 +39,13 @@ cache_saved_usd?: number | null,
  * Budget routing sent this step to the cheaper model: what the strong one would
  * have cost.
  */
-routed_saved_usd?: number | null, };
+routed_saved_usd?: number | null, 
+/**
+ * The external agent's conversation. Unset in records from before 0.1.71.
+ */
+conversation?: string | null, 
+/**
+ * What that whole conversation had cost by then, as the agent reported it.
+ * `cost_usd` is only what was added since the record before.
+ */
+conversation_usd?: number | null, };

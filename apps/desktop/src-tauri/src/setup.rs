@@ -5,11 +5,16 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Opens an https address in the default browser, such as a provider's page for keys.
+/// Opens a web address in the default browser: a link in a conversation, a page for keys.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c == '"') {
-        return Err("Only https addresses open.".into());
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    if !web
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"')
+    {
+        return Err("Only web addresses open.".into());
     }
     #[cfg(target_os = "windows")]
     let result = henia_core::process::spawn_detached(
@@ -114,8 +119,9 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_https_links_and_program_names_are_opened() {
-        assert!(open_url("http://example.com".into()).is_err());
+    fn only_plain_web_links_and_program_names_are_opened() {
+        assert!(open_url("file:///C:/Windows/System32/calc.exe".into()).is_err());
+        assert!(open_url("ms-settings:privacy".into()).is_err());
         assert!(open_url("https://x\" & calc".into()).is_err());
         assert!(open_terminal("claude & calc".into()).is_err());
         assert!(open_terminal("C:\\tools\\evil.exe".into()).is_err());

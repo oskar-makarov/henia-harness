@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import type { AgentSignIn } from '@protocol/AgentSignIn';
 import { transport } from '../transport';
+import { openLink } from './links';
 import { shell } from './shell';
 
 export const useSignIn = create<{
@@ -61,6 +62,5 @@ export async function openTerminalSignIn(id: string) {
 
 /** Opens a sign-in page in the user's browser. */
 export function openPage(url: string) {
-  if (shell) void shell.openUrl(url);
-  else window.open(url, '_blank', 'noopener');
+  void openLink(url);
 }

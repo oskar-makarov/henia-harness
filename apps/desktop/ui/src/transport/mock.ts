@@ -803,7 +803,7 @@ export class MockTransport implements Transport {
       if (event.type !== 'TurnFinished') continue;
       u = { requests: u.requests + 1, input_tokens: u.input_tokens + event.usage.prompt_tokens, output_tokens: u.output_tokens + event.usage.completion_tokens, cost_usd: u.cost_usd + (event.cost ?? 0), unknown: u.unknown + (event.cost === null ? 1 : 0) };
     }
-    return { requests: u.requests, input_tokens: u.input_tokens, output_tokens: u.output_tokens, reasoning_tokens: 0, cached_tokens: 0, cost_usd: u.cost_usd, unknown_cost_requests: u.unknown, cache_write_tokens: 0, cache_saved_usd: 0, routed_saved_usd: 0 };
+    return { requests: u.requests, input_tokens: u.input_tokens, output_tokens: u.output_tokens, reasoning_tokens: 0, cached_tokens: Math.floor(u.input_tokens * 0.8), cost_usd: u.cost_usd, unknown_cost_requests: u.unknown, cache_write_tokens: 0, cache_saved_usd: 0, routed_saved_usd: 0 };
   }
 
   /** The running work yields to this queued message at the next point it can. */

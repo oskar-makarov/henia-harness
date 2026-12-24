@@ -611,7 +611,10 @@ pub(crate) async fn apply_update(
         return (State::Error, Some(Code::Network), None);
     };
     let error = match automatic_connection(shared, &cdp, space, Restart::Idle).await {
-        Ok((_, _, Some(version))) => return (State::Updated, None, Some(version)),
+        Ok((_, _, Some(version))) => {
+            crate::office_update::tidy_later(shared, &space.id);
+            return (State::Updated, None, Some(version));
+        }
         Ok(_) => String::new(),
         Err(error) => error,
     };
@@ -625,6 +628,52 @@ pub(crate) async fn apply_update(
         Code::Readiness
     };
     (State::Deferred, Some(code), version)
+}
+
+/// A project Henia made on the platform for its own terminal.
+fn own_project(name: &str) -> bool {
+    ["henia-office-service-", "henia-connect-", "henia-update-"]
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .is_some_and(|id| {
+            id.len() == 32 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Has the leftover connection projects removed. The one the module runs in stays, so there
+/// is something to do only when there are more. `true`: nothing is left to come back for.
+pub(crate) async fn tidy(shared: &Arc<Shared>, id: &str) -> bool {
+    let Ok(space) = spaces::profile(&shared.store, id) else {
+        return true;
+    };
+    if space.adapter != "web_platform" || space.runtime_url.is_none() {
+        return true;
+    }
+    // A closed space is left alone; opening it checks again.
+    let Some(cdp) = shared.spaces.existing_cdp(id).await else {
+        return true;
+    };
+    let leftovers = || async {
+        let projects = shared.spaces.get(&space, "/api/projects").await.ok()?;
+        let own = |p: &&Value| p["name"].as_str().is_some_and(own_project);
+        Some(projects.as_array()?.iter().filter(own).count() > 1)
+    };
+    match leftovers().await {
+        Some(true) => {}
+        Some(false) => return true,
+        None => return false,
+    }
+    // An update being prepared has a project of its own, and a module that does not answer
+    // is not started from here.
+    if !matches!(crate::office_update::remote_job(shared, id), Ok(None))
+        || running_version(shared, &space, &cdp).await.is_none()
+    {
+        return false;
+    }
+    automatic_connection(shared, &cdp, &space, Restart::No)
+        .await
+        .is_ok()
+        && leftovers().await == Some(false)
 }
 
 fn open_script(connection_id: &str, url: &str, token: &str, opening: &str) -> String {
@@ -936,6 +985,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                 }
             }
             let _ = crate::office_update::start(shared, &space.id);
+            crate::office_update::tidy_later(shared, &space.id);
             Ok(ResponseData::Space { space })
         }
         Command::OpenSpaceRuntime {
@@ -1117,6 +1167,19 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_projects_named_by_henia_count_as_its_own() {
+        let id = "742fffc2fb00112233445566778899aa";
+        for kind in ["office-service", "connect", "update"] {
+            assert!(own_project(&format!("henia-{kind}-{id}")));
+        }
+        for name in ["henia-connect-", "henia-connect-mine", "henia", "workshop"] {
+            assert!(!own_project(name));
+        }
+        assert!(!own_project(&format!("henia-connect-{id}0")));
+        assert!(!own_project(&format!("my-henia-connect-{id}")));
+    }
+
     use futures_util::FutureExt;
 
     /// Windows line ends made the command longer than the terminal takes (0.1.65).

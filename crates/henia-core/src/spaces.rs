@@ -480,7 +480,7 @@ impl Spaces {
 
     /// Only fixed, read-only service endpoints. Fetch runs inside the signed-in page;
     /// Rust never retrieves a cookie or repeats a request outside the browser.
-    async fn get(&self, space: &Space, path: &str) -> Result<Value, String> {
+    pub(super) async fn get(&self, space: &Space, path: &str) -> Result<Value, String> {
         let cdp = self.cdp(&space.id).await?;
         let origin = browser::origin(&space.url).ok_or("Invalid workspace address.")?;
         let expression = format!(

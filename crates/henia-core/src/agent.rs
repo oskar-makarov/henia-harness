@@ -2126,6 +2126,8 @@ impl Session {
             cache_write_tokens: completion.cache_write_tokens,
             cache_saved_usd,
             routed_saved_usd,
+            conversation: None,
+            conversation_usd: None,
         });
         if let Some(limits) = completion.limits.clone() {
             self.shared.record_limits(&self.id, &provider_id, limits);

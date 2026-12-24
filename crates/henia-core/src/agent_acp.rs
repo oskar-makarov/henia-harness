@@ -60,8 +60,10 @@ pub(super) struct AgentLink {
     /// Options set through the older ACP methods, by option id.
     legacy: HashMap<String, &'static str>,
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
-    /// The session cost the agent last reported, in USD.
+    /// The cost of the whole conversation the agent last reported, in USD.
     cost_usd: Mutex<Option<f64>>,
+    /// The conversation is older than this process: its cost may go on from before.
+    resumed: bool,
     /// The isolation of commands it was started with.
     sandbox: Option<henia_protocol::SandboxSettings>,
     /// Actions the user allowed in this turn that the agent may carry out through Henia's
@@ -113,6 +115,17 @@ struct ToolState {
     shown: bool,
     /// The check the agent runs itself, once its command is known.
     watch: Option<Watch>,
+    /// How the call stands in the feed and in the history.
+    told: Option<Told>,
+}
+
+/// What the clients were last told about a call.
+struct Told {
+    message_id: String,
+    name: String,
+    title: String,
+    kind: Option<ToolCallKind>,
+    arguments: String,
 }
 
 struct Terminal {
@@ -498,7 +511,7 @@ impl Session {
                     .set_setting(&unused_key, Some(&acp_session))?;
                 self.fresh_agent_conversation();
             }
-            Ok((acp_session, result, memory, bridged))
+            Ok((acp_session, result, memory, bridged, resumed))
         };
         let setup = tokio::select! {
             done = tokio::time::timeout(CONNECT_TIMEOUT, setup) => done,
@@ -507,7 +520,7 @@ impl Session {
                 return Err(super::STOPPED.into());
             }
         };
-        let (acp_session, result, memory, bridged) = match setup {
+        let (acp_session, result, memory, bridged, resumed) = match setup {
             Ok(Ok(done)) => done,
             Ok(Err(error)) => {
                 conn.shutdown().await;
@@ -539,6 +552,7 @@ impl Session {
             terminals: Mutex::default(),
             grants: Mutex::default(),
             cost_usd: Mutex::default(),
+            resumed,
             sandbox: sandbox.fingerprint(),
         });
         lock(&self.data).agent = Some(link.clone());
@@ -772,7 +786,6 @@ impl Session {
                 }
             };
             tokio::pin!(prompt);
-            let cost_before = *lock(&link.cost_usd);
             // ACP has no way to add input to a running turn: a message sent now cancels the
             // turn (the agent keeps its context) and goes out as the next prompt.
             let mut interrupted = false;
@@ -821,13 +834,8 @@ impl Session {
                 recovery::consume(self, &link.acp_session)?;
                 // Read first: `record_agent_turn` locks `data`, and `cost_usd` is never
                 // held while `data` is locked.
-                let cost_after = *lock(&link.cost_usd);
-                self.record_agent_turn(
-                    &result["usage"],
-                    &link.acp_session,
-                    cost_before,
-                    cost_after,
-                );
+                let total = *lock(&link.cost_usd);
+                self.record_agent_turn(&result["usage"], &link.acp_session, link.resumed, total);
             }
             let result = match result {
                 Ok(result) => result,
@@ -935,15 +943,15 @@ impl Session {
     }
 
     /// Counts one agent turn. Tokens come from the prompt answer when the agent includes
-    /// them, else from Codex's own session file; the cost from the change in the session cost
-    /// it reports. Neither is required by ACP, so both may be missing: they are then unknown,
+    /// them, else from Codex's own session file; the cost from the change in the conversation
+    /// cost it reports since the last record. Neither is required by ACP, so both may be missing: they are then unknown,
     /// not zero.
     fn record_agent_turn(
         &self,
         usage: &Value,
         acp_session: &str,
-        cost_before: Option<f64>,
-        cost_after: Option<f64>,
+        resumed: bool,
+        total: Option<f64>,
     ) {
         let info = self.info();
         let agent_id = info.engine.agent_id.clone().unwrap_or_default();
@@ -952,12 +960,20 @@ impl Session {
         let output = find(&["outputTokens", "output_tokens"]);
         // (input, output, reasoning, cached), as far as anything reported them.
         // Thinking and cached tokens are parts of the output and the input.
+        let written = find(&["cachedWriteTokens"]).unwrap_or(0);
         let mut counted = (input.is_some() || output.is_some()).then(|| {
+            let cached = find(&["cachedReadTokens", "cachedTokens"]).unwrap_or(0);
             (
-                input.unwrap_or(0),
+                crate::usage::whole_input(
+                    input.unwrap_or(0),
+                    output.unwrap_or(0),
+                    cached,
+                    written,
+                    find(&["totalTokens"]),
+                ),
                 output.unwrap_or(0),
                 find(&["thoughtTokens", "reasoningTokens"]).unwrap_or(0),
-                find(&["cachedReadTokens", "cachedTokens"]).unwrap_or(0),
+                cached,
             )
         });
         if counted.is_none() && agent_id.contains("codex") {
@@ -986,7 +1002,11 @@ impl Session {
         }
         let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         let (input, output, reasoning, cached) = counted.unwrap_or_default();
-        let cost_usd = cost_after.map(|after| after - cost_before.unwrap_or(0.0));
+        let engine = format!("agent:{agent_id}");
+        let cost_usd = total.and_then(|total| {
+            let records = self.shared.store.usage().unwrap_or_default();
+            crate::usage::added_cost(&records, &self.id, &engine, acp_session, resumed, total)
+        });
         {
             let mut data = lock(&self.data);
             data.turn_costs.push(cost_usd);
@@ -1010,7 +1030,7 @@ impl Session {
         self.shared.record_usage(henia_protocol::UsageRecord {
             at: crate::now_ms(),
             session_id: self.id.clone(),
-            engine: format!("agent:{agent_id}"),
+            engine,
             model: info.model.clone(),
             input_tokens: small(input),
             output_tokens: small(output),
@@ -1024,6 +1044,9 @@ impl Session {
             },
             schedule_id,
             purpose,
+            cache_write_tokens: small(written),
+            conversation: Some(acp_session.to_string()),
+            conversation_usd: total,
             ..Default::default()
         });
     }
@@ -1469,6 +1492,7 @@ impl Session {
                     bridge: Some(inner),
                     shown: false,
                     watch: None,
+                    told: None,
                 },
             );
         }
@@ -1481,11 +1505,7 @@ impl Session {
                 .unwrap_or_else(|| title.clone());
             let kind = update["kind"].as_str().and_then(tool_kind);
             let raw_input = update["rawInput"].clone();
-            let arguments = if raw_input.is_null() {
-                "{}".to_string()
-            } else {
-                raw_input.to_string()
-            };
+            let arguments = arguments_of(&raw_input);
             let message = Message {
                 role: Role::Assistant,
                 tool_calls: vec![ToolCall {
@@ -1510,6 +1530,13 @@ impl Session {
                     bridge: None,
                     shown: false,
                     watch: None,
+                    told: Some(Told {
+                        message_id: message_id.clone(),
+                        name: name.clone(),
+                        title: title.clone(),
+                        kind,
+                        arguments: arguments.clone(),
+                    }),
                 },
             );
             self.emit(Event::ToolCallStarted {
@@ -1527,7 +1554,7 @@ impl Session {
             let Some(tool) = turn.tools.get_mut(&call_id) else {
                 return Ok(());
             };
-            if let Some(title) = update["title"].as_str() {
+            if let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) {
                 tool.title = title.to_string();
             }
             if let Some(kind) = update["kind"].as_str().and_then(tool_kind) {
@@ -1577,11 +1604,63 @@ impl Session {
                 _ => None,
             }
         };
+        self.retell_tool(&call_id, finished.is_some())?;
         self.watch_agent_command(&call_id);
         match finished {
             Some(failure) => self.finish_tool(&call_id, failure),
             None => Ok(()),
         }
+    }
+
+    /// Corrects a call in the feed and in the history once the agent says what it is. Input
+    /// that arrives piece by piece is not told again until the call ends (`last`).
+    fn retell_tool(&self, call_id: &str, last: bool) -> Result<(), String> {
+        let (told, message) = {
+            let mut data = lock(&self.data);
+            let data = &mut *data;
+            let Some(tool) = data.agent_turn.tools.get_mut(call_id) else {
+                return Ok(());
+            };
+            let Some(told) = tool.told.as_mut() else {
+                return Ok(());
+            };
+            let arguments = arguments_of(&tool.raw_input);
+            let more = arguments != told.arguments && (last || told.arguments == "{}");
+            if told.title == tool.title && told.kind == tool.kind && !more {
+                return Ok(());
+            }
+            told.title = tool.title.clone();
+            told.kind = tool.kind;
+            told.arguments = arguments;
+            let message = data
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.id == told.message_id)
+                .cloned();
+            let event = Event::ToolCallStarted {
+                message_id: told.message_id.clone(),
+                call_id: call_id.to_string(),
+                name: told.name.clone(),
+                arguments: told.arguments.clone(),
+                title: Some(told.title.clone()),
+                kind: told.kind,
+            };
+            (event, message)
+        };
+        if let (Some(mut message), Event::ToolCallStarted { arguments, .. }) = (message, &told) {
+            for call in message.tool_calls.iter_mut().filter(|c| c.id == call_id) {
+                call.arguments = arguments.clone();
+            }
+            let message = self.scrub_message(message);
+            self.shared.store.update_message(&self.id, &message)?;
+            let mut data = lock(&self.data);
+            if let Some(kept) = data.messages.iter_mut().rev().find(|m| m.id == message.id) {
+                *kept = message;
+            }
+        }
+        self.emit(told);
+        Ok(())
     }
 
     /// The agent runs a check itself, not in a terminal of Henia's: the files as they are
@@ -2699,6 +2778,14 @@ fn tool_kind(kind: &str) -> Option<ToolCallKind> {
     serde_json::from_value(Value::String(kind.to_string())).ok()
 }
 
+fn arguments_of(raw_input: &Value) -> String {
+    if raw_input.is_null() {
+        "{}".to_string()
+    } else {
+        raw_input.to_string()
+    }
+}
+
 fn command_of(raw_input: &Value) -> Option<String> {
     match &raw_input["command"] {
         Value::String(command) => Some(command.clone()),
@@ -3495,6 +3582,7 @@ mod tests {
             bridge: None,
             shown: false,
             watch: None,
+            told: None,
         };
         assert!(!matches!(
             tool_result(project.path(), data.path(), "s", &tool, None),

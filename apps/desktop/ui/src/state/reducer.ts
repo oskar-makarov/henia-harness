@@ -302,7 +302,11 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
     }
 
     case 'ToolCallStarted': {
-      if (findCall(state.items, event.call_id) >= 0 || state.items.some((it) => it.type === 'subagents' && it.callId === event.call_id)) return state;
+      if (findCall(state.items, event.call_id) >= 0) {
+        // The agent named the call before it said what the call is.
+        return { ...state, items: updateCall(state.items, event.call_id, (c) => ({ ...c, arguments: event.arguments, ...describeAgentCall(event.name, event.arguments, event.title, event.kind) })) };
+      }
+      if (state.items.some((it) => it.type === 'subagents' && it.callId === event.call_id)) return state;
       const base = state.busy || active(state.summary.state) || messages ? startTurn(state, at) : state;
       if (event.name === 'wait_for') {
         if (state.items.some((it) => it.type === 'wait' && it.callId === event.call_id)) return state;
@@ -610,6 +614,10 @@ export function reduce(state: SessionState, event: Event | LocalEvent, at: numbe
       const items = settle(state.items);
       return { ...state, items: [...items, { type: 'error', id: `error-${items.length}`, kind: errorKind(event.message), message: event.message }] };
     }
+
+    // An event of a newer core: the session stays as it is.
+    default:
+      return state;
   }
 }
 

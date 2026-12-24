@@ -414,6 +414,8 @@ export const fr: Dictionary = {
   'spend.noSource': 'Henia ne reçoit pas encore de chiffres de dépenses de ce fournisseur. Les jetons et le coût de chaque tour sont comptés ci-dessus.',
   'spend.inOut': '{in} entrée · {out} sortie',
   'spend.cost': 'coût',
+  'spend.cached': 'Entrée lue depuis le cache',
+  'spend.planNote': 'Le coût est calculé aux prix de l’API. Avec un abonnement, ce montant n’est pas facturé.',
   'spend.na': 'n/d',
   'spend.noPricing': 'pas de tarif',
   'spend.usage': 'Consommation',

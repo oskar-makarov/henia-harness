@@ -68,6 +68,104 @@ pub fn cost_with_cache(
     }
 }
 
+/// All input tokens of an agent's turn. ACP leaves open whether the input it reports has
+/// the cache in it: Claude Code's does not, and its total tells.
+pub(crate) fn whole_input(
+    input: u64,
+    output: u64,
+    cached: u64,
+    written: u64,
+    total: Option<u64>,
+) -> u64 {
+    let apart = match total {
+        Some(total) => total >= input + output + cached + written,
+        None => cached > input,
+    };
+    if apart {
+        input + cached + written
+    } else {
+        input
+    }
+}
+
+/// What a turn added to the cost of its conversation. `total` is the cost of the whole
+/// conversation, which goes on when the agent's process is started again. `None`: what it
+/// cost before is not known.
+pub(crate) fn added_cost(
+    records: &[UsageRecord],
+    session_id: &str,
+    engine: &str,
+    conversation: &str,
+    resumed: bool,
+    total: f64,
+) -> Option<f64> {
+    let mine = || {
+        records
+            .iter()
+            .filter(|r| r.session_id == session_id && r.engine == engine)
+    };
+    let before = mine()
+        .rev()
+        .filter(|r| r.conversation.as_deref() == Some(conversation))
+        .find_map(|r| r.conversation_usd);
+    let before = match before {
+        Some(before) => before,
+        None if !resumed => 0.0,
+        // Records from before 0.1.71 do not name the conversation.
+        None => {
+            let old: Vec<f64> = mine()
+                .filter(|r| r.conversation.is_none())
+                .filter_map(|r| r.cost_usd)
+                .collect();
+            if old.is_empty() {
+                return None;
+            }
+            let before: f64 = old.iter().sum();
+            if total < before {
+                return None;
+            }
+            before
+        }
+    };
+    // Below the last total, the agent began to count from zero again.
+    Some(if total < before {
+        total
+    } else {
+        total - before
+    })
+}
+
+/// Records of external agents from before 0.1.71, put right. Each time the agent's process
+/// had been stopped, the next turn was charged the whole conversation again; and input read
+/// from the cache was left out of the input.
+pub(crate) fn repaired(mut records: Vec<UsageRecord>) -> Vec<UsageRecord> {
+    // A turn that cost as much as all before it together is taken for the whole
+    // conversation: at worst that leaves out what came before, while a missed one would be
+    // counted again at every later start.
+    let mut seen: HashMap<(String, String), f64> = HashMap::new();
+    for record in &mut records {
+        if record.conversation.is_some() || !record.engine.starts_with("agent:") {
+            continue;
+        }
+        if record.cached_tokens > record.input_tokens {
+            record.input_tokens = record.input_tokens.saturating_add(record.cached_tokens);
+        }
+        // Records of deleted sessions no longer name theirs.
+        let (Some(cost), false) = (record.cost_usd, record.session_id.is_empty()) else {
+            continue;
+        };
+        let key = (record.session_id.clone(), record.engine.clone());
+        let sum = seen.entry(key).or_insert(0.0);
+        if cost >= *sum {
+            record.cost_usd = Some(cost - *sum);
+            *sum = cost;
+        } else {
+            *sum += cost;
+        }
+    }
+    records
+}
+
 pub fn add(totals: &mut UsageTotals, record: &UsageRecord) {
     totals.cache_write_tokens += u64::from(record.cache_write_tokens);
     totals.cache_saved_usd += record.cache_saved_usd.unwrap_or(0.0);
@@ -217,6 +315,44 @@ mod tests {
             purpose: None,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn old_agent_records_are_put_right() {
+        let minute = 60_000;
+        let old = |cost, at| UsageRecord {
+            cached_tokens: 900,
+            ..record("s", "agent:claude-acp", Some(cost), at)
+        };
+        let records = repaired(vec![
+            old(10.0, 0),
+            old(2.0, minute / 2),
+            // After a pause: the 12 before, and 1 of its own.
+            old(13.0, 10 * minute),
+            old(3.0, 11 * minute),
+            old(16.5, 30 * minute),
+            // Started again right away, then after a pause.
+            old(17.0, 30 * minute + 10),
+            old(18.0, 50 * minute),
+            // A provider says what each request cost.
+            record("s", "provider:x", Some(50.0), 40 * minute),
+        ]);
+        let costs: Vec<_> = records.iter().filter_map(|r| r.cost_usd).collect();
+        assert_eq!(costs, [10.0, 2.0, 1.0, 3.0, 0.5, 0.5, 1.0, 50.0]);
+        assert_eq!(records[0].input_tokens, 1000);
+        assert_eq!(records[7].input_tokens, 100);
+        // The next turn goes on from what the old records add up to.
+        let next = |total| added_cost(&records, "s", "agent:claude-acp", "c", true, total);
+        assert_eq!(next(18.5), Some(0.5));
+        assert_eq!(next(1.0), None);
+    }
+
+    #[test]
+    fn input_has_the_cache_in_it_once() {
+        assert_eq!(whole_input(2, 10, 900, 88, Some(1000)), 990);
+        assert_eq!(whole_input(990, 10, 900, 0, Some(1000)), 990);
+        assert_eq!(whole_input(2, 10, 900, 0, None), 902);
+        assert_eq!(whole_input(990, 10, 900, 0, None), 990);
     }
 
     #[test]

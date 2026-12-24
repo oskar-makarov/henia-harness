@@ -1757,13 +1757,34 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 .project-option>.mi{min-width:0;width:auto}
 .project-option>.xbtn{flex:none;margin-inline-end:var(--space-1)}
 
-.feed-actions{margin-block:var(--space-1);color:var(--color-text-tertiary);font-size:var(--text-xs)}
-.feed-actions>summary{display:flex;align-items:center;gap:var(--space-1);cursor:pointer;list-style:none;padding-block:var(--space-1)}
-.feed-actions[open]>summary>.i:first-child{transform:rotate(90deg)}
-.feed-actions>summary>span{flex:none}
-.feed-actions>summary>.feed-actions-sum{flex:0 1 auto;min-width:0}
-.feed-actions-sum::before{content:'·';margin-inline-end:var(--space-1)}
-.feed-actions-bad{display:inline-flex;align-items:center;gap:var(--space-0-5);color:var(--color-danger-text)}
+/* What the agent did: one line of plain words per call. The kind of work steps back, what it
+   was done to is read first, and colour is left to changes and failures. */
+.feed-actions{margin-block:var(--space-1)}
+details.disc.feed-actions>summary{display:flex;width:fit-content;max-width:100%;gap:var(--space-2);height:var(--size-control-md);padding:0 var(--space-1);cursor:pointer;list-style:none;font-size:var(--text-sm);color:var(--color-text-secondary);border-radius:var(--radius-sm)}
+details.disc.feed-actions>summary:hover{color:var(--color-text-primary)}
+details.disc.feed-actions>summary>span{flex:none}
+details.disc.feed-actions>summary>:is(.feed-actions-sum,.feed-now){flex:0 1 auto;min-width:0}
+.feed-actions-sum{color:var(--color-text-tertiary)}
+.feed-actions-bad{color:var(--color-danger-text)}
+.feed-now{display:flex;align-items:baseline;gap:var(--space-2)}
+.feed-actions .chv{color:var(--color-text-tertiary)}
+details.disc.feed-actions[open] summary .chv{transform:rotate(90deg)}
+.tools .tool-h{display:flex;align-items:center;gap:var(--space-2);height:var(--size-row);padding-inline:var(--space-3);font-size:var(--text-sm);text-align:start}
+.tools .tool-k,.feed-now .tool-k{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;letter-spacing:0;text-transform:none;color:var(--color-text-tertiary)}
+.tools .tool-t,.feed-now .tool-t{flex:0 1 auto;min-width:0;font:inherit;line-height:var(--leading-normal);color:var(--color-text-primary)}
+.tools .tool-t.mono,.feed-now .tool-t.mono{font-family:var(--font-mono);font-size:var(--text-xs)}
+.tools .tool-t.said,.feed-now .tool-t{color:var(--color-text-secondary)}
+.tools button.tool-h:hover .tool-t.said,.tools .tool.open>.tool-h .tool-t.said{color:var(--color-text-primary)}
+.tools .tool-m{flex:none;max-width:45%;font:inherit;font-variant-numeric:tabular-nums}
+.tools .tool-h>.chv{flex:none;color:var(--color-text-tertiary);transition:transform var(--duration-base) var(--ease-out)}
+.tools .tool-d{flex:none;margin-inline-start:auto;padding-inline-start:var(--space-2);font-size:var(--text-xs);color:var(--color-text-tertiary)}
+.tools .tool.live>.tool-h .tool-t{animation:tool-live calc(var(--duration-pulse) * 2) var(--ease-in-out) infinite}
+@keyframes tool-live{50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.tools .tool.live>.tool-h .tool-t{animation:none}}
+.tools .tool-f{padding-inline-start:var(--space-3)}
+.tool-full{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2) var(--space-2) var(--space-2) var(--space-3);border-bottom:var(--border-hairline) solid var(--color-separator)}
+.tool-full code{flex:1;min-width:0;max-height:calc(var(--size-row) * 4);overflow:auto;padding-block:calc(var(--space-1) - var(--border-width)) var(--space-1);background:none;font-size:var(--text-xs);line-height:var(--leading-relaxed);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text-primary)}
+.tool-none{padding:var(--space-3);font-size:var(--text-xs);color:var(--color-text-tertiary)}
 .feed-actions-body{display:flex;flex-direction:column;gap:var(--space-2);padding-top:var(--space-2)}
 .feed-actions-body>pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text-secondary)}
 .review-panel{position:fixed;z-index:100;inset-block:calc(var(--size-titlebar) + var(--space-3)) var(--space-3);inset-inline-end:var(--space-3);width:min(430px,calc(100vw - 2 * var(--space-3)));display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);background:var(--material-island);-webkit-backdrop-filter:var(--backdrop-material);backdrop-filter:var(--backdrop-material);box-shadow:var(--shadow-lg);border:var(--border-width) solid var(--color-border-subtle)}
