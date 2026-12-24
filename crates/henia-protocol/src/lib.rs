@@ -7,7 +7,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod spaces;
-pub use spaces::{Space, SpaceEngine, SpacePolicy, SpaceProject, SpaceSession, SpaceSessionEvent};
+pub use spaces::{
+    Space, SpaceEngine, SpacePolicy, SpaceProject, SpaceSession, SpaceSessionEvent, SshAction,
+    SshCheck, SshProblem, SshRemoval, SshServer,
+};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -75,6 +78,17 @@ pub enum Command {
         space_id: String,
         connection_id: String,
         data: String,
+    },
+    /// The hosts named in the user's ssh settings.
+    ListSshHosts,
+    /// Looks at a server through the user's own `ssh`. Changes nothing there.
+    CheckSshHost {
+        host: String,
+    },
+    /// Henia on the server of a space with the adapter `ssh`.
+    SshServer {
+        space_id: String,
+        action: SshAction,
     },
     SaveSpace {
         space: Space,
@@ -222,6 +236,17 @@ pub enum Command {
     SetDelegationSettings {
         project_path: Option<String>,
         settings: DelegationSettings,
+    },
+    /// The isolation of commands: the project's own settings or, without them, the global
+    /// ones, and what this computer can do.
+    GetSandbox {
+        project_path: Option<String>,
+    },
+    /// `project_path` stores settings for one project, `None` the global ones. Without
+    /// `settings` the project follows the global ones again.
+    SetSandbox {
+        project_path: Option<String>,
+        settings: Option<SandboxSettings>,
     },
     /// Built-in and user-defined subagent types.
     ListAgentTypes,
@@ -380,6 +405,12 @@ pub enum Command {
     /// Runs the task now, whatever its next time. That time stays as it was.
     RunScheduleNow {
         schedule_id: String,
+    },
+    /// The address and the secret of a task that a local webhook starts. `renew` makes a
+    /// new secret: the old one stops working at once.
+    GetScheduleHook {
+        schedule_id: String,
+        renew: bool,
     },
     /// The user's own title for the session. From then on no title made from the
     /// conversation replaces it.
@@ -1252,6 +1283,16 @@ pub enum ResponseData {
     Spaces {
         spaces: Vec<Space>,
     },
+    SshHosts {
+        hosts: Vec<String>,
+    },
+    SshCheck {
+        check: SshCheck,
+    },
+    SshServer {
+        server: SshServer,
+        space: Space,
+    },
     SpaceFiles {
         data: String,
     },
@@ -1361,6 +1402,9 @@ pub enum ResponseData {
         /// Whether these are the project's own rules.
         project_specific: bool,
     },
+    Sandbox {
+        view: SandboxView,
+    },
     AgentTypes {
         types: Vec<AgentType>,
     },
@@ -1424,6 +1468,9 @@ pub enum ResponseData {
     },
     Schedule {
         schedule: Schedule,
+    },
+    ScheduleHook {
+        hook: ScheduleHook,
     },
     Schedules {
         schedules: Vec<Schedule>,
@@ -2471,6 +2518,84 @@ pub enum ScheduleKind {
     SelfPaced { min_minutes: u32, max_minutes: u32 },
     /// Once, at `next_run`.
     Once,
+    /// When something happens, not at a time: `next_run` means nothing.
+    Event {
+        on: Vec<EventSource>,
+        /// Only this branch and its pull requests. Without one: every open pull request of
+        /// the repository and its main branch.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        branch: Option<String>,
+        /// Runs that events may start within an hour. What happens beyond waits.
+        max_per_hour: u32,
+    },
+}
+
+/// What starts a task of the kind `Event`. GitHub is asked through the user's own `gh`;
+/// only the project's people and the apps installed in the repository count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EventSource {
+    /// The checks of a commit ended and at least one failed.
+    CiFailed,
+    /// A pull request was opened or got new commits.
+    PullRequest,
+    /// Someone other than the author and the user of `gh` wrote a review or a comment.
+    ReviewComment,
+    /// A program on this computer called the task's address.
+    Webhook,
+}
+
+/// How watching for a task's events goes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EventWatch {
+    /// GitHub was asked and has answered since the task was made or changed.
+    #[serde(default)]
+    pub ready: bool,
+    /// Why GitHub cannot be asked.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub block: Option<PullRequestBlock>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error: Option<String>,
+    /// Events that wait: the session is busy or the hour's runs are used up.
+    #[serde(default)]
+    pub waiting: u32,
+    /// Branches left alone: the agent's own commits kept failing there.
+    #[serde(default)]
+    pub held: Vec<String>,
+}
+
+/// Where a local program calls a task, and what it sends as `Authorization: Bearer`.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleHook {
+    pub url: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for ScheduleHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScheduleHook")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a run was started by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RunEvent {
+    pub source: EventSource,
+    /// A pull request with its number, or a branch. Written by other people. Empty for a
+    /// webhook.
+    pub title: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2536,6 +2661,10 @@ pub struct Schedule {
     #[serde(default)]
     #[ts(type = "number")]
     pub created_at: u64,
+    /// Only for a task that events start.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub watch: Option<EventWatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2556,6 +2685,9 @@ pub struct TaskRun {
     /// The start of the last answer, or the error.
     #[serde(default)]
     pub summary: String,
+    /// What happened, for a run that events started.
+    #[serde(default)]
+    pub events: Vec<RunEvent>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2683,6 +2815,72 @@ pub struct DelegationSettings {
     /// Folders a plain copy of a folder that is not a git repository leaves out.
     #[serde(default = "default_copy_skips")]
     pub copy_skips: Vec<String>,
+}
+
+/// The isolation of commands by the operating system: they read everything and write only
+/// to the project, its git folder, the session's temporary folder and the caches of build
+/// tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SandboxSettings {
+    pub enabled: bool,
+    /// Commands get no network. Refused where the system cannot do it.
+    #[serde(default)]
+    pub block_network: bool,
+    /// More folders the commands may write to.
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+/// What the operating system limits the commands with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxMethod {
+    LowIntegrity,
+    Landlock,
+    Bubblewrap,
+    Seatbelt,
+}
+
+/// What the isolation covers for an engine on this system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxCoverage {
+    /// The agent's whole process tree, its own file tools included.
+    Full,
+    /// The commands. The engine's own file tools stay under the permissions alone.
+    Commands,
+    /// It cannot be limited here, so with the isolation on it does not start.
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SandboxEngine {
+    /// The agent's id; `None` for Henia's own engine.
+    pub agent_id: Option<String>,
+    /// `None` stands for every other agent.
+    pub name: Option<String>,
+    pub coverage: SandboxCoverage,
+    /// Whether `block_network` reaches its commands.
+    pub network: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SandboxView {
+    pub settings: SandboxSettings,
+    /// Whether these are the project's own settings.
+    pub project_specific: bool,
+    /// `None` when commands cannot be limited on this computer.
+    pub method: Option<SandboxMethod>,
+    /// Why they cannot.
+    pub unavailable: Option<String>,
+    /// Whether the network of commands can be cut on this computer.
+    pub network: bool,
+    pub engines: Vec<SandboxEngine>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2946,7 +3144,9 @@ pub struct UsageRecord {
     pub model: Option<String>,
     pub input_tokens: u32,
     pub output_tokens: u32,
+    /// Part of `output_tokens`.
     pub reasoning_tokens: u32,
+    /// Part of `input_tokens`.
     pub cached_tokens: u32,
     pub cost_usd: Option<f64>,
     pub cost_source: CostSource,
@@ -4321,7 +4521,7 @@ pub enum ProviderKind {
     Venice,
     Openrouter,
     Openai,
-    /// Anthropic through its OpenAI-compatible endpoint.
+    /// Anthropic, over its Messages API.
     Anthropic,
     OpenaiCompatible,
 }

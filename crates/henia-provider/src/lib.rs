@@ -1,4 +1,5 @@
-//! Client for OpenAI-compatible chat completion APIs.
+//! Client for OpenAI-compatible chat completion APIs, and for the native APIs of OpenAI
+//! (Responses) and Anthropic (Messages) at their own addresses.
 //!
 //! The request body is built by [`Provider::chat_body`] and sent unchanged by
 //! [`Provider::stream_chat`], so what the caller shows to the user is what goes out.
@@ -10,8 +11,13 @@ use futures_util::StreamExt;
 use henia_protocol::{ModelInfo, ProviderKind, ProviderLimits, ToolCall, Usage};
 use serde_json::{json, Value};
 
+mod anthropic;
 #[cfg(feature = "mock")]
 pub mod mock;
+mod native;
+mod responses;
+
+pub use native::{rejects_native_turns, NativeTurn, Protocol};
 
 pub const VENICE_BASE_URL: &str = "https://api.venice.ai/api/v1";
 
@@ -23,6 +29,8 @@ pub enum ChatMessage {
     Assistant {
         text: String,
         tool_calls: Vec<ToolCall>,
+        /// The answer as a native API sent it, used where it still fits the request.
+        native: Option<NativeTurn>,
     },
     Tool {
         call_id: String,
@@ -52,6 +60,8 @@ pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolDef>,
+    /// What the model list said about the model.
+    pub info: Option<ModelInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +86,8 @@ pub struct Completion {
     /// Balance and rate limits from the response headers. `provider_id` and `updated_at`
     /// are left for the caller.
     pub limits: Option<ProviderLimits>,
+    /// Native APIs: the answer to send back with the next requests.
+    pub native: Option<NativeTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,7 +155,7 @@ pub struct Provider {
     base_url: String,
     api_key: Option<String>,
     http: reqwest::Client,
-    /// Retries after the first attempt for 429, 500 and 503.
+    /// Retries after the first attempt for 429, 500, 503 and 529 (Anthropic is overloaded).
     pub max_retries: u32,
     /// Delay before the first retry, doubled each time.
     pub retry_base: Duration,
@@ -166,8 +178,53 @@ impl Provider {
         }
     }
 
-    pub fn chat_url(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+    /// The API that serves the model here.
+    pub fn protocol(&self, model: &str) -> Protocol {
+        match native::protocol_of(&self.base_url) {
+            Protocol::Responses if responses::chat_only(model) => Protocol::ChatCompletions,
+            protocol => protocol,
+        }
+    }
+
+    pub fn chat_url(&self, model: &str) -> String {
+        let path = match self.protocol(model) {
+            Protocol::ChatCompletions => "chat/completions",
+            Protocol::Responses => "responses",
+            Protocol::Messages => "messages",
+        };
+        format!("{}/{path}", self.base_url)
+    }
+
+    /// The headers that carry the key, for showing a request without it: the name and what
+    /// stands before the key.
+    pub fn key_header(&self) -> (&'static str, &'static str) {
+        match native::protocol_of(&self.base_url) {
+            Protocol::Messages => ("x-api-key", ""),
+            _ => ("Authorization", "Bearer "),
+        }
+    }
+
+    /// Whether the model sees pictures, where the model list does not say.
+    pub fn sees_images(&self, model: &str) -> Option<bool> {
+        match self.protocol(model) {
+            Protocol::Messages => model.starts_with("claude-").then_some(true),
+            Protocol::Responses => responses::sees_images(model),
+            Protocol::ChatCompletions => None,
+        }
+    }
+
+    fn sign(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let native = native::protocol_of(&self.base_url) == Protocol::Messages;
+        let request = if native {
+            request.header("anthropic-version", anthropic::VERSION)
+        } else {
+            request
+        };
+        match &self.api_key {
+            Some(key) if native => request.header("x-api-key", key),
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
     }
 
     /// Fields Henia adds to every chat request for this kind of provider.
@@ -185,6 +242,12 @@ impl Provider {
     }
 
     pub fn chat_body(&self, request: &ChatRequest) -> Value {
+        let reasoning = !native::reasoning_refused(&self.base_url, &request.model);
+        match self.protocol(&request.model) {
+            Protocol::Messages => return anthropic::body(request, reasoning),
+            Protocol::Responses => return responses::body(request, reasoning),
+            Protocol::ChatCompletions => {}
+        }
         let messages: Vec<Value> = request.messages.iter().map(message_json).collect();
         let mut body = json!({
             "model": request.model,
@@ -233,11 +296,73 @@ impl Provider {
         body: &Value,
         on_delta: &mut (dyn FnMut(Delta<'_>) + Send),
     ) -> Result<Completion, ProviderError> {
-        let response = self.send_with_retries(body).await?;
+        let mut attempt = 0;
+        loop {
+            let mut silent = true;
+            let result = self
+                .stream_once(body, &mut |delta| {
+                    silent = false;
+                    on_delta(delta);
+                })
+                .await;
+            // The native APIs report an overload inside a stream they have accepted. Before
+            // the first words it is as good as an error status.
+            let failed = matches!(
+                result,
+                Err(ProviderError::Http {
+                    status: 500 | 529,
+                    ..
+                })
+            );
+            let native = self.protocol(body["model"].as_str().unwrap_or_default())
+                != Protocol::ChatCompletions;
+            if !(failed && native && silent) || attempt >= self.max_retries {
+                return result;
+            }
+            tokio::time::sleep(self.retry_base * 2u32.pow(attempt)).await;
+            attempt += 1;
+        }
+    }
+
+    async fn stream_once(
+        &self,
+        body: &Value,
+        on_delta: &mut (dyn FnMut(Delta<'_>) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let model = body["model"].as_str().unwrap_or_default();
+        let protocol = self.protocol(model);
+        let response = match self.send_to(&self.chat_url(model), body).await {
+            // Not every model and account may show its reasoning: go on without it.
+            Err(error) if protocol != Protocol::ChatCompletions => {
+                let field = match protocol {
+                    Protocol::Messages => "thinking",
+                    _ => "reasoning",
+                };
+                if body.get(field).is_none() || !native::rejects_reasoning(&error) {
+                    return Err(error);
+                }
+                native::refuse_reasoning(&self.base_url, model);
+                let mut plain = body.clone();
+                if let Some(fields) = plain.as_object_mut() {
+                    fields.remove(field);
+                }
+                self.send_to(&self.chat_url(model), &plain).await?
+            }
+            sent => sent?,
+        };
         let limits = limits_from(response.headers());
         let mut stream = response.bytes_stream();
-        let mut parser = StreamParser::default();
-        parser.completion.limits = limits;
+        let mut parser = match protocol {
+            Protocol::Messages => Parser::Messages(anthropic::Parser::default()),
+            Protocol::Responses => Parser::Responses(responses::Parser::default()),
+            Protocol::ChatCompletions => Parser::Chat(StreamParser::default()),
+        };
+        let finish = |parser: Parser| {
+            parser.finish(body).map(|completion| Completion {
+                limits,
+                ..completion
+            })
+        };
         let mut buffer: Vec<u8> = Vec::new();
         while let Some(chunk) = stream.next().await {
             // A transport error in the middle of the body is a cut stream.
@@ -248,13 +373,13 @@ impl Provider {
             while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=end).collect();
                 parser.feed_line(&String::from_utf8_lossy(&line), on_delta)?;
-                if parser.done {
-                    return parser.finish();
+                if parser.done() {
+                    return finish(parser);
                 }
             }
         }
         parser.feed_line(&String::from_utf8_lossy(&buffer), on_delta)?;
-        parser.finish()
+        finish(parser)
     }
 
     pub fn image_url(&self) -> String {
@@ -296,17 +421,10 @@ impl Provider {
             .map_err(|e| ProviderError::Network(e.without_url().to_string()))
     }
 
-    async fn send_with_retries(&self, body: &Value) -> Result<reqwest::Response, ProviderError> {
-        self.send_to(&self.chat_url(), body).await
-    }
-
     async fn send_to(&self, url: &str, body: &Value) -> Result<reqwest::Response, ProviderError> {
         let mut attempt = 0;
         loop {
-            let mut request = self.http.post(url).json(body);
-            if let Some(key) = &self.api_key {
-                request = request.bearer_auth(key);
-            }
+            let request = self.sign(self.http.post(url).json(body));
             let response = request.send().await.map_err(|e| {
                 let connect = e.is_connect();
                 let text = e.without_url().to_string();
@@ -322,11 +440,20 @@ impl Provider {
             }
             let now = now_ms();
             let reset = reset_at(response.headers(), now);
-            let message = error_message(&response.text().await.unwrap_or_default());
+            let text = response.text().await.unwrap_or_default();
+            // No money left looks like a rate limit at OpenAI and like a bad request at
+            // Anthropic. Waiting would not help.
+            if native::protocol_of(&self.base_url) != Protocol::ChatCompletions
+                && (text.contains("insufficient_quota")
+                    || text.contains("credit balance is too low"))
+            {
+                return Err(ProviderError::NoBalance);
+            }
+            let message = error_message(&text);
             // A limit that resets later than a minute away is not retried here: the caller
             // waits for it.
             let long = status == 429 && reset.is_some_and(|at| at > now + 60_000);
-            let retryable = matches!(status, 429 | 500 | 503) && !long;
+            let retryable = matches!(status, 429 | 500 | 503 | 529) && !long;
             if retryable && attempt < self.max_retries {
                 let mut delay = self.retry_base * 2u32.pow(attempt);
                 if let (429, Some(at)) = (status, reset) {
@@ -354,19 +481,22 @@ impl Provider {
         match self.kind {
             ProviderKind::Venice => url.push_str("?type=text"),
             // The list is paged, 20 by default and 1000 at most.
-            ProviderKind::Anthropic => url.push_str("?limit=1000"),
+            _ if self.kind == ProviderKind::Anthropic
+                || native::protocol_of(&self.base_url) == Protocol::Messages =>
+            {
+                url.push_str("?limit=1000")
+            }
             _ => {}
         }
         let mut request = self.http.get(url).timeout(Duration::from_secs(30));
-        if let Some(key) = &self.api_key {
-            request = match self.kind {
-                // The chat endpoint takes a bearer key, the model list wants Anthropic's headers.
-                ProviderKind::Anthropic => request
-                    .header("x-api-key", key)
-                    .header("anthropic-version", "2023-06-01"),
-                _ => request.bearer_auth(key),
-            };
-        }
+        let native = native::protocol_of(&self.base_url) == Protocol::Messages;
+        request = match (&self.api_key, self.kind) {
+            // A proxy: the chat goes with a bearer key, the list wants Anthropic's headers.
+            (Some(key), ProviderKind::Anthropic) if !native => request
+                .header("x-api-key", key)
+                .header("anthropic-version", anthropic::VERSION),
+            _ => self.sign(request),
+        };
         let response = request
             .send()
             .await
@@ -399,10 +529,8 @@ impl Provider {
 /// Claude models cache a prompt only up to a `cache_control` marker. OpenRouter needs
 /// them in the request. Venice places its own for Claude (on the system message and the
 /// user message before the last), and its documentation does not say whether markers
-/// of ours replace them, so none are added there: more than four would be refused. The
-/// OpenAI compatible endpoint of Anthropic does not cache at all ("Prompt caching is not
-/// supported", Anthropic's OpenAI SDK compatibility page), so markers there would do
-/// nothing; the provider settings point to OpenRouter for that. OpenAI, DeepSeek, Grok and
+/// of ours replace them, so none are added there: more than four would be refused.
+/// Anthropic itself is served over its Messages API, which places its own. OpenAI, DeepSeek, Grok and
 /// Gemini models cache by themselves.
 pub fn needs_cache_markers(kind: ProviderKind, model: &str) -> bool {
     let model = model.to_ascii_lowercase();
@@ -457,7 +585,9 @@ fn message_json(message: &ChatMessage) -> Value {
         ChatMessage::User(text) | ChatMessage::Note(text) => {
             json!({ "role": "user", "content": text })
         }
-        ChatMessage::Assistant { text, tool_calls } => {
+        ChatMessage::Assistant {
+            text, tool_calls, ..
+        } => {
             let mut value = json!({ "role": "assistant", "content": text });
             if !tool_calls.is_empty() {
                 let calls: Vec<Value> = tool_calls
@@ -552,16 +682,21 @@ fn limits_from(headers: &reqwest::header::HeaderMap) -> Option<ProviderLimits> {
             .map(|v| v.trim().to_string())
     };
     let float = |name: &str| text(name).and_then(|v| v.parse::<f64>().ok());
-    let int = |name: &str| text(name).and_then(|v| v.parse::<u64>().ok());
+    // Anthropic: `anthropic-ratelimit-requests-limit` for `x-ratelimit-limit-requests`.
+    let limit = |field: &str, what: &str| {
+        text(&format!("x-ratelimit-{field}-{what}"))
+            .or_else(|| text(&format!("anthropic-ratelimit-{what}-{field}")))
+    };
+    let int = |field: &str, what: &str| limit(field, what).and_then(|v| v.parse::<u64>().ok());
     let limits = ProviderLimits {
         balance_usd: float("x-venice-balance-usd"),
         balance_diem: float("x-venice-balance-diem"),
-        requests_limit: int("x-ratelimit-limit-requests"),
-        requests_remaining: int("x-ratelimit-remaining-requests"),
-        tokens_limit: int("x-ratelimit-limit-tokens"),
-        tokens_remaining: int("x-ratelimit-remaining-tokens"),
-        requests_reset: text("x-ratelimit-reset-requests"),
-        tokens_reset: text("x-ratelimit-reset-tokens"),
+        requests_limit: int("limit", "requests"),
+        requests_remaining: int("remaining", "requests"),
+        tokens_limit: int("limit", "tokens"),
+        tokens_remaining: int("remaining", "tokens"),
+        requests_reset: limit("reset", "requests"),
+        tokens_reset: limit("reset", "tokens"),
         ..Default::default()
     };
     let any = limits.balance_usd.is_some()
@@ -633,13 +768,20 @@ fn model_info(model: &Value) -> Option<ModelInfo> {
         supports_tools: caps["supportsFunctionCalling"]
             .as_bool()
             .or_else(|| listed("tools")),
-        supports_vision: caps["supportsVision"].as_bool().or_else(|| {
-            let list = modalities.as_array()?;
-            Some(list.iter().any(|m| m == "image"))
-        }),
+        supports_vision: caps["supportsVision"]
+            .as_bool()
+            .or_else(|| {
+                let list = modalities.as_array()?;
+                Some(list.iter().any(|m| m == "image"))
+            })
+            .or_else(|| model["capabilities"]["image_input"]["supported"].as_bool()),
+        // Anthropic: the way of thinking Henia asks for. Models before 4.6 have another one.
         supports_reasoning: caps["supportsReasoning"]
             .as_bool()
-            .or_else(|| listed("reasoning")),
+            .or_else(|| listed("reasoning"))
+            .or_else(|| {
+                model["capabilities"]["thinking"]["types"]["adaptive"]["supported"].as_bool()
+            }),
         input_usd: spec["pricing"]["input"]["usd"]
             .as_f64()
             .or_else(|| per_token(&model["pricing"]["prompt"])),
@@ -655,6 +797,54 @@ fn model_info(model: &Value) -> Option<ModelInfo> {
             .as_f64()
             .or_else(|| per_token(&model["pricing"]["input_cache_write"])),
     })
+}
+
+/// The reader of a stream, by the API that sends it.
+enum Parser {
+    Chat(StreamParser),
+    Responses(responses::Parser),
+    Messages(anthropic::Parser),
+}
+
+impl Parser {
+    fn feed_line(
+        &mut self,
+        line: &str,
+        on_delta: &mut (dyn FnMut(Delta<'_>) + Send),
+    ) -> Result<(), ProviderError> {
+        if let Self::Chat(parser) = self {
+            return parser.feed_line(line, on_delta);
+        }
+        // The name of an event is repeated as `type` in its data.
+        let Some(event) = line
+            .trim()
+            .strip_prefix("data:")
+            .and_then(|payload| serde_json::from_str::<Value>(payload.trim()).ok())
+        else {
+            return Ok(());
+        };
+        match self {
+            Self::Chat(_) => Ok(()),
+            Self::Responses(parser) => parser.event(&event, on_delta),
+            Self::Messages(parser) => parser.event(&event, on_delta),
+        }
+    }
+
+    fn done(&self) -> bool {
+        match self {
+            Self::Chat(parser) => parser.done,
+            Self::Responses(parser) => parser.done(),
+            Self::Messages(parser) => parser.done(),
+        }
+    }
+
+    fn finish(self, body: &Value) -> Result<Completion, ProviderError> {
+        match self {
+            Self::Chat(parser) => parser.finish(),
+            Self::Responses(parser) => parser.finish(body),
+            Self::Messages(parser) => parser.finish(body),
+        }
+    }
 }
 
 /// Incremental reader of the SSE stream of chat completion chunks.
@@ -923,6 +1113,7 @@ mod tests {
                 images: vec!["data:image/png;base64,iVBORw0".into()],
             }],
             tools: vec![],
+            info: None,
         };
         let body = Provider::new(ProviderKind::Openrouter, "http://x", None).chat_body(&request);
         let message = &body["messages"][0];
@@ -946,6 +1137,7 @@ mod tests {
                     ChatMessage::Note(note.into()),
                 ],
                 tools: vec![],
+                info: None,
             })
         };
         let (one, two) = (body("Budget: $1 spent"), body("Budget: $2 spent"));
@@ -969,6 +1161,7 @@ mod tests {
                 ChatMessage::Assistant {
                     text: "answer".into(),
                     tool_calls: vec![],
+                    native: None,
                 },
                 ChatMessage::User("second".into()),
                 ChatMessage::Assistant {
@@ -978,6 +1171,7 @@ mod tests {
                         name: "read_file".into(),
                         arguments: "{}".into(),
                     }],
+                    native: None,
                 },
                 ChatMessage::Tool {
                     call_id: "c1".into(),
@@ -985,6 +1179,7 @@ mod tests {
                 },
             ],
             tools: vec![],
+            info: None,
         };
         let body = Provider::new(ProviderKind::Openrouter, "http://x", None).chat_body(&request);
         let messages = body["messages"].as_array().unwrap();

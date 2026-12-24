@@ -127,10 +127,6 @@ function Form({ provider, onSaved }: { provider: ProviderInfo | null; onSaved: (
         </div>
       )}
 
-      {(kind === 'anthropic' || /\/\/api\.anthropic\.com/i.test(url)) && (
-        <div className="alert nest" role="note"><Icon name="info" /><div className="grow"><b>{t('provider.anthropicCache')}</b><p>{t('provider.anthropicCacheNote')}</p></div></div>
-      )}
-
       <div className="row test-row">
         {test.state === 'done' && test.ok ? (
           <div className="stats three grow">

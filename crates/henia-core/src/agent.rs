@@ -14,7 +14,9 @@ use henia_protocol::{
     SessionInfo, SessionKind, SessionSnapshot, SessionState, SystemPromptView, ToolCall,
     ToolCallKind, ToolCallMode, ToolResult, TurnEnd, UnseenResult, Usage, UsageRecord,
 };
-use henia_provider::{ChatMessage, ChatRequest, Delta, Provider, ProviderError};
+use henia_provider::{
+    ChatMessage, ChatRequest, Delta, NativeTurn, Protocol, Provider, ProviderError,
+};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -125,6 +127,9 @@ impl Drop for ChildBatchRegistration {
 struct Data {
     info: SessionInfo,
     messages: Vec<Message>,
+    /// Answers as a native API sent them, by message id: signed thinking and the like that
+    /// the provider wants back. Never shown and not part of the message.
+    native: HashMap<String, NativeTurn>,
     /// The assistant message being streamed.
     streaming: Option<Message>,
     plan: Vec<PlanItem>,
@@ -230,11 +235,13 @@ impl Session {
     ) -> Self {
         let compaction = compact::load(&shared.store, &info.id);
         let queue = shared.store.load_queued(&info.id).unwrap_or_default();
+        let native = shared.store.native_turns(&info.id).unwrap_or_default();
         Self {
             id: info.id.clone(),
             importing_history: AtomicBool::new(false),
             shared,
             data: Mutex::new(Data {
+                native,
                 info,
                 messages,
                 streaming: None,
@@ -1551,7 +1558,9 @@ impl Session {
                 Err(_) if cancel.is_cancelled() => return Ok(TurnEnd::Stopped),
                 Err(error) => return Err(error),
             };
-            let (provider, body) = self.build_request(text_mode)?;
+            let (provider, body, note) = self.build_request(text_mode)?;
+            let native_api = provider.protocol(body["model"].as_str().unwrap_or_default())
+                != Protocol::ChatCompletions;
             // Calls written as text are read out of the answer; the tags are never shown.
             let mut filter =
                 (self.tool_mode() != ToolCallMode::Native).then(text_tools::StreamFilter::default);
@@ -1650,9 +1659,21 @@ impl Session {
                         Some(Err(ProviderError::Unreachable(message))) => {
                             Err(self.limited(LimitWaitKind::Offline, engine, None, message))
                         }
+                        // Blocks of earlier answers the provider does not take back (another
+                        // account's key, say): the conversation goes on without them.
+                        Some(Err(ProviderError::BadRequest(reason)))
+                            if native_api
+                                && henia_provider::rejects_native_turns(&reason)
+                                && !lock(&self.data).native.is_empty() =>
+                        {
+                            lock(&self.data).native.clear();
+                            self.shared.store.clear_native_turns(&self.id)?;
+                            continue;
+                        }
                         // `auto`: a provider that rejects tools gets them as text, once.
                         Some(Err(ProviderError::BadRequest(reason)))
                             if !text_mode
+                                && !native_api
                                 && body.get("tools").is_some()
                                 && text_tools::rejects_tools(&reason)
                                 && self.tool_mode() == ToolCallMode::Auto =>
@@ -1712,6 +1733,10 @@ impl Session {
             }
             let calls = message.tool_calls.clone();
             if !message.text.is_empty() || !calls.is_empty() {
+                // Calls read out of the text are not in the provider's own answer.
+                if !text_mode && calls.len() == completion.tool_calls.len() {
+                    self.keep_native(&message.id, completion.native.as_ref(), note)?;
+                }
                 self.append(message)?;
             }
             self.record_request(&completion);
@@ -1736,6 +1761,31 @@ impl Session {
                 return Ok(TurnEnd::Stopped);
             }
         }
+    }
+
+    /// Keeps the answer as the provider sent it, for the next requests. One that holds the
+    /// value of a secret is not kept: it cannot be changed, and must not be stored.
+    fn keep_native(
+        &self,
+        message_id: &str,
+        turn: Option<&NativeTurn>,
+        note: Option<String>,
+    ) -> Result<(), String> {
+        let Some(turn) = turn else {
+            return Ok(());
+        };
+        let turn = NativeTurn {
+            provider_id: self.info().provider_id.unwrap_or_default(),
+            note,
+            ..turn.clone()
+        };
+        if self.shared.vault.scrubber().scrub_json(&turn).is_some() {
+            return Ok(());
+        }
+        let store = &self.shared.store;
+        store.save_native_turn(&self.id, message_id, &turn)?;
+        lock(&self.data).native.insert(message_id.to_string(), turn);
+        Ok(())
     }
 
     /// Hands queued messages to the conversation: up to the one sent now if there is one,
@@ -1800,23 +1850,29 @@ impl Session {
     }
 
     /// Builds the next request and remembers it, with the key masked, for `GetLastRequest`.
-    fn build_request(&self, text_mode: bool) -> Result<(Provider, Value), String> {
-        let (info, mut messages) = {
-            let data = lock(&self.data);
-            let mut chat = request_messages(&data, text_mode);
-            let vision = data
-                .info
-                .model_info
-                .as_ref()
-                .and_then(|m| m.supports_vision);
-            if !text_mode && vision == Some(true) {
-                hardware_tool::attach_images(&data.messages, &mut chat);
-            }
-            (data.info.clone(), chat)
-        };
+    /// Returns the status note at its end too.
+    fn build_request(&self, text_mode: bool) -> Result<(Provider, Value, Option<String>), String> {
+        let info = self.info();
         let provider_id = info.provider_id.ok_or("No provider is selected.")?;
         let model = self.route(info.model.ok_or("No model is selected.")?);
         let (provider, has_key) = self.shared.provider(&provider_id)?;
+        let (mut messages, model_info) = {
+            let data = lock(&self.data);
+            let mut chat = request_messages(&data, text_mode, Some((&provider_id, &model)));
+            let vision = info
+                .model_info
+                .as_ref()
+                .and_then(|m| m.supports_vision)
+                .or_else(|| provider.sees_images(&model));
+            if !text_mode && vision == Some(true) {
+                hardware_tool::attach_images(&data.messages, &mut chat);
+            }
+            let model_info = match &data.routed {
+                Some((_, cheap)) => cheap.clone(),
+                None => info.model_info,
+            };
+            (chat, model_info)
+        };
 
         let mut blocks =
             self.prompt_blocks(&PathBuf::from(&info.project_path), info.permission_mode)?;
@@ -1958,26 +2014,30 @@ impl Session {
         let system_sha256 = prompt::sha256_hex(&system);
         messages.insert(0, ChatMessage::System(system));
         // Last: it changes now and then, and everything before it stays cached.
-        messages.extend(self.budget_note().map(ChatMessage::Note));
+        let note = self.budget_note();
+        messages.extend(note.clone().map(ChatMessage::Note));
+        let url = provider.chat_url(&model);
         let body = provider.chat_body(&ChatRequest {
             model,
             messages,
             tools,
+            info: model_info,
         });
 
         let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
         if has_key {
-            headers.push(("Authorization".to_string(), "Bearer ********".to_string()));
+            let (name, scheme) = provider.key_header();
+            headers.push((name.to_string(), format!("{scheme}********")));
         }
         let raw = RawRequest {
-            url: provider.chat_url(),
+            url,
             headers,
             body: serde_json::to_string_pretty(&body).unwrap_or_default(),
         };
         let mut data = lock(&self.data);
         data.last_request = Some(raw);
         data.last_system_sha256 = Some(system_sha256);
-        Ok((provider, body))
+        Ok((provider, body, note))
     }
 
     fn count_usage(&self, reported: Option<Usage>, total: &mut Usage) {
@@ -1995,7 +2055,7 @@ impl Session {
             // No usage from the provider: estimate from the conversation itself.
             None => {
                 let data = lock(&self.data);
-                let text: String = request_messages(&data, false)
+                let text: String = request_messages(&data, false, None)
                     .iter()
                     .map(message_text)
                     .collect();
@@ -2411,6 +2471,8 @@ impl Session {
         // Read before the values of secrets go in.
         let watch = self.evidence_call(tool, &args).await;
         let env = self.reveal_args(tool.name(), &mut args, &secrets);
+        // Before the literal, which keeps the session's data locked to its end.
+        let sandbox = self.sandbox();
         let ctx = ToolCtx {
             root: PathBuf::from(&lock(&self.data).info.project_path),
             call_id: call.id.clone(),
@@ -2418,6 +2480,7 @@ impl Session {
             env,
             scrub: vault_side::scrubber(self),
             session_id: self.id.clone(),
+            sandbox,
             emit: {
                 let session = self.clone();
                 Arc::new(move |event| session.emit(event))
@@ -2974,6 +3037,14 @@ A frame of the page ({width}x{height}) is at {path}."
 /// Converts stored messages to the wire shape. Every tool call gets an answer, even if
 /// the core went down before its result was stored.
 fn chat_messages(messages: &[Message]) -> Vec<ChatMessage> {
+    chat_messages_with(messages, |_| None)
+}
+
+/// `native` gives the answer as the provider sent it, for a message it is to be used for.
+fn chat_messages_with<'a>(
+    messages: &[Message],
+    native: impl Fn(&str) -> Option<&'a NativeTurn>,
+) -> Vec<ChatMessage> {
     fn close(unanswered: &mut Vec<String>, chat: &mut Vec<ChatMessage>) {
         for call_id in unanswered.drain(..) {
             chat.push(ChatMessage::Tool {
@@ -3005,9 +3076,15 @@ fn chat_messages(messages: &[Message]) -> Vec<ChatMessage> {
                     .iter()
                     .map(|call| call.id.clone())
                     .collect();
+                let turn = native(&message.id).cloned();
+                // The note the answer was given to stays before it: a request the provider
+                // signed is only ever added to.
+                let note = turn.as_ref().and_then(|t| t.note.clone());
+                chat.extend(note.map(ChatMessage::Note));
                 chat.push(ChatMessage::Assistant {
                     text: message.text.clone(),
                     tool_calls: message.tool_calls.clone(),
+                    native: turn,
                 });
             }
         }
@@ -3017,13 +3094,22 @@ fn chat_messages(messages: &[Message]) -> Vec<ChatMessage> {
 }
 
 /// The history as the next request sends it: the summary in place of what it covers, and
-/// in text mode calls and results written as text.
-fn request_messages(data: &Data, text_mode: bool) -> Vec<ChatMessage> {
+/// in text mode calls and results written as text. `target` is the connection and the model
+/// the request is for: only their own answers go back in the provider's form.
+fn request_messages(
+    data: &Data,
+    text_mode: bool,
+    target: Option<(&str, &str)>,
+) -> Vec<ChatMessage> {
     let (head, tail) = compact::visible(&data.messages, data.compaction.as_ref());
     let mut chat = if text_mode {
         text_tools::history(tail, result_text)
     } else {
-        chat_messages(tail)
+        chat_messages_with(tail, |id| {
+            data.native
+                .get(id)
+                .filter(|turn| target == Some((&turn.provider_id, &turn.model)))
+        })
     };
     if let Some(head) = head {
         chat.insert(0, head);
@@ -3038,7 +3124,9 @@ fn message_text(message: &ChatMessage) -> String {
         | ChatMessage::Note(text)
         | ChatMessage::Tool { text, .. }
         | ChatMessage::UserImages { text, .. } => text.clone(),
-        ChatMessage::Assistant { text, tool_calls } => {
+        ChatMessage::Assistant {
+            text, tool_calls, ..
+        } => {
             let arguments: String = tool_calls
                 .iter()
                 .map(|call| call.arguments.as_str())

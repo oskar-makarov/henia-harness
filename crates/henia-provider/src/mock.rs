@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
+
+use crate::Protocol;
 
 pub const DONE: &str = "data: [DONE]";
 
@@ -94,6 +96,10 @@ pub fn usage(prompt_tokens: u32, completion_tokens: u32) -> String {
 #[derive(Debug, Clone)]
 pub struct Recorded {
     pub authorization: Option<String>,
+    /// The path of the API, and Anthropic's key and version headers.
+    pub path: String,
+    pub api_key: Option<String>,
+    pub api_version: Option<String>,
     pub body: Value,
 }
 
@@ -106,6 +112,23 @@ struct Shared {
     headers: Mutex<Vec<(String, String)>>,
     image_requests: Mutex<Vec<Value>>,
     search_requests: Mutex<Vec<Value>>,
+}
+
+/// Addresses that answer like a provider's own host.
+static NATIVE: Mutex<Vec<(String, Protocol)>> = Mutex::new(Vec::new());
+
+pub(crate) fn native_protocol(base_url: &str) -> Option<Protocol> {
+    let list = NATIVE.lock().unwrap();
+    let found = list.iter().find(|(url, _)| url == base_url);
+    found.map(|(_, protocol)| *protocol)
+}
+
+/// One event of a native API.
+pub fn event(event: Value) -> String {
+    format!(
+        "event: {}\ndata: {event}",
+        event["type"].as_str().unwrap_or_default()
+    )
 }
 
 pub struct MockServer {
@@ -129,6 +152,8 @@ impl MockServer {
         });
         let app = Router::new()
             .route("/chat/completions", post(chat))
+            .route("/responses", post(chat))
+            .route("/messages", post(chat))
             .route("/models", get(models))
             .route("/image/generate", post(image))
             .route("/augment/search", post(search))
@@ -141,6 +166,13 @@ impl MockServer {
             let _ = axum::serve(listener, app).await;
         });
         Self { url, shared }
+    }
+
+    /// Like `start`, but Henia takes the address for the host of the native API.
+    pub async fn start_native(protocol: Protocol, replies: Vec<Reply>) -> Self {
+        let server = Self::start(replies).await;
+        NATIVE.lock().unwrap().push((server.url.clone(), protocol));
+        server
     }
 
     pub fn push(&self, reply: Reply) {
@@ -226,16 +258,20 @@ async fn models(State(shared): State<Arc<Shared>>) -> Json<Value> {
 
 async fn chat(
     State(shared): State<Arc<Shared>>,
+    uri: Uri,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let authorization = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
+    let header = |name: &str| {
+        let value = headers.get(name).and_then(|v| v.to_str().ok());
+        value.map(str::to_string)
+    };
     let model = body["model"].as_str().unwrap_or_default().to_string();
     shared.requests.lock().unwrap().push(Recorded {
-        authorization,
+        authorization: header("authorization"),
+        path: uri.path().to_string(),
+        api_key: header("x-api-key"),
+        api_version: header("anthropic-version"),
         body,
     });
     let for_model = shared

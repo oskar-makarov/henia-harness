@@ -217,9 +217,20 @@ pub async fn run(
     event: HookEvent,
     project: &Path,
     ctx: &Context,
+    sandbox: &crate::sandbox::Sandbox,
     cancel: &CancellationToken,
 ) -> Outcome {
-    let mut process = crate::tools::shell_command(&hook.command);
+    let could_not = |error: String| Outcome {
+        ok: false,
+        exit_code: None,
+        timed_out: false,
+        output: format!("The hook could not start: {error}"),
+    };
+    let command = crate::tools::shell_command(&hook.command);
+    let mut process = match sandbox.command(command).await {
+        Ok(process) => process,
+        Err(error) => return could_not(error),
+    };
     process
         .current_dir(project)
         .env(
@@ -248,14 +259,7 @@ pub async fn run(
     crate::process::hide_window(&mut process);
     let mut child = match process.spawn() {
         Ok(child) => child,
-        Err(error) => {
-            return Outcome {
-                ok: false,
-                exit_code: None,
-                timed_out: false,
-                output: format!("The hook could not start: {error}"),
-            }
-        }
+        Err(error) => return could_not(error.to_string()),
     };
     let pid = child.id();
     let stdout = child.stdout.take();
@@ -457,6 +461,7 @@ mod tests {
             HookEvent::TurnEnd,
             dir.path(),
             &Context::default(),
+            &Default::default(),
             &CancellationToken::new(),
         )
         .await;
@@ -480,6 +485,7 @@ mod tests {
             HookEvent::AfterEdit,
             dir.path(),
             &ctx,
+            &Default::default(),
             &CancellationToken::new(),
         )
         .await;
@@ -499,6 +505,7 @@ mod tests {
             HookEvent::BeforeTool,
             dir.path(),
             &ctx,
+            &Default::default(),
             &CancellationToken::new(),
         )
         .await;
@@ -518,6 +525,7 @@ mod tests {
             HookEvent::TurnEnd,
             dir.path(),
             &ctx,
+            &Default::default(),
             &CancellationToken::new(),
         )
         .await;
@@ -533,7 +541,15 @@ mod tests {
             stop.cancel();
         });
         let started = std::time::Instant::now();
-        let cancelled = run(&slow, HookEvent::TurnEnd, dir.path(), &ctx, &cancel).await;
+        let cancelled = run(
+            &slow,
+            HookEvent::TurnEnd,
+            dir.path(),
+            &ctx,
+            &Default::default(),
+            &cancel,
+        )
+        .await;
         assert!(!cancelled.ok && !cancelled.timed_out);
         assert!(started.elapsed() < Duration::from_secs(25));
     }
@@ -565,6 +581,7 @@ mod tests {
                     HookEvent::AfterEdit,
                     dir.path(),
                     &ctx,
+                    &Default::default(),
                     &CancellationToken::new(),
                 )
                 .await;

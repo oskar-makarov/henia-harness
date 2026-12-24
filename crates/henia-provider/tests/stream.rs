@@ -25,6 +25,7 @@ fn request() -> ChatRequest {
             description: "Read a file".into(),
             parameters: json!({ "type": "object", "properties": { "path": { "type": "string" } } }),
         }],
+        info: None,
     }
 }
 

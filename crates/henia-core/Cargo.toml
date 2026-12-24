@@ -34,6 +34,7 @@ doc = false
 henia-protocol.workspace = true
 henia-provider.workspace = true
 henia-eyes.workspace = true
+henia-sandbox.workspace = true
 async-trait = "0.1"
 # Signs the Web Push requests to the phones (already there for rustls).
 aws-lc-rs = "1"

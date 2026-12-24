@@ -3,6 +3,7 @@
 // `/schedule` arguments, and a fallback chain read from a sentence such as "if Codex hits
 // its limit use Claude Code".
 import type { RunTarget } from '@protocol/RunTarget';
+import type { EventSource } from '@protocol/EventSource';
 import type { Schedule } from '@protocol/Schedule';
 import type { ScheduleKind } from '@protocol/ScheduleKind';
 import { localeTag, t } from '../i18n';
@@ -97,6 +98,18 @@ export const cronLooksValid = (expr: string) => /^\s*(\S+\s+){4}\S+\s*$/.test(ex
 const dayName = (d: number) => new Intl.DateTimeFormat(localeTag(), { weekday: 'short' }).format(new Date(2026, 10, 15 + d));
 export { dayName };
 
+/** What can start a task, as the editor lists it. */
+export const EVENTS: readonly EventSource[] = ['ci_failed', 'pull_request', 'review_comment', 'webhook'];
+export const eventName = (x: EventSource) => t(`task.event.${x}`);
+
+/** What a watching task says in place of its next time. */
+export function watchText(s: Schedule): string {
+  const w = s.watch;
+  if (w?.block || w?.error) return t('task.watchStopped');
+  if (w?.waiting) return t('task.eventsWait', { count: w.waiting });
+  return w?.ready ? t('task.watching') : t('task.watchStarts');
+}
+
 /** How a task's schedule reads in a list: "every 2 h", "Mon to Fri at 09:00", "loop". */
 export function describeKind(kind: ScheduleKind): string {
   switch (kind.type) {
@@ -106,6 +119,8 @@ export function describeKind(kind: ScheduleKind): string {
       return t('task.loopSpan', { min: fmtSpan(kind.min_minutes * 60_000), max: fmtSpan(kind.max_minutes * 60_000) });
     case 'once':
       return t('task.once');
+    case 'event':
+      return t('task.onEvents', { events: EVENTS.filter((x) => kind.on.includes(x)).map(eventName).join(', ') }) + (kind.branch ? ` · ${kind.branch}` : '');
     case 'cron': {
       const times = fromCron(kind.expr);
       if (!times) return t('task.cronRaw', { expr: kind.expr });

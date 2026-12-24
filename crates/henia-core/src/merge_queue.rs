@@ -773,9 +773,10 @@ async fn merge_one(shared: &Arc<Shared>, id: &str) -> Outcome {
         }
     }
     let timeout = place.config.timeout();
+    let sandbox = shared.sandbox_in(&copy.origin_path, &place.scratch, &copy.owner_session_id);
     for (command, folder, paths) in &runs {
         let at = place.scratch.join(folder);
-        let check = crate::attempts::run_check_for(command, &at, timeout).await;
+        let check = crate::attempts::run_check_for(command, &at, timeout, &sandbox).await;
         set(shared, id, |i| {
             note(i, format!("Ran `{command}`: {}", ran(&check)));
         });
@@ -815,7 +816,7 @@ async fn merge_one(shared: &Arc<Shared>, id: &str) -> Outcome {
     };
     match &verify {
         Some(command) => {
-            let check = crate::attempts::run_check_for(command, &folder, timeout).await;
+            let check = crate::attempts::run_check_for(command, &folder, timeout, &sandbox).await;
             let passed = check.passed;
             set(shared, id, |i| {
                 note(i, format!("Verify `{command}`: {}", ran(&check)));

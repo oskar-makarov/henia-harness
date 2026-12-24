@@ -88,7 +88,7 @@ async fn run(ctx: &ToolCtx, args: Value) -> Result<ToolResult, String> {
     }
     let args: Args = parse(args)?;
     if args.background {
-        return background(ctx, &args.command);
+        return background(ctx, &args.command).await;
     }
     let timeout = Duration::from_secs(
         args.timeout_seconds
@@ -98,6 +98,7 @@ async fn run(ctx: &ToolCtx, args: Value) -> Result<ToolResult, String> {
 
     let mut command = shell_command(&args.command);
     command.envs(ctx.env.iter().map(|(k, v)| (k, v)));
+    let mut command = ctx.sandbox.command(command).await?;
     crate::process::for_session(&mut command, &ctx.session_id);
     command
         .current_dir(&ctx.root)
@@ -164,6 +165,9 @@ async fn run(ctx: &ToolCtx, args: Value) -> Result<ToolResult, String> {
         let mut held = String::new();
         text = ctx.scrub.stream(&mut held, &text);
     }
+    if !timed_out {
+        ctx.sandbox.explain(&mut text, exit_code);
+    }
     let (output, shortened) = head_and_tail(&text);
     Ok(ToolResult::Command {
         output,
@@ -174,9 +178,10 @@ async fn run(ctx: &ToolCtx, args: Value) -> Result<ToolResult, String> {
 }
 
 /// Starts a command that goes on after the call, its output kept for `wait_for`.
-fn background(ctx: &ToolCtx, script: &str) -> Result<ToolResult, String> {
+async fn background(ctx: &ToolCtx, script: &str) -> Result<ToolResult, String> {
     let mut command = shell_command(script);
     command.envs(ctx.env.iter().map(|(k, v)| (k, v)));
+    let mut command = ctx.sandbox.command(command).await?;
     command
         .current_dir(&ctx.root)
         .stdin(Stdio::null())
@@ -325,6 +330,7 @@ mod tests {
             env: Vec::new(),
             scrub: Default::default(),
             session_id: "s".into(),
+            sandbox: Default::default(),
             root: dir.to_path_buf(),
             call_id: "call".into(),
             cancel: CancellationToken::new(),

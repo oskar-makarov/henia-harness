@@ -259,6 +259,7 @@ pub(crate) fn purge(shared: &Arc<Shared>, id: &str, stamp: Option<u64>, force: b
         let _guard = lock(&shared.schedules_lock);
         if let Ok((removed, changed)) = crate::schedule::forget_sessions(store, &ids) {
             for schedule in removed {
+                crate::events::dropped(shared, &schedule);
                 let _ = shared.events.send((
                     schedule.session_id,
                     Event::ScheduleRemoved {

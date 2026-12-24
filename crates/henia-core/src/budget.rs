@@ -345,7 +345,7 @@ pub(crate) fn report(
     let sessions = store.load_sessions().unwrap_or_default();
     let family = usage::subtree(&sessions, session_id);
     let mine = usage::totals(records.iter().filter(|r| family.contains(&r.session_id)));
-    let tokens = mine.input_tokens + mine.output_tokens + mine.reasoning_tokens;
+    let tokens = mine.input_tokens + mine.output_tokens;
     let mut keys = vec![(engines.current.clone(), Some(engines.current_label.clone()))];
     for target in &engines.chain {
         let key = engine_key(target);

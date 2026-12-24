@@ -855,3 +855,194 @@ async fn a_schedule_takes_a_chain_of_engines_it_can_start() {
     let text = list["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains(&format!("engines {agent}")), "{text}");
 }
+
+/// A request of the protocol without a handshake.
+fn modern(method: &str, mut params: Value) -> Value {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
+}
+
+#[tokio::test]
+async fn clients_without_a_handshake_are_served_beside_the_others() {
+    let mut b = Bench::new();
+    let (session, given) = b.session(&["--mcp-http"], PermissionMode::Ask).await;
+    let entry = server(&given);
+    let url = entry["url"].as_str().unwrap().to_string();
+    let auth = entry["headers"][0]["value"].as_str().unwrap().to_string();
+    let send = |body: Value, headers: Vec<(&'static str, &'static str)>| {
+        let (url, auth) = (url.clone(), auth.clone());
+        async move { post(&url, Some(&auth), body, &headers).await }
+    };
+    let version = ("MCP-Protocol-Version", "2026-07-28");
+
+    let discover = || modern("server/discover", json!({}));
+    let headers = vec![version, ("Mcp-Method", "server/discover")];
+    let (status, found) = send(discover(), headers.clone()).await;
+    assert_eq!(status, 200);
+    let result = &found["result"];
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["supportedVersions"][0], "2026-07-28");
+    assert_eq!(result["cacheScope"], "private");
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "henia"
+    );
+
+    let listed_tools = send(
+        modern("tools/list", json!({})),
+        vec![version, ("Mcp-Method", "tools/list")],
+    )
+    .await
+    .1;
+    let names: Vec<&Value> = listed_tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["name"])
+        .collect();
+    assert_eq!(names, NAMES);
+    assert!(listed_tools["result"]["ttlMs"].is_u64());
+
+    let use_tool = || {
+        modern(
+            "tools/call",
+            json!({ "name": "henia_list_secrets", "arguments": {} }),
+        )
+    };
+    let named = vec![
+        version,
+        ("Mcp-Method", "tools/call"),
+        ("Mcp-Name", "henia_list_secrets"),
+    ];
+    let (status, answer) = send(use_tool(), named).await;
+    assert_eq!(status, 200);
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert_eq!(answer["result"]["resultType"], "complete");
+    b.until(&session, |e| matches!(e, Event::ToolCallFinished { .. }))
+        .await;
+    assert_eq!(listed(&b, &session), 1);
+
+    // Headers that say something else than the body, or nothing.
+    for headers in [
+        vec![version, ("Mcp-Method", "tools/call")],
+        vec![
+            version,
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "henia_schedule"),
+        ],
+        vec![
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "henia_list_secrets"),
+        ],
+    ] {
+        let (status, answer) = send(use_tool(), headers).await;
+        assert_eq!((status, &answer["error"]["code"]), (400, &json!(-32020)));
+    }
+    let mut later = discover();
+    later["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2031-01-01");
+    let headers_later = vec![
+        ("MCP-Protocol-Version", "2031-01-01"),
+        ("Mcp-Method", "server/discover"),
+    ];
+    let (status, answer) = send(later, headers_later).await;
+    assert_eq!((status, &answer["error"]["code"]), (400, &json!(-32022)));
+    assert_eq!(answer["error"]["data"]["supported"][0], "2026-07-28");
+    let mut bare = discover();
+    bare["params"]["_meta"]
+        .as_object_mut()
+        .unwrap()
+        .remove("io.modelcontextprotocol/clientCapabilities");
+    let (status, answer) = send(bare, headers).await;
+    assert_eq!((status, &answer["error"]["code"]), (400, &json!(-32602)));
+    let (status, answer) = send(
+        modern("ping", json!({})),
+        vec![version, ("Mcp-Method", "ping")],
+    )
+    .await;
+    assert_eq!((status, &answer["error"]["code"]), (404, &json!(-32601)));
+    assert_eq!(listed(&b, &session), 1, "nothing refused has run");
+}
+
+#[tokio::test]
+async fn the_stdio_relay_serves_both_protocols() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut b = Bench::new();
+    let (session, given) = b.session(&[], PermissionMode::Ask).await;
+    let entry = server(&given);
+    let mut command = tokio::process::Command::new(entry["command"].as_str().unwrap());
+    command.args(
+        entry["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap()),
+    );
+    for var in entry["env"].as_array().unwrap() {
+        command.env(
+            var["name"].as_str().unwrap(),
+            var["value"].as_str().unwrap(),
+        );
+    }
+    let mut relay = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = relay.stdin.take().unwrap();
+    let mut lines = BufReader::new(relay.stdout.take().unwrap()).lines();
+    let mut unknown = modern("tools/list", json!({}));
+    unknown["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("1900-01-01");
+    let legacy = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25" } });
+    let mut answers = Vec::new();
+    for message in [modern("server/discover", json!({})), unknown, legacy] {
+        stdin
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line());
+        let line = line.await.unwrap().unwrap().unwrap();
+        answers.push(serde_json::from_str::<Value>(&line).unwrap());
+    }
+    assert_eq!(answers[0]["result"]["supportedVersions"][0], "2026-07-28");
+    assert_eq!(answers[1]["error"]["code"], -32022);
+    assert_eq!(answers[2]["result"]["protocolVersion"], "2025-11-25");
+
+    // A cancel that carries the version too stops the call that waits.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let arguments =
+        json!({ "conditions": [{ "kind": "port", "port": port }], "timeout_seconds": 120 });
+    let mut wait = modern(
+        "tools/call",
+        json!({ "name": "henia_wait_for", "arguments": arguments }),
+    );
+    wait["id"] = json!(9);
+    stdin
+        .write_all(format!("{wait}\n").as_bytes())
+        .await
+        .unwrap();
+    b.until(
+        &session,
+        |e| matches!(e, Event::WaitUpdated { wait } if wait.state == WaitState::Waiting),
+    )
+    .await;
+    let mut cancel = modern("notifications/cancelled", json!({ "requestId": 9 }));
+    cancel.as_object_mut().unwrap().remove("id");
+    stdin
+        .write_all(format!("{cancel}\n").as_bytes())
+        .await
+        .unwrap();
+    let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line());
+    let line = line
+        .await
+        .expect("the cancelled call ended")
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], 9);
+}

@@ -2268,7 +2268,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "henia-core"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2283,6 +2283,7 @@ dependencies = [
  "henia-eyes",
  "henia-protocol",
  "henia-provider",
+ "henia-sandbox",
  "ignore",
  "image",
  "keyring",
@@ -2315,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "henia-desktop"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -2341,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "henia-eyes"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2357,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "henia-protocol"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "serde",
  "serde_json",
@@ -2366,20 +2367,34 @@ dependencies = [
 
 [[package]]
 name = "henia-provider"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "axum",
  "futures-util",
  "henia-protocol",
  "henia-provider",
  "reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 
 [[package]]
+name = "henia-sandbox"
+version = "0.1.69"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "win32job",
+ "windows",
+]
+
+[[package]]
 name = "henia-winframe"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "windows",
 ]

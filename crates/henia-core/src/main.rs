@@ -23,6 +23,10 @@ Usage:
       Talk to the agent in the terminal. Uses the Venice provider unless --base-url points
       to another OpenAI-compatible server. With --message it runs one turn and exits.
 
+  henia-core --sandbox PROGRAM [ARGUMENTS]
+      Run a program that can write only to the folders in HENIA_SANDBOX. Henia starts the
+      commands of a session this way when their isolation is on.
+
   henia-core --mcp-bridge
       Relay stdio MCP to Henia's tools for an agent. Reads HENIA_BRIDGE_URL and
       HENIA_BRIDGE_TOKEN; Henia sets them when it starts the agent.
@@ -36,6 +40,10 @@ usage data server), HENIA_TELEMETRY_EVERY_MS (send what waits this often), HENIA
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // A command of a session: this process limits itself and starts it.
+    if henia_core::sandbox::is_wrapper() {
+        std::process::exit(henia_core::sandbox::run_wrapper());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The stdio relay an agent runs to reach Henia's tools: nothing else starts.
     if args.first().map(String::as_str) == Some(henia_core::bridge::PROXY_FLAG) {

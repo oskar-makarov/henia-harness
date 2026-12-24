@@ -78,8 +78,9 @@ function Cost({ u }: { u: UsageTotals }) {
   );
 }
 
-/** Providers send a reset either as a duration ("6m0s") or as a Unix time; the time is written out. */
+/** Providers send a reset as a duration ("6m0s"), a Unix time or a date (Anthropic); a time is written out. */
 function resetText(reset: string): string {
+  if (/^\d{4}-\d\d-\d\dT/.test(reset)) return fmtWhen(Date.parse(reset));
   if (!/^\d{10,}$/.test(reset)) return reset;
   const at = Number(reset);
   return fmtWhen(at < 1e12 ? at * 1000 : at);

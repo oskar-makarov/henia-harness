@@ -158,6 +158,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(henia_core::bridge::PROXY_FLAG) {
         std::process::exit(henia_core::bridge::run_stdio_proxy());
     }
+    // A command of a session whose commands are isolated: this process limits itself and
+    // starts it.
+    if henia_core::sandbox::is_wrapper() {
+        std::process::exit(henia_core::sandbox::run_wrapper());
+    }
     // First: every child from here on ends with Henia, a crash included.
     henia_core::process::init();
     let diagnostics_owner = std::sync::Arc::new(std::sync::Mutex::new(None));

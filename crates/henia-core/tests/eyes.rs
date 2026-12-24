@@ -313,6 +313,7 @@ async fn the_layout_check_finds_what_is_broken_and_nothing_on_a_clean_page() {
             data.path(),
             henia_core::app_eyes::Runtime::Electron,
             Duration::from_secs(60),
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -328,6 +329,7 @@ async fn the_layout_check_finds_what_is_broken_and_nothing_on_a_clean_page() {
             data.path(),
             henia_core::app_eyes::Runtime::WebView2,
             Duration::from_secs(20),
+            &Default::default(),
         )
         .await
         .unwrap_err();

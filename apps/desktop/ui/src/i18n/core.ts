@@ -14,6 +14,8 @@ const KNOWN: { re: RegExp; key: Key }[] = [
   { re: /^Could not reach the provider: (?<detail>[\s\S]*)$/, key: 'core.network' },
   { re: /^No connection to the provider: (?<detail>[\s\S]*)$/, key: 'core.unreachable' },
   { re: /^The response stream was cut off before the model finished\.$/, key: 'core.streamCut' },
+  { re: /^The isolation of commands is on but could not be applied, so nothing was started\. (?<detail>[\s\S]*)$/, key: 'core.isolationFailed' },
+  { re: /^The isolation of commands is on, and on Windows Henia cannot limit the commands of (?<detail>.+), so it was not started\./, key: 'core.isolationRefused' },
   { re: /^The provider sent an image that is not base64: (?<detail>[\s\S]*)$/, key: 'core.notBase64' },
 ];
 

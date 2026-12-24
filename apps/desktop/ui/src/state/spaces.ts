@@ -123,7 +123,7 @@ export const useSpaces = create<SpacesState>((set, get) => ({
     await transport.request({ type: 'OpenSpace', space_id: id });
     const { space } = await transport.request({ type: 'RefreshSpace', space_id: id });
     get().replace(space);
-    const { sessions } = space.adapter === 'browser_runtime' ? { sessions: [] } : await transport.request({ type: 'ListSpaceSessions', space_id: id });
+    const { sessions } = space.adapter !== 'web_platform' ? { sessions: [] } : await transport.request({ type: 'ListSpaceSessions', space_id: id });
     if (get().activeId !== id) return;
     set({ sessions: sessions.sort((a, b) => b.last - a.last), projectId: space.projects.some((p) => p.id === get().projectId) ? get().projectId : space.projects[0]?.id ?? null, error: null });
   },

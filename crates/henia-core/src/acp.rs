@@ -57,7 +57,11 @@ pub enum Incoming {
 pub struct RpcError {
     pub code: i64,
     pub message: String,
+    pub data: Value,
 }
+
+/// The code of an error Henia makes itself: the process ended.
+pub(crate) const GONE: i64 = -32099;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>;
 
@@ -218,12 +222,38 @@ impl Connection {
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.request_as(id, method, params).await
+    }
+
+    /// A request of the Model Context Protocol: the server is told when the caller stops
+    /// waiting for the answer.
+    pub(crate) async fn request_or_cancel(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, RpcError> {
+        struct Waiting<'a>(&'a Connection, u64);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                if lock(&self.0.pending).remove(&self.1).is_some() {
+                    let params = json!({ "requestId": self.1 });
+                    self.0.notify("notifications/cancelled", params);
+                }
+            }
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let _waiting = Waiting(self, id);
+        self.request_as(id, method, params).await
+    }
+
+    async fn request_as(&self, id: u64, method: &str, params: Value) -> Result<Value, RpcError> {
         let (answer, answered) = oneshot::channel();
         lock(&self.pending).insert(id, answer);
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         let gone = || RpcError {
-            code: -32099,
+            code: GONE,
             message: self.exit_message(),
+            data: Value::Null,
         };
         let result = tokio::select! {
             answer = answered => answer.unwrap_or_else(|_| Err(gone())),
@@ -236,6 +266,7 @@ impl Connection {
             method,
             "session/prompt"
                 | "session/load"
+                | "session/resume"
                 | "session/fork"
                 | "session/set_config_option"
                 | "session/set_model"
@@ -376,6 +407,7 @@ fn route(message: Value, pending: &Pending, incoming: &mpsc::UnboundedSender<Inc
                         .as_str()
                         .unwrap_or("unknown error")
                         .to_string(),
+                    data: error["data"].clone(),
                 }),
                 None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
             };

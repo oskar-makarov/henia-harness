@@ -348,6 +348,7 @@ pub(crate) fn history(
                 chat.push(ChatMessage::Assistant {
                     text,
                     tool_calls: Vec::new(),
+                    native: None,
                 });
             }
         }
@@ -532,7 +533,10 @@ mod tests {
         ];
         let chat = history(&messages, |_| "content".into());
         assert_eq!(chat.len(), 3);
-        let ChatMessage::Assistant { text, tool_calls } = &chat[1] else {
+        let ChatMessage::Assistant {
+            text, tool_calls, ..
+        } = &chat[1]
+        else {
             panic!()
         };
         assert!(tool_calls.is_empty());

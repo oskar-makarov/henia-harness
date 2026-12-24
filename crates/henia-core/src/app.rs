@@ -104,6 +104,10 @@ pub(crate) struct Shared {
     /// Woken when schedules change or a turn ends.
     pub schedules_changed: tokio::sync::Notify,
     pub schedules_lock: Mutex<()>,
+    /// Watches GitHub and the local webhook for the tasks that events start.
+    pub events_watch: Arc<crate::events::Events>,
+    /// Henia on the user's own servers, over ssh.
+    pub servers: crate::ssh_space::Servers,
     pub push: crate::push::Push,
     /// Tasks whose run is being started, so a wake in between does not start it twice.
     pub firing: Mutex<std::collections::HashSet<String>>,
@@ -1059,6 +1063,8 @@ impl App {
             sign_ins: Default::default(),
             schedules_changed: tokio::sync::Notify::new(),
             schedules_lock: Mutex::new(()),
+            events_watch: Default::default(),
+            servers: Default::default(),
             push: Default::default(),
             firing: Mutex::default(),
             network: Default::default(),
@@ -1083,6 +1089,9 @@ impl App {
                 }
             }
             tokio::spawn(schedule::run(shared.clone()));
+            tokio::spawn(crate::events::run(Arc::downgrade(&shared)));
+            let tidied = shared.clone();
+            tokio::task::spawn_blocking(move || crate::sandbox::tidy(&tidied));
             crate::merge_queue::resume(&shared);
             tokio::spawn(crate::review::run(shared.clone()));
             tokio::spawn(crate::push::watch_workspaces(
@@ -1246,6 +1255,16 @@ impl App {
         self.shared.bridge.set_stdio_only(on);
     }
 
+    /// In the background: taking the rights back in a big folder takes a while.
+    fn tidy_sandbox(&self) {
+        let shared = self.shared.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = crate::sandbox::tidy(&shared) {
+                eprintln!("henia: {error}");
+            }
+        });
+    }
+
     pub fn set_memory_url(&self, url: &str) -> Result<(), String> {
         crate::memory::set_url(&self.shared, url)
     }
@@ -1261,6 +1280,8 @@ impl App {
             .diagnostics
             .record("core", "shutdown", "begin", None);
         let shared = &self.shared;
+        shared.events_watch.stop.cancel();
+        shared.servers.close_all();
         shared.office_updates.shutdown().await;
         shared.pool.stop();
         let sessions: Vec<_> = lock(&shared.sessions).values().cloned().collect();
@@ -1396,6 +1417,9 @@ impl App {
         let store = &shared.store;
         match command {
             command @ (Command::ListSpaces
+            | Command::ListSshHosts
+            | Command::CheckSshHost { .. }
+            | Command::SshServer { .. }
             | Command::ConnectSpaceRuntime { .. }
             | Command::OpenSpaceRuntime { .. }
             | Command::CloseSpaceRuntime { .. }
@@ -1782,6 +1806,17 @@ impl App {
                 settings,
             } => {
                 delegate::save_settings(store, project_path.as_deref(), &settings)?;
+                Ok(ResponseData::Ok)
+            }
+            Command::GetSandbox { project_path } => Ok(ResponseData::Sandbox {
+                view: crate::sandbox::view(store, project_path.as_deref())?,
+            }),
+            Command::SetSandbox {
+                project_path,
+                settings,
+            } => {
+                crate::sandbox::save(shared, project_path.as_deref(), settings)?;
+                self.tidy_sandbox();
                 Ok(ResponseData::Ok)
             }
             Command::ListAgentTypes => Ok(ResponseData::AgentTypes {
@@ -2359,6 +2394,7 @@ impl App {
                 Ok(ResponseData::Ok)
             }
             Command::CreateSchedule { schedule } => {
+                schedule::check_event(&schedule).await?;
                 let origin = self.schedule_origin(&schedule)?;
                 let created = {
                     let _guard = lock(&shared.schedules_lock);
@@ -2371,12 +2407,14 @@ impl App {
                     },
                 ));
                 shared.schedules_changed.notify_one();
+                shared.events_watch.changed.notify_one();
                 Ok(ResponseData::Schedule { schedule: created })
             }
             Command::UpdateSchedule {
                 schedule_id,
                 schedule,
             } => {
+                schedule::check_event(&schedule).await?;
                 let origin = self.schedule_origin(&schedule)?;
                 let changed = {
                     let _guard = lock(&shared.schedules_lock);
@@ -2395,6 +2433,7 @@ impl App {
                     },
                 ));
                 shared.schedules_changed.notify_one();
+                shared.events_watch.changed.notify_one();
                 Ok(ResponseData::Schedule { schedule: changed })
             }
             Command::SetSchedulePaused {
@@ -2412,12 +2451,16 @@ impl App {
                     },
                 ));
                 shared.schedules_changed.notify_one();
+                shared.events_watch.changed.notify_one();
                 Ok(ResponseData::Schedule { schedule: changed })
             }
             Command::RunScheduleNow { schedule_id } => {
                 schedule::run_now(shared, &schedule_id)?;
                 Ok(ResponseData::Ok)
             }
+            Command::GetScheduleHook { schedule_id, renew } => Ok(ResponseData::ScheduleHook {
+                hook: crate::events::hook(shared, &schedule_id, renew)?,
+            }),
             Command::RenameSession { session_id, title } => {
                 self.session(&session_id)?.rename(title)?;
                 Ok(ResponseData::Ok)
@@ -2431,8 +2474,11 @@ impl App {
             Command::CancelSchedule { schedule_id } => {
                 let removed = {
                     let _guard = lock(&shared.schedules_lock);
-                    schedule::cancel(store, &schedule_id)?
+                    let removed = schedule::cancel(store, &schedule_id)?;
+                    crate::events::dropped(shared, &removed);
+                    removed
                 };
+                shared.events_watch.changed.notify_one();
                 let _ = shared.events.send((
                     removed.session_id,
                     Event::ScheduleRemoved { schedule_id },

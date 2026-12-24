@@ -235,7 +235,7 @@ fn tmp_base() -> std::path::PathBuf {
 }
 
 /// Makes the folder and, on Unix, its parents the user's alone.
-fn make_private(folder: &std::path::Path) {
+pub(crate) fn make_private(folder: &std::path::Path) {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

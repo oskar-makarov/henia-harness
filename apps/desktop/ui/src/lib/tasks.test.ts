@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { RunTarget } from '@protocol/RunTarget';
-import { chainFromText, fromCron, parseLoop, parseSpan, parseTimes, toCron } from './tasks';
+import type { Schedule } from '@protocol/Schedule';
+import { task } from '../transport/scenarios';
+import { chainFromText, describeKind, fromCron, parseLoop, parseSpan, parseTimes, toCron, watchText } from './tasks';
 import type { Choice } from './engines';
+import { setLocale } from '../i18n';
 
 const agent = (id: string, label: string): Choice => ({ target: { kind: 'agent', agent_id: id, model: null }, label });
 const model = (provider: string, name: string, id: string, label = name): Choice => ({ target: { kind: 'henia', provider_id: provider, model: id }, label: `${label} · ${name}` });
@@ -57,5 +60,19 @@ describe('/loop arguments', () => {
     expect(parseLoop('5m check the deploy')).toEqual({ minutes: 5, prompt: 'check the deploy' });
     expect(parseLoop('every 2 hours check mail')).toEqual({ minutes: 120, prompt: 'check mail' });
     expect(parseLoop('check the deploy')).toEqual({ minutes: null, prompt: 'check the deploy' });
+  });
+});
+
+describe('a task that events start', () => {
+  const watching = (watch: Partial<NonNullable<Schedule['watch']>>, on: ('ci_failed' | 'webhook')[] = ['ci_failed']) =>
+    task({ id: 'x', session_id: 's', prompt: 'p', next_run: 0, kind: { type: 'event', on, branch: 'dev', max_per_hour: 4 }, watch: { ready: true, block: null, error: null, waiting: 0, held: [], ...watch } });
+
+  it('says what it waits for and why it cannot', async () => {
+    await setLocale('en');
+    expect(describeKind(watching({}, ['webhook', 'ci_failed']).kind)).toBe('On: Checks failed, Local webhook · dev');
+    expect(watchText(watching({}))).toBe('Watching');
+    expect(watchText(watching({ ready: false }))).toBe('Taking a first look');
+    expect(watchText(watching({ waiting: 2 }))).toBe('2 events wait');
+    expect(watchText(watching({ waiting: 2, block: 'offline' }))).toBe('Cannot watch now');
   });
 });

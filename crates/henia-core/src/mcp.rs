@@ -26,12 +26,16 @@ use crate::acp::{Connection, Incoming};
 use crate::agents::{Launch, SearchPath};
 use crate::data::Secrets;
 use crate::lock;
+use crate::mcp_protocol as protocol;
 use crate::oauth::{self, Tokens};
 use crate::store::Store;
 
 const KEY: &str = "mcp_servers";
-const PROTOCOL_VERSION: &str = "2025-06-18";
+/// The version asked for in the handshake of the older protocol.
+const LEGACY_VERSION: &str = "2025-06-18";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a server may think about a question only the newer protocol has.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A server as stored. Secret values are in the secret store under `secret_key`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,7 +62,15 @@ pub fn token_key(server_id: &str) -> String {
 /// An error from a server, telling an OAuth refusal apart.
 #[derive(Debug)]
 pub enum McpError {
-    Unauthorized { resource_metadata: Option<String> },
+    Unauthorized {
+        resource_metadata: Option<String>,
+    },
+    /// The server answered with a JSON-RPC error.
+    Rpc {
+        code: i64,
+        message: String,
+        data: Value,
+    },
     Failed(String),
 }
 
@@ -66,8 +78,16 @@ impl std::fmt::Display for McpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unauthorized { .. } => write!(f, "The server needs you to sign in."),
-            Self::Failed(message) => write!(f, "{message}"),
+            Self::Rpc { message, .. } | Self::Failed(message) => write!(f, "{message}"),
         }
+    }
+}
+
+fn rpc_error(error: &Value) -> McpError {
+    McpError::Rpc {
+        code: error["code"].as_i64().unwrap_or(-32603),
+        message: error["message"].as_str().unwrap_or("error").to_string(),
+        data: error["data"].clone(),
     }
 }
 
@@ -94,6 +114,49 @@ pub struct Client {
     link: Link,
     next_id: AtomicU64,
     cancel: CancellationToken,
+    /// The server speaks the protocol without a handshake.
+    modern: bool,
+}
+
+/// What a server's answer to `server/discover` says about it.
+enum Era {
+    Modern,
+    Legacy,
+}
+
+/// Only a known answer makes a server a modern one: older servers answer a method they do
+/// not know in any way, or not at all.
+fn era(answer: Result<Value, McpError>) -> Result<Era, McpError> {
+    let versions = match &answer {
+        Ok(result) => &result["supportedVersions"],
+        Err(McpError::Rpc { code, data, .. }) if *code == protocol::UNSUPPORTED_VERSION => {
+            &data["supported"]
+        }
+        Err(McpError::Rpc { code, .. })
+            if [protocol::HEADER_MISMATCH, protocol::MISSING_CAPABILITY].contains(code) =>
+        {
+            return Err(answer.unwrap_err());
+        }
+        Err(McpError::Unauthorized { .. }) => return Err(answer.unwrap_err()),
+        Err(_) => return Ok(Era::Legacy),
+    };
+    let Some(versions) = versions.as_array() else {
+        return Ok(Era::Legacy);
+    };
+    if versions.iter().any(|v| v == protocol::MODERN) {
+        return Ok(Era::Modern);
+    }
+    if versions
+        .iter()
+        .any(|v| protocol::LEGACY.iter().any(|known| v == known))
+    {
+        return Ok(Era::Legacy);
+    }
+    let list: Vec<&str> = versions.iter().filter_map(Value::as_str).collect();
+    Err(McpError::Failed(format!(
+        "The server speaks only versions of the protocol Henia does not know: {}.",
+        list.join(", ")
+    )))
 }
 
 impl Drop for Client {
@@ -120,6 +183,25 @@ impl Client {
         pool: &Arc<crate::pool::Pool>,
         cancel: &CancellationToken,
     ) -> Result<Self, McpError> {
+        match Self::open(config, secrets, token.clone(), pool, cancel, true).await {
+            // Some older servers end at a first message that is not the handshake.
+            Ok(None) => Self::open(config, secrets, token, pool, cancel, false)
+                .await?
+                .ok_or_else(|| McpError::Failed("The server ended while starting.".into())),
+            Ok(Some(client)) => Ok(client),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `None`: the server's process ended when it was asked what it speaks (`probe`).
+    async fn open(
+        config: &McpConfig,
+        secrets: &[(String, String)],
+        token: Option<String>,
+        pool: &Arc<crate::pool::Pool>,
+        cancel: &CancellationToken,
+        probe: bool,
+    ) -> Result<Option<Self>, McpError> {
         let cancel = cancel.child_token();
         let startup = cancel.clone().drop_guard();
         let link = match &config.transport {
@@ -175,54 +257,169 @@ impl Client {
             })),
             McpTransport::Sse { url } => Link::Http(open_sse(url, secrets, token, &cancel).await?),
         };
-        let client = Self {
+        let mut client = Self {
             link,
             next_id: AtomicU64::new(1),
             cancel: cancel.clone(),
+            modern: false,
         };
-        let init = json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": { "name": "henia", "version": env!("CARGO_PKG_VERSION") }
-        });
-        if let Err(error) = client.request("initialize", init).await {
-            client.shutdown().await;
-            return Err(error);
+        let probe = probe && !matches!(config.transport, McpTransport::Sse { .. });
+        match client.greet(probe).await {
+            Ok(Era::Modern) => client.modern = true,
+            Ok(Era::Legacy) => client.notify("notifications/initialized").await,
+            Err(error) => {
+                let ended = matches!(&client.link, Link::Stdio(conn) if conn.closed.is_cancelled());
+                client.shutdown().await;
+                return if probe && ended { Ok(None) } else { Err(error) };
+            }
         }
-        client.notify("notifications/initialized").await;
         if let Link::Stdio(conn) = &client.link {
             conn.resources_settled();
         }
         startup.disarm();
-        Ok(client)
+        Ok(Some(client))
     }
 
-    pub async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
+    /// Finds out what the server speaks. For the older protocol the handshake is done then.
+    async fn greet(&self, probe: bool) -> Result<Era, McpError> {
+        let handshake = async {
+            let init = json!({
+                "protocolVersion": LEGACY_VERSION,
+                "capabilities": {},
+                "clientInfo": { "name": "henia", "version": env!("CARGO_PKG_VERSION") }
+            });
+            self.request("initialize", init).await.map(|_| Era::Legacy)
+        };
+        if !probe {
+            return handshake.await;
+        }
+        let discover = async {
+            let params = protocol::with_meta(json!({}));
+            let answer = self.send_once("server/discover", params, &[], true).await;
+            era(answer)
+        };
+        tokio::pin!(discover, handshake);
+        let asked = tokio::select! {
+            asked = &mut discover => Some(asked),
+            _ = tokio::time::sleep(PROBE_TIMEOUT) => None,
+            _ = self.cancel.cancelled() => return Err(McpError::Failed("MCP connection cancelled.".into())),
+        };
+        if let Some(asked) = asked {
+            return match asked? {
+                Era::Modern => Ok(Era::Modern),
+                Era::Legacy => handshake.await,
+            };
+        }
+        // Silent, or only slow to start: the handshake goes out too, and the first answer
+        // that says something counts.
         tokio::select! {
-            _ = self.cancel.cancelled() => Err(McpError::Failed("MCP connection cancelled.".into())),
-            result = self.request_inner(method, params) => result,
+            asked = &mut discover => match asked? {
+                Era::Modern => Ok(Era::Modern),
+                Era::Legacy => handshake.await,
+            },
+            done = &mut handshake => done,
         }
     }
 
-    async fn request_inner(&self, method: &str, params: Value) -> Result<Value, McpError> {
+    pub async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
+        self.request_with(method, params, &[]).await
+    }
+
+    /// `headers` go with it over HTTP.
+    async fn request_with(
+        &self,
+        method: &str,
+        params: Value,
+        headers: &[(String, String)],
+    ) -> Result<Value, McpError> {
+        tokio::select! {
+            _ = self.cancel.cancelled() => Err(McpError::Failed("MCP connection cancelled.".into())),
+            result = self.request_inner(method, params, headers) => result,
+        }
+    }
+
+    async fn request_inner(
+        &self,
+        method: &str,
+        params: Value,
+        headers: &[(String, String)],
+    ) -> Result<Value, McpError> {
+        if !self.modern {
+            return self.send_once(method, params, headers, false).await;
+        }
+        let params = protocol::with_meta(params);
+        let mut retry = params.clone();
+        for _ in 0..5 {
+            let result = self.send_once(method, retry, headers, true).await?;
+            match result["resultType"].as_str() {
+                None | Some("complete") => return Ok(result),
+                Some("input_required") => {}
+                Some(other) => {
+                    return Err(McpError::Failed(format!(
+                        "The server gave a result of an unknown kind: {other}."
+                    )))
+                }
+            }
+            // Henia offers no input. Without a question the server only wants to be asked
+            // again, with the state it gave.
+            let asks = result["inputRequests"].as_object();
+            if asks.is_some_and(|asks| !asks.is_empty()) {
+                break;
+            }
+            retry = params.clone();
+            if let Some(state) = result.get("requestState") {
+                retry["requestState"] = state.clone();
+            }
+        }
+        Err(McpError::Failed(
+            "The server asks for input Henia does not offer.".into(),
+        ))
+    }
+
+    async fn send_once(
+        &self,
+        method: &str,
+        params: Value,
+        headers: &[(String, String)],
+        modern: bool,
+    ) -> Result<Value, McpError> {
         match &self.link {
             Link::Stdio(conn) => {
-                let answer = tokio::time::timeout(REQUEST_TIMEOUT, conn.request(method, params))
+                let answer = async {
+                    match method {
+                        "initialize" | "server/discover" => conn.request(method, params).await,
+                        _ => conn.request_or_cancel(method, params).await,
+                    }
+                };
+                let answer = tokio::time::timeout(REQUEST_TIMEOUT, answer)
                     .await
                     .map_err(|_| {
                         McpError::Failed(format!("The server did not answer {method} in time."))
                     })?;
-                answer.map_err(|e| McpError::Failed(e.message))
+                answer.map_err(|e| match e.code {
+                    crate::acp::GONE => McpError::Failed(e.message),
+                    code => McpError::Rpc {
+                        code,
+                        message: e.message,
+                        data: e.data,
+                    },
+                })
             }
             Link::Http(http) => {
                 let id = self.next_id.fetch_add(1, Ordering::Relaxed);
                 let message =
                     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-                let reply = http.send(&message, Some(id)).await?;
+                let mut repeated = if modern {
+                    protocol::headers(&message)
+                } else {
+                    Vec::new()
+                };
+                repeated.extend_from_slice(headers);
+                let reply = http
+                    .send(&message, Some(id), modern.then_some(&repeated[..]))
+                    .await?;
                 match reply.get("error").filter(|e| !e.is_null()) {
-                    Some(error) => Err(McpError::Failed(
-                        error["message"].as_str().unwrap_or("error").to_string(),
-                    )),
+                    Some(error) => Err(rpc_error(error)),
                     None => Ok(reply.get("result").cloned().unwrap_or(Value::Null)),
                 }
             }
@@ -236,7 +433,7 @@ impl Client {
                 let message = json!({ "jsonrpc": "2.0", "method": method });
                 tokio::select! {
                     _ = self.cancel.cancelled() => {},
-                    _ = http.send(&message, None) => {},
+                    _ = http.send(&message, None, None) => {},
                 }
             }
         }
@@ -284,6 +481,7 @@ async fn answer_server_requests(
                 _ => Err(crate::acp::RpcError {
                     code: -32601,
                     message: format!("Henia does not support {method}."),
+                    data: Value::Null,
                 }),
             };
             conn.respond(id, result);
@@ -292,28 +490,41 @@ async fn answer_server_requests(
 }
 
 impl Http {
-    fn request(&self, url: &str) -> reqwest::RequestBuilder {
+    /// `modern`: the headers of the protocol without a handshake, which has no sessions.
+    fn request(&self, url: &str, modern: Option<&[(String, String)]>) -> reqwest::RequestBuilder {
         let mut request = self
             .client
             .post(url)
             .header("content-type", "application/json")
             .header("accept", "application/json, text/event-stream")
-            .header("mcp-protocol-version", PROTOCOL_VERSION)
             .timeout(REQUEST_TIMEOUT);
+        match modern {
+            Some(headers) => {
+                for (name, value) in headers {
+                    request = request.header(name.as_str(), value.as_str());
+                }
+            }
+            None => request = request.header("mcp-protocol-version", LEGACY_VERSION),
+        }
         for (name, value) in &self.headers {
             request = request.header(name.as_str(), value.as_str());
         }
         if let Some(token) = lock(&self.token).clone() {
             request = request.bearer_auth(token);
         }
-        if let Some(session) = lock(&self.session).clone() {
+        if let Some(session) = lock(&self.session).clone().filter(|_| modern.is_none()) {
             request = request.header("mcp-session-id", session);
         }
         request
     }
 
     /// Posts one message. For a request, returns the answer with the same id.
-    async fn send(&self, message: &Value, id: Option<u64>) -> Result<Value, McpError> {
+    async fn send(
+        &self,
+        message: &Value,
+        id: Option<u64>,
+        modern: Option<&[(String, String)]>,
+    ) -> Result<Value, McpError> {
         let (url, pending) = match &self.sse {
             Some((url, pending)) => (url.clone(), Some(pending.clone())),
             None => (self.url.clone(), None),
@@ -326,7 +537,8 @@ impl Http {
             }
             _ => None,
         };
-        let response = self.request(&url).json(message).send().await.map_err(|e| {
+        let request = self.request(&url, modern).json(message);
+        let response = request.send().await.map_err(|e| {
             McpError::Failed(format!("Cannot reach the server: {}", e.without_url()))
         })?;
         if response.status().as_u16() == 401 {
@@ -335,6 +547,11 @@ impl Http {
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let body = response.text().await.unwrap_or_default();
+            // The newer protocol answers refusals with an error status and a JSON-RPC error.
+            let refusal: Value = serde_json::from_str(&body).unwrap_or_default();
+            if modern.is_some() && refusal["error"]["code"].is_i64() {
+                return Err(rpc_error(&refusal["error"]));
+            }
             return Err(McpError::Failed(format!(
                 "The server answered HTTP {status}: {}",
                 body.chars().take(300).collect::<String>()
@@ -344,6 +561,7 @@ impl Http {
             .headers()
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
+            .filter(|_| modern.is_none())
         {
             *lock(&self.session) = Some(session.to_string());
         }
@@ -739,6 +957,7 @@ impl Mcp {
                         })
                         .collect()
                 };
+                let remote = client.modern && matches!(client.link, Link::Http(_));
                 let tools = client
                     .list("tools/list", "tools")
                     .await
@@ -748,6 +967,14 @@ impl Mcp {
                         let mut schema = tool["inputSchema"].clone();
                         if !schema.is_object() {
                             schema = json!({ "type": "object" });
+                        }
+                        // A tool whose parameters cannot go into the headers they are marked
+                        // for is left out; the others stay usable.
+                        if remote {
+                            if let Err(error) = protocol::param_headers(&schema) {
+                                eprintln!("henia-core: the MCP tool {name} is left out: {error}");
+                                return None;
+                            }
                         }
                         let unique = unique_name(&config.id, &config.name, &name, &taken);
                         taken.push(unique.clone());
@@ -798,8 +1025,9 @@ impl Mcp {
                     state.resource_metadata = resource_metadata;
                 }
             }
-            Err(McpError::Failed(error)) => {
-                self.set_state(&config.id, McpStatus::Failed, Some(error), None)
+            Err(error) => {
+                let error = Some(error.to_string());
+                self.set_state(&config.id, McpStatus::Failed, error, None)
             }
         }
     }
@@ -911,12 +1139,15 @@ impl Mcp {
         arguments: Value,
     ) -> Result<(String, Value), String> {
         let live = self.live(server_id)?;
+        let schema = live.tools.iter().find(|(t, _)| t.name == tool);
+        let marked = schema
+            .and_then(|(_, schema)| protocol::param_headers(schema).ok())
+            .unwrap_or_default();
+        let headers = protocol::argument_headers(&marked, &arguments);
+        let params = json!({ "name": tool, "arguments": arguments });
         let result = live
             .client
-            .request(
-                "tools/call",
-                json!({ "name": tool, "arguments": arguments }),
-            )
+            .request_with("tools/call", params, &headers)
             .await
             .map_err(|e| e.to_string())?;
         let text = content_text(&result["content"]);

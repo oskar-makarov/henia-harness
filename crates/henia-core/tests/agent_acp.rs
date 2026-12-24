@@ -214,9 +214,50 @@ async fn request_answer(app: &App, command: Command) -> ResponseData {
     request(app, command).await
 }
 
-#[tokio::test]
-async fn an_immediate_single_chunk_is_delivered_before_the_turn_finishes() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+/// The same scenario with an agent of version 1 of the protocol and one of version 2.
+macro_rules! both_versions {
+    ($($name:ident),* $(,)?) => {
+        mod version_1 {
+            $(#[tokio::test]
+            async fn $name() {
+                super::$name("--v1").await;
+            })*
+        }
+        mod version_2 {
+            $(#[tokio::test]
+            async fn $name() {
+                super::$name("--v2").await;
+            })*
+        }
+    };
+}
+
+both_versions!(
+    an_immediate_single_chunk_is_delivered_before_the_turn_finishes,
+    text_turn_maps_to_henia_events,
+    models_and_options_can_be_switched,
+    an_external_conversation_forks_once_and_imports_history_without_resending_it,
+    failed_external_forks_and_loads_never_fall_back_to_empty_sessions,
+    allowed_edit_goes_through_henia_once,
+    denied_edit_is_reported_as_failed,
+    plan_mode_rejects_without_asking,
+    stop_cancels_the_agent_turn_and_the_queue,
+    queued_input_becomes_the_next_prompt,
+    crashed_agent_ends_the_turn_and_restarts,
+    limit_retry_retains_recovery_until_the_prompt_succeeds,
+    successful_native_load_does_not_replay_henia_history,
+    files_an_agent_reads_or_creates_go_to_the_file_widget,
+);
+
+fn load_method(version: &str) -> &'static str {
+    match version {
+        "--v2" => "session/resume",
+        _ => "session/load",
+    }
+}
+
+async fn an_immediate_single_chunk_is_delivered_before_the_turn_finishes(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     assert_eq!(h.send("show briefing").await, None);
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
     let text = h
@@ -294,9 +335,8 @@ async fn post_turn_text_stays_before_the_next_user_across_core_reopen() {
     assert_eq!(ids(&restored), ids(&finished));
 }
 
-#[tokio::test]
-async fn text_turn_maps_to_henia_events() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn text_turn_maps_to_henia_events(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     let info = h.snapshot().await.info;
     assert_eq!(info.engine.kind, EngineKind::Agent);
     assert_eq!(info.engine.prompt, PromptControl::ManagedByAgent);
@@ -342,9 +382,8 @@ async fn text_turn_maps_to_henia_events() {
     assert!(prompt.unwrap_err().contains("Henia does not see it"));
 }
 
-#[tokio::test]
-async fn models_and_options_can_be_switched() {
-    let h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn models_and_options_can_be_switched(version: &str) {
+    let h = Harness::new(PermissionMode::Ask, &[version]).await;
     let list = Command::ListSessionModels {
         session_id: h.session.clone(),
     };
@@ -402,13 +441,14 @@ fn rpc_log(path: &std::path::Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[tokio::test]
-async fn an_external_conversation_forks_once_and_imports_history_without_resending_it() {
+async fn an_external_conversation_forks_once_and_imports_history_without_resending_it(
+    version: &str,
+) {
     let record = tempfile::NamedTempFile::new().unwrap();
     let path = record.path().display().to_string();
     let mut h = Harness::new(
         PermissionMode::Ask,
-        &["--external-history", "--record-rpc", &path],
+        &[version, "--external-history", "--record-rpc", &path],
     )
     .await;
     fs::write(record.path(), "").unwrap();
@@ -458,7 +498,7 @@ async fn an_external_conversation_forks_once_and_imports_history_without_resendi
     );
     let loaded = calls
         .iter()
-        .find(|c| c["method"] == "session/load")
+        .find(|c| c["method"] == load_method(version))
         .unwrap();
     assert_ne!(
         loaded["params"]["sessionId"],
@@ -505,14 +545,19 @@ async fn an_external_conversation_forks_once_and_imports_history_without_resendi
     );
 }
 
-#[tokio::test]
-async fn failed_external_forks_and_loads_never_fall_back_to_empty_sessions() {
+async fn failed_external_forks_and_loads_never_fall_back_to_empty_sessions(version: &str) {
     for failure in ["--fork-error", "--external-load-error"] {
         let record = tempfile::NamedTempFile::new().unwrap();
         let path = record.path().display().to_string();
         let h = Harness::new(
             PermissionMode::Ask,
-            &["--external-history", failure, "--record-rpc", &path],
+            &[
+                version,
+                "--external-history",
+                failure,
+                "--record-rpc",
+                &path,
+            ],
         )
         .await;
         fs::write(record.path(), "").unwrap();
@@ -862,13 +907,17 @@ async fn agent_without_models_picks_its_own() {
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
 }
 
-#[tokio::test]
-async fn allowed_edit_goes_through_henia_once() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn allowed_edit_goes_through_henia_once(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("edit notes.txt").await;
     let asked = h.permission().await;
     assert_eq!(asked.kind, PermissionKind::Edit);
-    assert_eq!(asked.title.as_deref(), Some("Edit the notes"));
+    let title = if version == "--v2" {
+        "May I?"
+    } else {
+        "Edit the notes"
+    };
+    assert_eq!(asked.title.as_deref(), Some(title));
     assert!(asked.can_always);
     assert!(asked.path.as_deref().unwrap().ends_with("notes.txt"));
     assert_eq!(h.snapshot().await.info.state, SessionState::WaitingForUser);
@@ -897,9 +946,8 @@ async fn allowed_edit_goes_through_henia_once() {
     );
 }
 
-#[tokio::test]
-async fn denied_edit_is_reported_as_failed() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn denied_edit_is_reported_as_failed(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("edit notes.txt").await;
     let asked = h.permission().await;
     h.resolve(&asked, PermissionDecision::Deny).await;
@@ -1058,9 +1106,8 @@ async fn accept_edits_approves_declared_edits_only() {
     );
 }
 
-#[tokio::test]
-async fn plan_mode_rejects_without_asking() {
-    let mut h = Harness::new(PermissionMode::Plan, &[]).await;
+async fn plan_mode_rejects_without_asking(version: &str) {
+    let mut h = Harness::new(PermissionMode::Plan, &[version]).await;
     h.send("edit notes.txt").await;
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
     assert_eq!(
@@ -1170,9 +1217,8 @@ async fn terminal_runs_after_permission() {
         .contains("exit 0 output hi from terminal"));
 }
 
-#[tokio::test]
-async fn stop_cancels_the_agent_turn_and_the_queue() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn stop_cancels_the_agent_turn_and_the_queue(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("slow").await;
     h.until(|e| matches!(e, Event::TextDelta { .. })).await;
     let queued = h
@@ -1199,9 +1245,8 @@ async fn stop_cancels_the_agent_turn_and_the_queue() {
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
 }
 
-#[tokio::test]
-async fn queued_input_becomes_the_next_prompt() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn queued_input_becomes_the_next_prompt(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("edit notes.txt").await;
     let asked = h.permission().await;
     let queued = h.send("hello").await.expect("queued");
@@ -1220,9 +1265,8 @@ async fn queued_input_becomes_the_next_prompt() {
     assert_eq!(snapshot.messages.last().unwrap().text, "Hello there.");
 }
 
-#[tokio::test]
-async fn crashed_agent_ends_the_turn_and_restarts() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn crashed_agent_ends_the_turn_and_restarts(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("crash").await;
     assert_eq!(h.turn_end().await, TurnEnd::Error);
     let crashed =
@@ -1433,13 +1477,12 @@ async fn fresh_native_sessions_receive_saved_henia_context_once_after_restart() 
     }
 }
 
-#[tokio::test]
-async fn successful_native_load_does_not_replay_henia_history() {
+async fn successful_native_load_does_not_replay_henia_history(version: &str) {
     let record = tempfile::NamedTempFile::new().unwrap();
     let path = record.path().display().to_string();
     let mut h = Harness::new(
         PermissionMode::Ask,
-        &["--external-history", "--record-rpc", &path],
+        &[version, "--external-history", "--record-rpc", &path],
     )
     .await;
     h.send("old unique hello request").await;
@@ -1455,7 +1498,7 @@ async fn successful_native_load_does_not_replay_henia_history() {
     h.send("new unique hello request").await;
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
     let calls = rpc_log(record.path());
-    assert!(calls.iter().any(|c| c["method"] == "session/load"));
+    assert!(calls.iter().any(|c| c["method"] == load_method(version)));
     let prompt = calls
         .iter()
         .rev()
@@ -1514,11 +1557,10 @@ async fn recovery_pending_before_first_prompt_survives_restart_and_native_load()
     assert!(!prompts[prompts.len() - 1].contains("<recovered Henia context>"));
 }
 
-#[tokio::test]
-async fn limit_retry_retains_recovery_until_the_prompt_succeeds() {
+async fn limit_retry_retains_recovery_until_the_prompt_succeeds(version: &str) {
     let record = tempfile::NamedTempFile::new().unwrap();
     let path = record.path().display().to_string();
-    let mut h = Harness::new(PermissionMode::Ask, &["--record-rpc", &path]).await;
+    let mut h = Harness::new(PermissionMode::Ask, &[version, "--record-rpc", &path]).await;
     h.send("prior unique hello goal").await;
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
     h.send("crash").await;
@@ -1921,9 +1963,8 @@ async fn unknown_agent_is_refused_up_front() {
         .contains("Unknown agent"));
 }
 
-#[tokio::test]
-async fn files_an_agent_reads_or_creates_go_to_the_file_widget() {
-    let mut h = Harness::new(PermissionMode::Ask, &[]).await;
+async fn files_an_agent_reads_or_creates_go_to_the_file_widget(version: &str) {
+    let mut h = Harness::new(PermissionMode::Ask, &[version]).await;
     h.send("report files").await;
     assert_eq!(h.turn_end().await, TurnEnd::Finished);
     let results = h.results();
@@ -2165,4 +2206,71 @@ async fn a_terminal_folder_relative_to_the_project_runs_there() {
         fs::canonicalize(h.project.path().join("sub")).unwrap(),
         "{said}"
     );
+}
+
+#[tokio::test]
+async fn a_second_version_agent_shows_the_terminal_it_ran_itself() {
+    let mut h = Harness::new(PermissionMode::Ask, &["--v2"]).await;
+    // The answer to every second prompt comes after its work: both orders end the turn.
+    for _ in 0..2 {
+        h.send("run it").await;
+        assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    }
+    assert_eq!(
+        h.count(|e| matches!(e, Event::PermissionRequested { .. })),
+        0
+    );
+    let (result, is_error) = h.results().remove(0);
+    assert!(!is_error);
+    let ToolResult::Command {
+        output, exit_code, ..
+    } = result
+    else {
+        panic!("expected command output, got {result:?}")
+    };
+    assert_eq!((output.trim(), exit_code), ("hi from terminal", Some(0)));
+}
+
+#[tokio::test]
+async fn a_question_the_agent_takes_back_goes_away() {
+    let mut h = Harness::new(PermissionMode::Ask, &["--v2"]).await;
+    h.send("withdraw").await;
+    let asked = h.permission().await;
+    assert_eq!(asked.command.as_deref(), Some("make it"));
+    assert_eq!(asked.title.as_deref(), Some("Run it?"));
+    fs::write(h.project.path().join("asked"), "").unwrap();
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    let snapshot = h.snapshot().await;
+    assert!(snapshot.pending_permission.is_none());
+    assert_eq!(
+        snapshot.messages.last().unwrap().text,
+        "outcome \"cancelled\""
+    );
+}
+
+#[tokio::test]
+async fn work_of_a_child_session_neither_shows_nor_ends_the_turn() {
+    let mut h = Harness::new(PermissionMode::Ask, &["--v2"]).await;
+    h.send("delegate").await;
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    assert_eq!(
+        h.snapshot().await.messages.last().unwrap().text,
+        "parent text"
+    );
+}
+
+/// An agent that speaks both is asked for version 1, unless the user wants the newer one.
+#[tokio::test]
+async fn an_agent_of_both_versions_is_used_with_the_first() {
+    let record = tempfile::NamedTempFile::new().unwrap();
+    let path = record.path().display().to_string();
+    let mut h = Harness::new(PermissionMode::Ask, &["--both", "--record-rpc", &path]).await;
+    h.send("hello").await;
+    assert_eq!(h.turn_end().await, TurnEnd::Finished);
+    let asked: Vec<_> = rpc_log(record.path())
+        .iter()
+        .filter(|c| c["method"] == "initialize")
+        .map(|c| c["params"]["protocolVersion"].clone())
+        .collect();
+    assert_eq!(asked, [1]);
 }

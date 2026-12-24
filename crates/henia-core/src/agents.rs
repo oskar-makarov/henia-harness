@@ -19,9 +19,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::process::Command;
 
-/// The version of the Agent Client Protocol Henia speaks.
-pub(crate) const ACP_VERSION: u64 = 1;
-
 pub const REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
@@ -890,12 +887,13 @@ impl Agents {
         // A version that does not greet, or speaks another protocol, is left aside and the old one stays.
         let node = self.search.find("node").ok_or("Node.js was not found.")?;
         match greeting(&node, &script, &current.args, &next).await {
-            Some(ACP_VERSION) => {}
+            Some(version) if crate::acp_v2::supported(version) => {}
             Some(version) => {
                 let _ = fs::remove_dir_all(&next);
                 let _ = fs::write(&refused, refusal);
                 return Err(format!(
-                    "Version {latest} speaks ACP version {version}, Henia speaks {ACP_VERSION}; the old one stays."
+                    "Version {latest} speaks ACP version {version}, Henia speaks {:?}; the old one stays.",
+                    crate::acp_v2::VERSIONS
                 ));
             }
             None => {
@@ -1045,7 +1043,8 @@ async fn view(npm: &Path, what: &[&str]) -> Result<String, String> {
         .ok_or_else(|| "npm did not name a version.".into())
 }
 
-/// The protocol version an ACP program answers `initialize` with; `None` when it does not answer.
+/// The protocol version an ACP program answers `initialize` with; `None` when it does not
+/// answer. One that does not take Henia's first version names those it speaks.
 async fn greeting(node: &Path, script: &Path, args: &[String], cwd: &Path) -> Option<u64> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut command = Command::new(node);
@@ -1064,7 +1063,7 @@ async fn greeting(node: &Path, script: &Path, args: &[String], cwd: &Path) -> Op
         "{}\n",
         serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": { "protocolVersion": ACP_VERSION, "clientCapabilities": {} }
+            "params": { "protocolVersion": crate::acp_v2::VERSIONS[0], "clientCapabilities": {} }
         })
     );
     let answer = async {
@@ -1073,7 +1072,14 @@ async fn greeting(node: &Path, script: &Path, args: &[String], cwd: &Path) -> Op
         while let Some(line) = lines.next_line().await.ok()? {
             let message: Value = serde_json::from_str(&line).unwrap_or_default();
             if message["id"] == 1 {
-                return message["result"]["protocolVersion"].as_u64();
+                let speaks = |v: &Value| v.as_u64();
+                let named = &message["error"]["data"]["supported"];
+                if message["error"]["code"] == crate::acp_v2::UNSUPPORTED_VERSION {
+                    let named: Vec<u64> = named.as_array()?.iter().filter_map(speaks).collect();
+                    let known = named.iter().find(|v| crate::acp_v2::supported(**v));
+                    return known.or(named.iter().max()).copied();
+                }
+                return speaks(&message["result"]["protocolVersion"]);
             }
         }
         None
@@ -1279,6 +1285,14 @@ mod tests {
             (r#""result":{"protocolVersion":2}"#, Some(2)),
             (r#""result":{}"#, None),
             (r#""error":{"code":-32602,"message":"unsupported"}"#, None),
+            (
+                r#""error":{"code":-32022,"message":"","data":{"requested":1,"supported":[2,3]}}"#,
+                Some(2),
+            ),
+            (
+                r#""error":{"code":-32022,"message":"","data":{"requested":1,"supported":[3]}}"#,
+                Some(3),
+            ),
         ] {
             fs::write(
                 &script,

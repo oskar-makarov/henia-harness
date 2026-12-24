@@ -234,6 +234,69 @@ async fn fetch(
     Ok((verified, cached))
 }
 
+/// A checked manifest and the archive it is about.
+type Package = (Verified, Vec<u8>);
+
+fn stand_in() -> &'static Mutex<Option<Package>> {
+    static PACKAGE: std::sync::OnceLock<Mutex<Option<Package>>> = std::sync::OnceLock::new();
+    PACKAGE.get_or_init(Default::default)
+}
+
+/// Tests put a package of their own in place of the published one. The manifest is checked
+/// as always, except for its signature.
+#[doc(hidden)]
+pub fn set_package_for_tests(manifest: &[u8], asset: Vec<u8>) -> Result<(), String> {
+    let parsed: Manifest = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
+    let verified = validate(parsed, manifest, env!("CARGO_PKG_VERSION"))?;
+    *crate::lock(stand_in()) = Some((verified, asset));
+    Ok(())
+}
+
+/// The signed package of this version, for a server it is sent to from here.
+pub(crate) async fn package(shared: &crate::app::Shared) -> Result<Package, String> {
+    if let Some(package) = crate::lock(stand_in()).clone() {
+        return Ok(package);
+    }
+    let told = |code: Code| {
+        match code {
+            Code::ReleaseUnavailable => "There is no package for servers of this version yet.",
+            Code::Signature => "The package for servers is not signed as it should be.",
+            _ => "The package for servers could not be downloaded.",
+        }
+        .to_string()
+    };
+    let diagnostics = shared.diagnostics.capture();
+    let context = crate::new_id();
+    let verified = match cached(shared) {
+        Some(verified) => verified,
+        None => {
+            let (verified, release) = fetch(&diagnostics, &context).await.map_err(told)?;
+            shared
+                .store
+                .set_json_setting("office_update_release", &release)?;
+            verified
+        }
+    };
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = client
+        .get(verified.asset_url())
+        .send()
+        .await
+        .ok()
+        .filter(|r| r.status().is_success())
+        .ok_or_else(|| told(Code::Network))?;
+    let mut body = diagnostics.step("office_update", "manifest_body", Some(&context));
+    let bytes = limited(response, MAX_ASSET as usize, &mut body)
+        .await
+        .map_err(told)?;
+    Ok((verified, bytes))
+}
+
 pub(crate) fn start(shared: &Arc<crate::app::Shared>, id: &str) -> Result<View, String> {
     let admission_shared = shared.clone();
     let admission_id = id.to_owned();

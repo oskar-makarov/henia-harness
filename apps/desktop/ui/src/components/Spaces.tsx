@@ -11,6 +11,7 @@ import { workspaceUrl } from '../lib/spaceUrl';
 import { asks, attention } from '../lib/attention';
 import { useAttention } from '../state/attention';
 import { reconnectSpace } from './SpaceRuntime';
+import { SSH, SshDialog, SshNew } from './SshServer';
 
 function UrlField({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
   const scheme = value.startsWith('http://') ? 'http://' : 'https://';
@@ -77,7 +78,7 @@ function SpaceRules({ space }: { space: Space }) {
     <label>{t('space.demoBranch')}<input className="input" value={policy.demo_branch} onChange={(e) => setPolicy({ ...policy, demo_branch: e.target.value })} /></label>
     <label>{t('space.policyNotes')}<textarea className="input" value={policy.notes} onChange={(e) => setPolicy({ ...policy, notes: e.target.value })} /></label>
     {error && <p role="alert">{error}</p>}
-    <button className="btn btn-secondary" disabled={busy || !policy.production_branch.trim() || !policy.demo_branch.trim()} onClick={() => {
+    <button className="btn btn-secondary" disabled={busy || (space.adapter !== SSH && (!policy.production_branch.trim() || !policy.demo_branch.trim()))} onClick={() => {
       setBusy(true); setError('');
       void transport.request({ type: 'SaveSpace', space: { ...space, policy } }).then(({ space: saved }) => useSpaces.getState().replace({ ...saved, connected: space.connected })).catch((e) => setError(String(e))).finally(() => setBusy(false));
     }}>{t('space.save')}</button>
@@ -163,13 +164,16 @@ export function SpaceDialogs() {
   const [name, setName] = useState(''); const [url, setUrl] = useState('');
   const [adapter, setAdapter] = useState('web_platform');
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [host, setHost] = useState<string | null>(null);
+  const ssh = adapter === SSH;
   const close = () => { useSpaces.setState({ creating: false, dialogId: null }); setError(''); };
   const run = async (work: () => Promise<unknown>) => { setBusy(true); setError(''); try { await work(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
-  if (creating) return <Modal title={t("space.add")} onClose={close} footer={<button className="btn btn-primary" disabled={busy || !name.trim() || !url.trim()} onClick={() => void run(async () => {
-    const { space: saved } = await transport.request({ type: 'SaveSpace', space: { id: '', name, url, adapter, projects: [], engines: [], connected: false, error: null, policy: { demo_branch: 'demo', production_branch: 'main', notes: adapter === 'web_platform' ? 'Preview servers must bind to 0.0.0.0. Publish previews through the platform port controls.' : '' } } });
-    useSpaces.getState().replace(saved); useSpaces.getState().select(saved.id); useSpaces.setState({ creating: false, dialogId: saved.id }); setName(''); setUrl('');
-  })}>{t("space.connect")}</button>}><div className="stack"><label>{t("space.adapter")}<select className="input" value={adapter} onChange={(e) => setAdapter(e.target.value)}><option value="web_platform">{t('space.platform')}</option><option value="browser_runtime">{t("space.generic")}</option></select></label><p className="xs t3">{t('space.platformNote')}</p><label>{t("space.name")}<input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label><UrlField label={t('space.url')} value={url} onChange={setUrl} />{error && <p role="alert">{error}</p>}</div></Modal>;
+  if (creating) return <Modal title={t("space.add")} onClose={close} footer={<button className="btn btn-primary" disabled={busy || (ssh ? !host : !name.trim() || !url.trim())} onClick={() => void run(async () => {
+    const { space: saved } = await transport.request({ type: 'SaveSpace', space: { id: '', name: name.trim() || host || '', url: ssh ? host! : url, adapter, projects: [], engines: [], connected: false, error: null, policy: { demo_branch: ssh ? null : 'demo', production_branch: ssh ? null : 'main', notes: adapter === 'web_platform' ? 'Preview servers must bind to 0.0.0.0. Publish previews through the platform port controls.' : '' } } });
+    useSpaces.getState().replace(saved); useSpaces.getState().select(saved.id); useSpaces.setState({ creating: false, dialogId: saved.id }); setName(''); setUrl(''); setHost(null);
+  })}>{t("space.connect")}</button>}><div className="stack"><label>{t("space.adapter")}<select className="input" value={adapter} onChange={(e) => setAdapter(e.target.value)}><option value="web_platform">{t('space.platform')}</option><option value="browser_runtime">{t("space.generic")}</option><option value={SSH}>{t('ssh.adapter')}</option></select></label>{!ssh && <p className="xs t3">{t('space.platformNote')}</p>}<label>{t("space.name")}<input className="input" value={name} placeholder={host ?? undefined} onChange={(e) => setName(e.target.value)} /></label>{ssh ? <SshNew onReady={setHost} /> : <UrlField label={t('space.url')} value={url} onChange={setUrl} />}{error && <p role="alert">{error}</p>}</div></Modal>;
   if (!space) return null;
+  if (space.adapter === SSH) return <SshDialog key={space.id} space={space} onClose={close} rules={<SpaceRules key={`rules:${space.id}`} space={space} />} />;
   return <Modal className="space-connection-modal" title={space.name} onClose={close} footer={<button className="btn btn-ghost" disabled={busy} onClick={() => void run(async () => { await transport.request({ type: 'CloseSpace', space_id: space.id }); useSpaces.getState().replace({ ...space, connected: false }); if (useSpaces.getState().activeId === space.id) useSpaces.getState().select(null); close(); })}>{t("space.disconnect")}</button>}>
     <div className="space-connection-grid"><div className="space-connection-preview"><p className="t3">{t("space.signInNote")}</p><ConnectionBrowser key={space.id} space={space} /></div><div className="stack space-connection-form">
     {error && <p role="alert">{error}</p>}

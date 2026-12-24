@@ -63,7 +63,9 @@ import type { ReviewScreen } from "./ReviewScreen";
 import type { RewindPreview } from "./RewindPreview";
 import type { Roles } from "./Roles";
 import type { RuleFile } from "./RuleFile";
+import type { SandboxView } from "./SandboxView";
 import type { Schedule } from "./Schedule";
+import type { ScheduleHook } from "./ScheduleHook";
 import type { SearchHit } from "./SearchHit";
 import type { SecretInfo } from "./SecretInfo";
 import type { SerialLine } from "./SerialLine";
@@ -78,6 +80,8 @@ import type { SpaceRuntimeUpdate } from "./SpaceRuntimeUpdate";
 import type { SpaceSession } from "./SpaceSession";
 import type { SpaceSessionEvent } from "./SpaceSessionEvent";
 import type { SpreadFile } from "./SpreadFile";
+import type { SshCheck } from "./SshCheck";
+import type { SshServer } from "./SshServer";
 import type { StylesView } from "./StylesView";
 import type { SubagentLane } from "./SubagentLane";
 import type { SupportDiagnosticsPreview } from "./SupportDiagnosticsPreview";
@@ -95,7 +99,7 @@ import type { WorkspaceDiff } from "./WorkspaceDiff";
 import type { WorkspaceSize } from "./WorkspaceSize";
 import type { WorkspaceStatus } from "./WorkspaceStatus";
 
-export type ResponseData = { "type": "PushKey", public_key: string, } | { "type": "Look", look: Look | null, } | { "type": "Spaces", spaces: Array<Space>, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
+export type ResponseData = { "type": "PushKey", public_key: string, } | { "type": "Look", look: Look | null, } | { "type": "Spaces", spaces: Array<Space>, } | { "type": "SshHosts", hosts: Array<string>, } | { "type": "SshCheck", check: SshCheck, } | { "type": "SshServer", server: SshServer, space: Space, } | { "type": "SpaceFiles", data: string, } | { "type": "Space", space: Space, } | { "type": "SpaceSessions", sessions: Array<SpaceSession>, } | { "type": "SpaceSessionEvents", events: Array<SpaceSessionEvent>, } | { "type": "SubagentQueue", lanes: Array<SubagentLane>, } | { "type": "EngineSettings", settings: EngineSettings, } | { "type": "EngineTargets", targets: Array<EngineTarget>, } | { "type": "Roles", roles: Roles, 
 /**
  * The project has roles of its own.
  */
@@ -111,7 +115,7 @@ notes: Array<string>, } | { "type": "ImportReport", results: Array<ImportResult>
 /**
  * Whether these are the project's own rules.
  */
-project_specific: boolean, } | { "type": "AgentTypes", types: Array<AgentType>, } | { "type": "Usage", report: UsageReport, } | { "type": "Limits", limits: Limits, } | { "type": "UsageSummary", summary: UsageSummary, } | { "type": "LimitSettings", settings: LimitSettings, } | { "type": "AutoSettings", settings: AutoSettings, } | { "type": "GenerationSettings", settings: GenerationSettings, } | { "type": "AppInfo", info: AppInfo, } | { "type": "PermissionRules", rules: Array<PermissionRule>, } | { "type": "ComputerUse", status: ComputerUseStatus, } | { "type": "Browser", browser: BrowserStatus, } | { "type": "BrowserSites", sites: Array<BrowserSite>, } | { "type": "Network", settings: NetworkSettings, 
+project_specific: boolean, } | { "type": "Sandbox", view: SandboxView, } | { "type": "AgentTypes", types: Array<AgentType>, } | { "type": "Usage", report: UsageReport, } | { "type": "Limits", limits: Limits, } | { "type": "UsageSummary", summary: UsageSummary, } | { "type": "LimitSettings", settings: LimitSettings, } | { "type": "AutoSettings", settings: AutoSettings, } | { "type": "GenerationSettings", settings: GenerationSettings, } | { "type": "AppInfo", info: AppInfo, } | { "type": "PermissionRules", rules: Array<PermissionRule>, } | { "type": "ComputerUse", status: ComputerUseStatus, } | { "type": "Browser", browser: BrowserStatus, } | { "type": "BrowserSites", sites: Array<BrowserSite>, } | { "type": "Network", settings: NetworkSettings, 
 /**
  * Where phones reach Henia while it listens, such as `http://192.168.1.20:47821`.
  */
@@ -120,7 +124,7 @@ address: string | null,
  * Whether the connection is encrypted. It is not: anyone on the same network can
  * read the traffic, so the UI warns when it is turned on.
  */
-encrypted: boolean, } | { "type": "Pairing", pairing: Pairing, } | { "type": "Devices", devices: Array<Device>, } | { "type": "Remote", status: RemoteStatus, } | { "type": "RemotePairing", pairing: RemotePairing, } | { "type": "RemoteDeviceForked", device_id: string, token: string, } | { "type": "Schedule", schedule: Schedule, } | { "type": "Schedules", schedules: Array<Schedule>, } | { "type": "McpServers", servers: Array<McpServer>, } | { "type": "McpServer", server: McpServer, } | { "type": "McpTools", tools: Array<McpTool>, } | { "type": "McpResources", resources: Array<McpResource>, } | { "type": "McpText", text: string, } | { "type": "McpPrompts", prompts: Array<McpPrompt>, } | { "type": "McpIcon", icon: string | null, } | { "type": "McpLoginStarted", url: string, } | { "type": "SystemPrompt", prompt: SystemPromptView, } | { "type": "LastRequest", request: RawRequest | null, } | { "type": "Telemetry", telemetry: TelemetryStatus, } | { "type": "TelemetrySchema", schema: string, } | { "type": "TelemetrySent", sent: TelemetrySent, } | { "type": "TelemetryPast", body: string, } | { "type": "Support", outcome: SupportOutcome, } | { "type": "SupportDiagnostics", preview: SupportDiagnosticsPreview, } | { "type": "SpaceRuntimeUpdate", update: SpaceRuntimeUpdate, } | { "type": "Memory", memory: MemoryStatus, } | { "type": "CompactionSettings", settings: CompactionSettings, } | { "type": "WebSettings", web: WebStatus, } | { "type": "ToolCallModes", modes: Array<ToolCallModeRule>, } | { "type": "Workspaces", workspaces: Array<WorkspaceStatus>, } | { "type": "WorkspaceDiff", diff: WorkspaceDiff, } | { "type": "Applied", outcome: ApplyOutcome, } | { "type": "Cleaned", deleted: Array<string>, kept: Array<string>, } | { "type": "WorkspaceSizes", sizes: Array<WorkspaceSize>, } | { "type": "BuildCleaned", freed_bytes: number, busy: Array<string>, } | { "type": "AttemptGroup", group: AttemptGroup, } | { "type": "AttemptGroups", groups: Array<AttemptGroup>, } | { "type": "Processes", processes: Array<ProcessInfo>, system_load?: SystemLoad, } | { "type": "OrphanProcesses", processes: Array<OrphanProcess>, } | { "type": "SearchResults", hits: Array<SearchHit>, 
+encrypted: boolean, } | { "type": "Pairing", pairing: Pairing, } | { "type": "Devices", devices: Array<Device>, } | { "type": "Remote", status: RemoteStatus, } | { "type": "RemotePairing", pairing: RemotePairing, } | { "type": "RemoteDeviceForked", device_id: string, token: string, } | { "type": "Schedule", schedule: Schedule, } | { "type": "ScheduleHook", hook: ScheduleHook, } | { "type": "Schedules", schedules: Array<Schedule>, } | { "type": "McpServers", servers: Array<McpServer>, } | { "type": "McpServer", server: McpServer, } | { "type": "McpTools", tools: Array<McpTool>, } | { "type": "McpResources", resources: Array<McpResource>, } | { "type": "McpText", text: string, } | { "type": "McpPrompts", prompts: Array<McpPrompt>, } | { "type": "McpIcon", icon: string | null, } | { "type": "McpLoginStarted", url: string, } | { "type": "SystemPrompt", prompt: SystemPromptView, } | { "type": "LastRequest", request: RawRequest | null, } | { "type": "Telemetry", telemetry: TelemetryStatus, } | { "type": "TelemetrySchema", schema: string, } | { "type": "TelemetrySent", sent: TelemetrySent, } | { "type": "TelemetryPast", body: string, } | { "type": "Support", outcome: SupportOutcome, } | { "type": "SupportDiagnostics", preview: SupportDiagnosticsPreview, } | { "type": "SpaceRuntimeUpdate", update: SpaceRuntimeUpdate, } | { "type": "Memory", memory: MemoryStatus, } | { "type": "CompactionSettings", settings: CompactionSettings, } | { "type": "WebSettings", web: WebStatus, } | { "type": "ToolCallModes", modes: Array<ToolCallModeRule>, } | { "type": "Workspaces", workspaces: Array<WorkspaceStatus>, } | { "type": "WorkspaceDiff", diff: WorkspaceDiff, } | { "type": "Applied", outcome: ApplyOutcome, } | { "type": "Cleaned", deleted: Array<string>, kept: Array<string>, } | { "type": "WorkspaceSizes", sizes: Array<WorkspaceSize>, } | { "type": "BuildCleaned", freed_bytes: number, busy: Array<string>, } | { "type": "AttemptGroup", group: AttemptGroup, } | { "type": "AttemptGroups", groups: Array<AttemptGroup>, } | { "type": "Processes", processes: Array<ProcessInfo>, system_load?: SystemLoad, } | { "type": "OrphanProcesses", processes: Array<OrphanProcess>, } | { "type": "SearchResults", hits: Array<SearchHit>, 
 /**
  * Older sessions are still being indexed: results may be missing.
  */

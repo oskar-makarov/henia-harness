@@ -90,7 +90,7 @@ try {
     await until(() => evaluate(`document.querySelector('meta[name="theme-color"]').content===getComputedStyle(document.body).backgroundColor`));
     await evaluate(`(()=>{
       if(!document.querySelector('meta[name="viewport"]').content.includes('viewport-fit=cover'))throw Error('Missing iOS viewport coverage');
-      if(document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content!=='black-translucent')throw Error('Missing translucent PWA status bar');
+      if(document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content!=='black')throw Error('Missing opaque PWA status bar');
       if(getComputedStyle(document.documentElement).colorScheme!==document.documentElement.dataset.theme)throw Error('Browser color scheme mismatch');
       return true;
     })()`);
@@ -106,10 +106,12 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 1, mobile: true });
   await evaluate(`(()=>{const gate=document.querySelector('.gate'),card=document.querySelector('.gate-card');gate.scrollTop=0;if(card.getBoundingClientRect().top<0)throw Error('Pairing heading clipped');gate.querySelector('form button').scrollIntoView({block:'nearest'});const r=gate.querySelector('form button').getBoundingClientRect();if(r.bottom>innerHeight||r.top<0)throw Error('Pairing button unreachable on short phone');return true;})()`);
   console.log(JSON.stringify({ shortPhonePairingScrollable: true }));
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  // A phone has no room for the message ticks: they are for a tablet.
+  await send('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 1, mobile: true });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/?mock&perf=100` });
   await until(() => evaluate(`!!document.querySelector('.comp textarea')`));
-  await click('.main-h .m-only button');
+  await until(() => evaluate(`!!document.querySelector('[data-sid="demo-99"]')`));
+  if (await evaluate(`!document.querySelector('[data-sid="demo-99"]').checkVisibility()`)) await click('.main-h .m-only button');
   await click('[data-sid="demo-99"]');
   await until(() => evaluate(`document.querySelectorAll('.message-nav-list button').length===50&&document.querySelector('.feed').scrollTop>100`));
   await evaluate(`(()=>{const e=document.querySelector('.message-nav-list [aria-current]'),r=e.getBoundingClientRect(),box=e.parentElement.getBoundingClientRect();if(r.top<box.top-1||r.bottom>box.bottom+1)throw Error('Active marker is hidden in long navigation');document.querySelector('.message-nav-list').scrollTop=0;return true;})()`);
@@ -118,7 +120,7 @@ try {
   await until(() => evaluate(`document.querySelector('.feed').scrollTop<${bottom}-100`));
   await evaluate(`(()=>{if(document.querySelectorAll('.message-time').length<100)throw Error('Message dates missing in long transcript');return true;})()`);
   writeFileSync(join(out, 'message-navigation.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
-  console.log(JSON.stringify({ phoneMessageNavigation: true, sentMessages: 50, activeMarkerVisible: true, jumpsToHistory: true, messageDates: true }));
+  console.log(JSON.stringify({ tabletMessageNavigation: true, sentMessages: 50, activeMarkerVisible: true, jumpsToHistory: true, messageDates: true }));
 } finally {
   if (ws?.readyState === 1) await send('Browser.close').catch(() => {});
   ws?.close();

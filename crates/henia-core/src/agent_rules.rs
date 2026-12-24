@@ -117,6 +117,13 @@ impl Session {
         PathBuf::from(lock(&self.data).info.project_path.clone())
     }
 
+    /// How this session's commands are isolated.
+    pub(crate) fn sandbox(&self) -> crate::sandbox::Sandbox {
+        let project = self.project_path();
+        self.shared
+            .sandbox_in(&project.to_string_lossy(), &project, &self.id)
+    }
+
     /// Every rule of the project as the prompt uses them.
     /// Read again at most every few seconds: a turn asks for them with every request and
     /// every read, and a large project takes a while to walk.
@@ -348,12 +355,13 @@ impl Session {
             event,
             tool,
         );
+        let sandbox = self.sandbox();
         let mut out = Vec::new();
         for hook in list {
             if cancel.is_cancelled() {
                 break;
             }
-            let outcome = hooks::run(&hook, event, &project, &ctx, cancel).await;
+            let outcome = hooks::run(&hook, event, &project, &ctx, &sandbox, cancel).await;
             let blocking = matches!(event, HookEvent::BeforeTool | HookEvent::BeforeCommit);
             self.emit(Event::HookRan {
                 id: new_id(),

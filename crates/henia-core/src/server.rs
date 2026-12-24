@@ -682,8 +682,13 @@ async fn serve_with_handler_traced<F, Fut>(
         let ClientMessage { id, mut command } = match serde_json::from_str(&text) {
             Ok(message) => message,
             Err(error) => {
+                // A newer client may ask what this core does not know: its request ends.
+                let id = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|message| message["id"].as_u64()?.try_into().ok())
+                    .unwrap_or(0);
                 let _ = out.send(ServerMessage::Response {
-                    id: 0,
+                    id,
                     result: None,
                     error: Some(format!("Cannot read the message: {error}")),
                 });
@@ -1101,6 +1106,54 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        app.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_command_this_core_does_not_know_ends_with_its_own_id() {
+        let data = tempfile::tempdir().unwrap();
+        let app = App::open(&crate::data::DataDir {
+            path: data.path().into(),
+            portable: true,
+        })
+        .unwrap();
+        let incoming = futures_util::stream::iter([
+            r#"{"id":7,"command":{"type":"FromTheFuture"}}"#.to_string(),
+            "not json".to_string(),
+        ])
+        .chain(futures_util::stream::pending());
+        let (out, mut replies) = mpsc::unbounded_channel();
+        let handler = app.clone();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let server = tokio::spawn(serve_with_handler(
+            Box::pin(incoming),
+            out,
+            app.clone(),
+            Rights::Local,
+            stop.clone(),
+            move |command| {
+                let handler = handler.clone();
+                async move { handler.handle(command).await }
+            },
+        ));
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            let text = tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let Ok(ServerMessage::Response {
+                id,
+                error: Some(error),
+                ..
+            }) = serde_json::from_str(&text)
+            {
+                seen.push((id, error.contains("unknown variant")));
+            }
+        }
+        assert_eq!(seen, [(7, true), (0, false)]);
+        stop.cancel();
+        server.await.unwrap();
         app.close().await;
     }
 

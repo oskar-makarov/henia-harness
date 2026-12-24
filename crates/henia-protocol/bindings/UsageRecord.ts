@@ -9,7 +9,15 @@ at: number, session_id: string,
 /**
  * `provider:<id>` or `agent:<id>`.
  */
-engine: string, model: string | null, input_tokens: number, output_tokens: number, reasoning_tokens: number, cached_tokens: number, cost_usd: number | null, cost_source: CostSource, 
+engine: string, model: string | null, input_tokens: number, output_tokens: number, 
+/**
+ * Part of `output_tokens`.
+ */
+reasoning_tokens: number, 
+/**
+ * Part of `input_tokens`.
+ */
+cached_tokens: number, cost_usd: number | null, cost_source: CostSource, 
 /**
  * Requests started by a schedule.
  */

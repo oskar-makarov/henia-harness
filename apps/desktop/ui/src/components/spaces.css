@@ -53,3 +53,21 @@
 .workspace-start-create { width:min(280px,100%); min-height:48px; margin-top:var(--space-4); }
 .workspace-start-back { position:absolute; top:var(--space-2); inset-inline-start:var(--space-2); }
 .workspace-start-back .btn { width:48px; min-height:48px; }
+.modal.ssh-modal{max-width:560px}
+.modal.ssh-modal .modal-b{max-height:calc(100vh - var(--space-16) - var(--space-12));overflow:auto}
+.ssh{min-width:0;gap:var(--space-4)}
+.ssh-state{display:grid;grid-template-columns:var(--size-plate) minmax(0,1fr) auto;align-items:center;gap:var(--space-3)}
+.ssh-host{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.ssh-host>.input{flex:1;min-width:0}
+.ssh-host>.btn,.ssh-host>.pop{flex:none}
+.ssh-why{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
+.ssh-why>b,.ssh-why>p{max-width:100%}
+.ssh-why .pr-cmd{max-width:100%}
+.ssh-list{display:flex;flex-direction:column;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.ssh-list>li{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-control-md);padding-inline:var(--space-2) var(--space-1);border-radius:var(--rin);background:var(--color-fill);font-size:var(--text-xs)}
+.ssh-list>li>.trunc{flex:1;min-width:0}
+.ssh-list>li>.i{flex:none;color:var(--color-text-tertiary)}
+.ssh-acts{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.ssh-end{border-top:var(--border-width) solid var(--color-border-subtle);padding-top:var(--space-3);align-items:flex-start}
+.ssh-end>.btn{margin-inline-start:calc(var(--space-2) * -1)}
+.ssh-end>.alert{align-self:stretch}

@@ -102,6 +102,10 @@ fn checked(url: &str) -> Result<String, String> {
 }
 
 struct Endpoints {
+    /// Who answers the sign-in, as its metadata names itself. `None` without metadata.
+    issuer: Option<String>,
+    /// The metadata promises that every answer names the issuer (RFC 9207).
+    names_issuer: bool,
     authorize: String,
     token: String,
     register: Option<String>,
@@ -126,11 +130,13 @@ async fn discover(
         Some(format!("{origin}/.well-known/oauth-protected-resource")),
     ];
     let mut issuer = origin.clone();
+    let mut named = false;
     let mut scopes = None;
     for candidate in candidates.into_iter().flatten() {
         if let Some(meta) = get_json(client, &candidate).await {
             if let Some(server) = meta["authorization_servers"][0].as_str() {
                 issuer = server.trim_end_matches('/').to_string();
+                named = true;
             }
             scopes = meta["scopes_supported"].as_array().map(|s| {
                 s.iter()
@@ -150,13 +156,23 @@ async fn discover(
         format!("{issuer_origin}/.well-known/openid-configuration{path}"),
         format!("{issuer}/.well-known/openid-configuration"),
     ];
+    let mut foreign = None;
     for meta_url in meta_urls {
         if let Some(meta) = get_json(client, &meta_url).await {
+            // Metadata of someone else is not used (RFC 8414, section 3.3). Older servers name
+            // no authorization server, and the one behind their own address may be another.
+            let own = meta["issuer"].as_str();
+            if let Some(own) = own.filter(|own| named && own.trim_end_matches('/') != issuer) {
+                foreign = Some(own.to_string());
+                continue;
+            }
             if let (Some(authorize), Some(token)) = (
                 meta["authorization_endpoint"].as_str(),
                 meta["token_endpoint"].as_str(),
             ) {
                 return Ok(Endpoints {
+                    issuer: own.map(str::to_string),
+                    names_issuer: meta["authorization_response_iss_parameter_supported"] == true,
                     authorize: checked(authorize)?,
                     token: checked(token)?,
                     register: meta["registration_endpoint"]
@@ -168,12 +184,30 @@ async fn discover(
             }
         }
     }
+    if let Some(foreign) = foreign {
+        return Err(format!(
+            "The sign-in server {issuer} calls itself {foreign}, so Henia does not sign in there."
+        ));
+    }
     Ok(Endpoints {
+        issuer: None,
+        names_issuer: false,
         authorize: checked(&format!("{issuer}/authorize"))?,
         token: checked(&format!("{issuer}/token"))?,
         register: Some(checked(&format!("{issuer}/register"))?),
         scopes,
     })
+}
+
+/// Whether the answer of a sign-in comes from the server that was asked (RFC 9207). Else a
+/// server could pass on the answer of another one and get its code.
+fn from_issuer(endpoints: &Endpoints, answered: Option<&String>) -> bool {
+    match (answered, &endpoints.issuer) {
+        // Compared as they are, without tidying up either address.
+        (Some(answered), Some(issuer)) => answered == issuer,
+        (Some(_), None) => true,
+        (None, _) => !endpoints.names_issuer,
+    }
 }
 
 /// A started sign-in: the address to open, and the tokens once the user is done.
@@ -202,6 +236,8 @@ pub async fn start(server_url: &str, resource_metadata: Option<String>) -> Resul
         .post(&register)
         .json(&json!({
             "client_name": "Henia",
+            // The browser comes back to this computer, which a web client may not ask for.
+            "application_type": "native",
             "redirect_uris": [redirect],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -270,6 +306,9 @@ pub async fn start(server_url: &str, resource_metadata: Option<String>) -> Resul
                 .map_err(|_| "The sign-in was abandoned.".to_string())?;
             if query.get("state") != Some(&state) {
                 return Err("The sign-in answer did not match the request.".into());
+            }
+            if !from_issuer(&endpoints, query.get("iss")) {
+                return Err("The sign-in answer came from another server.".into());
             }
             let code = query.get("code").ok_or_else(|| {
                 format!(
@@ -382,6 +421,32 @@ mod tests {
         assert!(checked("http://auth.example.com/token").is_err());
         assert!(checked("file:///C:/Windows/System32/calc.exe").is_err());
         assert!(checked("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn answers_of_another_issuer_are_refused() {
+        let endpoints = |issuer: Option<&str>, names_issuer| Endpoints {
+            issuer: issuer.map(str::to_string),
+            names_issuer,
+            authorize: String::new(),
+            token: String::new(),
+            register: None,
+            scopes: None,
+        };
+        let honest = "https://auth.example.com".to_string();
+        let slash = "https://auth.example.com/".to_string();
+        for (promised, answered, taken) in [
+            (true, Some(&honest), true),
+            (true, None, false),
+            (false, Some(&honest), true),
+            (false, Some(&slash), false),
+            (false, None, true),
+        ] {
+            assert_eq!(
+                from_issuer(&endpoints(Some(&honest), promised), answered),
+                taken
+            );
+        }
     }
 
     #[test]

@@ -1144,7 +1144,7 @@ export function buildSchedules(now: number): Schedule[] {
   return [
     task({
       id: 'sch-1', session_id: 'demo-3', prompt: 'Check the subsessions and report what changed', next_run: now + 72 * 60_000, kind: { type: 'every', minutes: 120 }, expires_at: now + 6 * 86_400_000, runs: 3, last_run: now - 48 * 60_000, created_by: 'agent',
-      history: [{ started_at: now - 48 * 60_000, finished_at: now - 44 * 60_000, session_id: 'demo-3', engine_label: 'qwen3-coder', outcome: 'finished', switches: [], summary: 'Two subsessions finished, one waits for a review.' }],
+      history: [{ started_at: now - 48 * 60_000, finished_at: now - 44 * 60_000, session_id: 'demo-3', engine_label: 'qwen3-coder', outcome: 'finished', switches: [], events: [], summary: 'Two subsessions finished, one waits for a review.' }],
     }),
     task({ id: 'sch-2', session_id: 'demo-2', prompt: 'Check that the migration test still passes on the CI', next_run: now + 2 * h, kind: { type: 'once' } }),
     task({
@@ -1152,16 +1152,30 @@ export function buildSchedules(now: number): Schedule[] {
       next_run: now + 9 * h, kind: { type: 'cron', expr: '0 2 * * 1-5' }, runs: 12, last_run: now - 15 * h,
       chain: [CODEX, CLAUDE, { kind: 'henia', provider_id: 'venice', model: 'qwen3-coder' }],
       history: [
-        { started_at: now - 39 * h, finished_at: now - 39 * h + 6 * 60_000, session_id: 'demo-20', engine_label: 'Codex', outcome: 'finished', switches: [], summary: 'No new advisories.' },
-        { started_at: now - 15 * h, finished_at: now - 15 * h + 9 * 60_000, session_id: 'demo-20', engine_label: 'Claude Code', outcome: 'finished', switches: [{ from_label: 'Codex', to_label: 'Claude Code', cause: 'limit', at: now - 15 * h + 2 * 60_000 }], summary: 'One moderate advisory: postcss below 8.4.31 in the docs site. A patch is ready on a branch.' },
+        { started_at: now - 39 * h, finished_at: now - 39 * h + 6 * 60_000, session_id: 'demo-20', engine_label: 'Codex', outcome: 'finished', switches: [], events: [], summary: 'No new advisories.' },
+        { started_at: now - 15 * h, finished_at: now - 15 * h + 9 * 60_000, session_id: 'demo-20', engine_label: 'Claude Code', outcome: 'finished', switches: [{ from_label: 'Codex', to_label: 'Claude Code', cause: 'limit', at: now - 15 * h + 2 * 60_000 }], events: [], summary: 'One moderate advisory: postcss below 8.4.31 in the docs site. A patch is ready on a branch.' },
       ],
     }),
     task({
       id: 'sch-4', session_id: 'demo-4', name: 'Morning digest of open issues, pull requests and failing builds across all the repositories of the team', prompt: 'Sum up the open issues, pull requests and failing builds.', mode: 'new_session',
       next_run: now + 18 * h, kind: { type: 'cron', expr: '30 8 * * *' }, runs: 5, last_run: now - 6 * h, chain: [CLAUDE, { kind: 'henia', provider_id: 'venice', model: 'deepseek-v3.2' }],
-      history: [{ started_at: now - 6 * h, finished_at: now - 6 * h + 4 * 60_000, session_id: 'demo-4', engine_label: 'deepseek-v3.2', outcome: 'error', switches: [{ from_label: 'Claude Code', to_label: 'deepseek-v3.2', cause: 'unavailable', at: now - 6 * h + 30_000 }], summary: 'The provider account has no balance left (402).' }],
+      history: [{ started_at: now - 6 * h, finished_at: now - 6 * h + 4 * 60_000, session_id: 'demo-4', engine_label: 'deepseek-v3.2', outcome: 'error', switches: [{ from_label: 'Claude Code', to_label: 'deepseek-v3.2', cause: 'unavailable', at: now - 6 * h + 30_000 }], events: [], summary: 'The provider account has no balance left (402).' }],
     }),
     task({ id: 'sch-5', session_id: 'demo-16', name: 'Watch the deploy', prompt: 'Check the deploy and fix what breaks.', next_run: now + 25 * 60_000, kind: { type: 'self_paced', min_minutes: 10, max_minutes: 120 }, paused: true, runs: 2, last_run: now - 3 * h }),
+    task({
+      id: 'sch-6', session_id: 'demo-16', name: 'Fix red checks', prompt: 'Find why the checks failed, fix it and push to the same branch.', mode: 'new_session', next_run: now - 4 * h,
+      kind: { type: 'event', on: ['ci_failed', 'review_comment'], branch: null, max_per_hour: 4 }, runs: 3, last_run: now - 40 * 60_000,
+      watch: { ready: true, block: null, error: null, waiting: 0, held: ['feat/queue-order'] },
+      history: [{
+        started_at: now - 40 * 60_000, finished_at: now - 31 * 60_000, session_id: 'demo-16', engine_label: 'Codex', outcome: 'finished', switches: [], summary: 'The snapshot was out of date. Fixed and pushed.',
+        events: [
+          { source: 'ci_failed', title: '#214 Keep the order of the queue', url: 'https://github.com/acme/shop/pull/214' },
+          { source: 'review_comment', title: '#209 Split the settings store', url: 'https://github.com/acme/shop/pull/209#discussion_r1' },
+        ],
+      }],
+    }),
+    task({ id: 'sch-7', session_id: 'demo-2', name: 'Review new pull requests', prompt: 'Review the pull request and write what must change.', mode: 'new_session', next_run: now, kind: { type: 'event', on: ['pull_request'], branch: null, max_per_hour: 2 }, watch: { ready: false, block: 'signed_out', error: null, waiting: 0, held: [] } }),
+    task({ id: 'sch-8', session_id: 'demo-4', name: 'After the nightly backup', prompt: 'Read the backup log and tell me if something is missing.', next_run: now, kind: { type: 'event', on: ['webhook'], branch: null, max_per_hour: 4 }, watch: { ready: true, block: null, error: null, waiting: 2, held: [] } }),
   ];
 }
 

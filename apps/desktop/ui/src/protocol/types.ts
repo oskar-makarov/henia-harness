@@ -34,6 +34,8 @@ export type { DeletePreview } from '@protocol/DeletePreview';
 export type { NewSchedule } from '@protocol/NewSchedule';
 export type { ScheduleKind } from '@protocol/ScheduleKind';
 export type { TaskMode } from '@protocol/TaskMode';
+export type { EventSource } from '@protocol/EventSource';
+export type { ScheduleHook } from '@protocol/ScheduleHook';
 export type { TaskRun } from '@protocol/TaskRun';
 export type { TaskOutcome } from '@protocol/TaskOutcome';
 export type { TaskSwitch } from '@protocol/TaskSwitch';
@@ -83,6 +85,8 @@ export const ANSWER = {
   ResolveReviewComment: 'ReviewDraft',
   SubmitReview: 'MessageAccepted',
   PromoteSubagent: 'Ok',
+  GetSandbox: 'Sandbox',
+  SetSandbox: 'Ok',
   GetDelegationSettings: 'DelegationSettings',
   SetDelegationSettings: 'Ok',
   ListAgentTypes: 'AgentTypes',
@@ -132,6 +136,7 @@ export const ANSWER = {
   UpdateSchedule: 'Schedule',
   SetSchedulePaused: 'Schedule',
   RunScheduleNow: 'Ok',
+  GetScheduleHook: 'ScheduleHook',
   RenameSession: 'Ok',
   PreviewDeleteSession: 'DeletePreview',
   DeleteSession: 'SessionDeleted',
@@ -311,6 +316,9 @@ export const ANSWER = {
   GetLook: 'Look',
   SetLook: 'Ok',
   ListSpaces: 'Spaces',
+  ListSshHosts: 'SshHosts',
+  CheckSshHost: 'SshCheck',
+  SshServer: 'SshServer',
   SpaceFiles: 'SpaceFiles',
   SpaceEdit: 'SpaceFiles',
   ConnectSpaceRuntime: 'Space',

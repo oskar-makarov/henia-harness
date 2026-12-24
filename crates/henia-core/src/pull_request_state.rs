@@ -22,12 +22,12 @@ pub(super) fn by_branch() -> String {
     format!("query($owner:String!,$name:String!,$branch:String!){{repository(owner:$owner,name:$name){{pullRequests(headRefName:$branch,first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{{FIELDS}}}}}}}}}")
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 
 /// An address the interface may open.
-fn https(value: &Value) -> Option<String> {
+pub(super) fn https(value: &Value) -> Option<String> {
     value
         .as_str()
         .filter(|u| u.starts_with("https://"))
@@ -35,7 +35,7 @@ fn https(value: &Value) -> Option<String> {
 }
 
 /// People with a role in the repository, and the apps installed in it.
-fn belongs(comment: &Value) -> bool {
+pub(super) fn belongs(comment: &Value) -> bool {
     matches!(
         comment["authorAssociation"].as_str(),
         Some("OWNER" | "MEMBER" | "COLLABORATOR")
@@ -44,7 +44,7 @@ fn belongs(comment: &Value) -> bool {
 
 /// What the author wrote, without what a reader of the page does not see: a comment hidden
 /// in the text could speak to the agent behind the user's back.
-fn visible(body: &str) -> String {
+pub(super) fn visible(body: &str) -> String {
     let mut out = String::new();
     let mut rest = body;
     while let Some(at) = rest.find("<!--") {
@@ -55,9 +55,18 @@ fn visible(body: &str) -> String {
     super::fix::plain(&out).trim().to_string()
 }
 
-pub(super) fn read(pull: &Value, host: &str, repo: &str) -> Option<PullRequest> {
-    let number = pull["number"].as_u64()? as u32;
-    let contexts = &pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+/// The checks of one commit.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Checks {
+    pub passed: u32,
+    pub pending: u32,
+    pub skipped: u32,
+    /// Checks beyond the first hundred.
+    pub unread: u32,
+    pub failed: Vec<PullRequestCheck>,
+}
+
+pub(super) fn checks(contexts: &Value, host: &str, repo: &str) -> Checks {
     let nodes: Vec<&Value> = contexts["nodes"].as_array().into_iter().flatten().collect();
     // A check that ran again is there twice: the later one counts.
     let mut latest: HashMap<(String, String), &Value> = HashMap::new();
@@ -115,6 +124,23 @@ pub(super) fn read(pull: &Value, host: &str, repo: &str) -> Option<PullRequest> 
             _ => pending += 1,
         }
     }
+    let total = contexts["totalCount"].as_u64().unwrap_or(0) as usize;
+    Checks {
+        passed,
+        pending,
+        skipped,
+        unread: total.saturating_sub(nodes.len()) as u32,
+        failed,
+    }
+}
+
+pub(super) fn read(pull: &Value, host: &str, repo: &str) -> Option<PullRequest> {
+    let number = pull["number"].as_u64()? as u32;
+    let checks = checks(
+        &pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"],
+        host,
+        repo,
+    );
     let mut remarks = Vec::new();
     let mut outside = 0;
     let threads = pull["reviewThreads"]["nodes"].as_array();
@@ -176,7 +202,6 @@ pub(super) fn read(pull: &Value, host: &str, repo: &str) -> Option<PullRequest> 
         _ if pull["isDraft"] == true => PullRequestState::Draft,
         _ => PullRequestState::Open,
     };
-    let total = contexts["totalCount"].as_u64().unwrap_or(0) as usize;
     Some(PullRequest {
         number,
         url: https(&pull["url"]).unwrap_or(format!("https://{host}/{repo}/pull/{number}")),
@@ -186,11 +211,11 @@ pub(super) fn read(pull: &Value, host: &str, repo: &str) -> Option<PullRequest> 
         branch: text(&pull["headRefName"]),
         state,
         conflicts: pull["mergeable"] == "CONFLICTING",
-        passed,
-        pending,
-        skipped,
-        unread: total.saturating_sub(nodes.len()) as u32,
-        failed,
+        passed: checks.passed,
+        pending: checks.pending,
+        skipped: checks.skipped,
+        unread: checks.unread,
+        failed: checks.failed,
         review: match pull["reviewDecision"].as_str() {
             Some("APPROVED") => Some(PullRequestReview::Approved),
             Some("CHANGES_REQUESTED") => Some(PullRequestReview::ChangesRequested),

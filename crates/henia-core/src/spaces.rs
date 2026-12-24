@@ -147,7 +147,7 @@ struct Runtime {
     profile_arg: String,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -226,10 +226,11 @@ fn save(store: &Store, mut space: Space) -> Result<Space, String> {
     if space.name.is_empty() || space.name.len() > 120 {
         return Err("Give the workspace a name (up to 120 characters).".into());
     }
-    if !matches!(space.adapter.as_str(), "web_platform" | "browser_runtime") {
-        return Err("This workspace adapter is not installed.".into());
-    }
-    space.url = site_url(&space.url)?;
+    space.url = match space.adapter.as_str() {
+        "web_platform" | "browser_runtime" => site_url(&space.url)?,
+        crate::ssh_space::ADAPTER => crate::ssh_space::address(&space.url)?,
+        _ => return Err("This workspace adapter is not installed.".into()),
+    };
     let mut all = profiles(store)?;
     if let Some(old) = all.iter().find(|s| s.id == space.id) {
         // A connection's identity owns its browser profile. Changing its address would
@@ -253,12 +254,31 @@ fn save(store: &Store, mut space: Space) -> Result<Space, String> {
     Ok(space)
 }
 
+/// Writes a space as it is now in place of the stored one, unless it was deleted.
+pub(super) fn keep(store: &Store, space: Space) -> Result<(), String> {
+    let mut all = profiles(store)?;
+    let stored = all
+        .iter_mut()
+        .find(|s| s.id == space.id)
+        .ok_or("This workspace no longer exists.")?;
+    *stored = space;
+    store.set_json_setting(PROFILES, &all)
+}
+
 impl Spaces {
+    /// Something of a core that is not reached through a browser.
+    pub(super) fn publish(&self, shared: &Shared, event: Event) {
+        publish_runtime(&shared.events, &self.runtime_events, event);
+    }
+
     pub(super) async fn open(
         &self,
         shared: &Arc<Shared>,
         space: &Space,
     ) -> Result<Arc<Cdp>, String> {
+        if space.adapter == crate::ssh_space::ADAPTER {
+            return Err("A server reached over ssh has no page to open.".into());
+        }
         let mut running = self.running.lock().await;
         if let Some(runtime) = running.get_mut(&space.id) {
             if runtime.cdp.closed.load(Ordering::Acquire) {
@@ -550,7 +570,85 @@ pub(crate) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
     run_inner(shared, command).await
 }
 
+/// What differs for a server reached over ssh. Gives the command back when it is not about
+/// one.
+async fn over_ssh(
+    shared: &Arc<Shared>,
+    command: Command,
+) -> Result<Result<ResponseData, String>, Box<Command>> {
+    use crate::ssh_space;
+    let command = match command {
+        Command::ListSshHosts => {
+            return Ok(Ok(ResponseData::SshHosts {
+                hosts: ssh_space::list().await,
+            }))
+        }
+        Command::CheckSshHost { host } => {
+            return Ok(Ok(ResponseData::SshCheck {
+                check: ssh_space::check(&host).await,
+            }))
+        }
+        Command::SshServer { space_id, action } => {
+            return Ok(ssh_space::run(shared, &space_id, action).await)
+        }
+        other => other,
+    };
+    let id = match &command {
+        Command::ConnectSpaceRuntime { space_id, .. }
+        | Command::SpaceFiles { space_id, .. }
+        | Command::SpaceEdit { space_id, .. }
+        | Command::OpenSpaceRuntime { space_id, .. }
+        | Command::CloseSpaceRuntime { space_id, .. }
+        | Command::SpaceCoreSend { space_id, .. }
+        | Command::OpenSpace { space_id }
+        | Command::CloseSpace { space_id }
+        | Command::RefreshSpace { space_id }
+        | Command::RefreshSpaceProjects { space_id }
+        | Command::ListSpaceSessions { space_id }
+        | Command::SpaceInput { space_id, .. }
+        | Command::SetSpaceViewport { space_id, .. }
+        | Command::OpenSpaceTerminal { space_id, .. }
+        | Command::WriteSpaceTerminal { space_id, .. }
+        | Command::ResizeSpaceTerminal { space_id, .. }
+        | Command::GetSpaceSessionEvents { space_id, .. } => space_id.clone(),
+        _ => return Err(Box::new(command)),
+    };
+    let Ok(space) = profile(&shared.store, &id) else {
+        return Err(Box::new(command));
+    };
+    if space.adapter != ssh_space::ADAPTER {
+        return Err(Box::new(command));
+    }
+    Ok(match command {
+        Command::ConnectSpaceRuntime { .. } | Command::RefreshSpace { .. } => {
+            ssh_space::connect(shared, &id)
+                .await
+                .map(|space| ResponseData::Space { space })
+        }
+        Command::OpenSpace { .. } | Command::RefreshSpaceProjects { .. } => {
+            Ok(ResponseData::Space { space })
+        }
+        Command::ListSpaceSessions { .. } => Ok(ResponseData::SpaceSessions {
+            sessions: Vec::new(),
+        }),
+        Command::CloseSpace { .. } => {
+            shared.servers.close(&id);
+            Ok(ResponseData::Ok)
+        }
+        command @ (Command::SpaceFiles { .. }
+        | Command::SpaceEdit { .. }
+        | Command::OpenSpaceRuntime { .. }
+        | Command::CloseSpaceRuntime { .. }
+        | Command::SpaceCoreSend { .. }) => crate::space_runtime::run(shared, command).await,
+        _ => Err("A server reached over ssh has no such page.".into()),
+    })
+}
+
 async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseData, String> {
+    let command = match over_ssh(shared, command).await {
+        Ok(done) => return done,
+        Err(command) => *command,
+    };
     if matches!(
         &command,
         Command::ConnectSpaceRuntime { .. }
@@ -574,6 +672,13 @@ async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseDat
         }
         Command::SaveSpace { space } => {
             let space = save(store, space)?;
+            if space.adapter == crate::ssh_space::ADAPTER {
+                // Rules reach a server that is away when it is connected next.
+                if space.runtime_url.is_some() {
+                    let _ = crate::ssh_space::sync_policy(shared, &space).await;
+                }
+                return Ok(ResponseData::Space { space });
+            }
             if let (Some(url), Some(token)) = (
                 space.runtime_url.as_deref(),
                 shared.secrets.get(&crate::space_runtime::key(&space.id)),
@@ -587,6 +692,7 @@ async fn run_inner(shared: &Arc<Shared>, command: Command) -> Result<ResponseDat
         Command::DeleteSpace { space_id } => {
             profile(store, &space_id)?;
             spaces.stop(&space_id).await;
+            shared.servers.close(&space_id);
             shared
                 .secrets
                 .set(&crate::space_runtime::key(&space_id), None)?;

@@ -505,8 +505,15 @@ impl Session {
                     henia_protocol::EvidenceSource::Gate,
                     cfg!(windows),
                 );
-                let outcome =
-                    hooks::run(&hook, HookEvent::TurnEnd, &planned.cwd, &ctx, cancel).await;
+                let outcome = hooks::run(
+                    &hook,
+                    HookEvent::TurnEnd,
+                    &planned.cwd,
+                    &ctx,
+                    &self.sandbox(),
+                    cancel,
+                )
+                .await;
                 if cancel.is_cancelled() {
                     return None;
                 }

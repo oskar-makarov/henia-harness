@@ -2,14 +2,17 @@
 // the controls to pause, run now, change or delete a task.
 import { useMemo, useState } from 'react';
 import type { RunTarget } from '@protocol/RunTarget';
-import type { Schedule, TaskOutcome, TaskRun } from '../protocol/types';
-import { useApp } from '../state/store';
+import type { Schedule, ScheduleHook, TaskOutcome, TaskRun } from '../protocol/types';
+import { bySoonest, useApp } from '../state/store';
+import { remoteClient, transport } from '../transport';
 import { t } from '../i18n';
 import { cx, fmtClock, fmtIn, fmtWhen } from '../lib/format';
-import { describeKind, taskName } from '../lib/tasks';
-import { Icon, IconButton, useNow } from '../components/ui';
+import { BLOCK } from '../lib/pull';
+import { describeKind, eventName, taskName, watchText } from '../lib/tasks';
+import { CopyButton, Icon, IconButton, useNow } from '../components/ui';
+import { shell } from '../lib/shell';
 
-const KIND_ICON: Record<Schedule['kind']['type'], string> = { every: 'repeat', cron: 'calendar', self_paced: 'refresh', once: 'clock' };
+const KIND_ICON: Record<Schedule['kind']['type'], string> = { every: 'repeat', cron: 'calendar', self_paced: 'refresh', once: 'clock', event: 'zap' };
 
 const OUTCOME: Record<TaskOutcome, { icon: string; cls: string }> = {
   running: { icon: 'play', cls: 'run' },
@@ -26,7 +29,7 @@ const agentName = (id: string) => id.split(/[-_]/).map((w) => w.charAt(0).toUppe
 
 /** Soonest active first, then paused, then done. */
 const order = (s: Schedule) => (s.done ? 2 : s.paused ? 1 : 0);
-const byOrder = (a: Schedule, b: Schedule) => order(a) - order(b) || a.next_run - b.next_run;
+const byOrder = (a: Schedule, b: Schedule) => order(a) - order(b) || bySoonest(a, b);
 
 function Outcome({ run }: { run: TaskRun }) {
   const o = OUTCOME[run.outcome];
@@ -35,6 +38,86 @@ function Outcome({ run }: { run: TaskRun }) {
       <Icon name={o.icon} size="xs" />
       <span className="trunc">{t(`task.outcome.${run.outcome}`)}</span>
     </span>
+  );
+}
+
+/** What happened, for a run that events started. */
+function RunEvents({ run }: { run: TaskRun }) {
+  return (
+    <>
+      {(run.events ?? []).map((x, i) => (
+        <span key={i} className="task-sw">
+          <Icon name="zap" size="xs" />
+          <span className="trunc">{eventName(x.source)}{x.title && <>: <bdi>{x.title}</bdi></>}</span>
+          {x.url?.startsWith('https://') && <IconButton small label={t('task.openEvent')} icon="ext" onClick={() => (shell ? void shell.openUrl(x.url!) : void window.open(x.url!, '_blank', 'noopener'))} />}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Why the task cannot watch, and the branches it leaves alone. */
+function Watch({ s }: { s: Schedule }) {
+  const w = s.watch;
+  if (!w || s.paused || s.done) return null;
+  const b = w.block && BLOCK[w.block];
+  return (
+    <>
+      {(b || w.error) && (
+        <div className="alert warn" role="alert">
+          <Icon name="alert" />
+          <div className="grow">
+            <b>{b ? t(b.title) : t('task.watchStopped')}</b>
+            <p>{b ? t(b.text) : w.error}</p>
+            {b?.command && <div className="pr-cmd"><code className="mono" dir="ltr">{b.command}</code><CopyButton text={b.command} /></div>}
+          </div>
+        </div>
+      )}
+      {w.held.length > 0 && <div className="alert warn"><Icon name="pause" /><p className="grow">{t('task.held', { branches: w.held.join(', ') })}</p></div>}
+    </>
+  );
+}
+
+/** The address a program on this computer calls. The secret is asked for when it is opened. */
+function Hook({ id }: { id: string }) {
+  const [hook, setHook] = useState<ScheduleHook | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = async (renew: boolean) => {
+    try {
+      const got = await transport.request({ type: 'GetScheduleHook', schedule_id: id, renew });
+      if (got.type === 'ScheduleHook') setHook(got.hook);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="task-hook">
+      <button type="button" className="btn btn-ghost btn-sm task-hist-t" aria-expanded={!!hook} onClick={() => (hook ? setHook(null) : void load(false))}>
+        <Icon name={hook ? 'down' : 'right'} size="xs" />{t('task.hook')}
+      </button>
+      {error && <span className="hint err">{error}</span>}
+      {hook && (
+        <div className="task-hook-b">
+          <span className="hint">{t('task.hookHint')}</span>
+          <div className="pr-cmd"><code className="mono trunc" dir="ltr">{hook.url}</code><CopyButton text={hook.url} /></div>
+          <div className="pr-cmd"><span className="t3">{t('task.hookSecret')}</span><code className="mono" dir="ltr">••••••••{hook.secret.slice(-4)}</code><CopyButton text={hook.secret} /></div>
+          <div className="task-hook-a">
+            <CopyText text={`curl -X POST -H "Authorization: Bearer ${hook.secret}" --data "Hello" ${hook.url}`} />
+            <button type="button" className="btn btn-ghost btn-sm" data-tip={t('task.hookRenewHint')} onClick={() => void load(true)}><Icon name="refresh" size="sm" />{t('task.hookRenew')}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CopyText({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true))}>
+      <Icon name={done ? 'check' : 'copy'} size="sm" />{done ? t('common.copied') : t('task.hookCopy')}
+    </button>
   );
 }
 
@@ -47,6 +130,7 @@ function RunLine({ run }: { run: TaskRun }) {
         <Outcome run={run} />
         {run.engine_label && <span className="chip task-eng"><Icon name="cpu" size="xs" /><span className="trunc">{run.engine_label}</span></span>}
       </span>
+      <RunEvents run={run} />
       {run.switches.map((sw, i) => (
         <span key={i} className="task-sw">
           <Icon name="node" size="xs" />
@@ -66,7 +150,7 @@ export function TaskCard({ s, inSession }: { s: Schedule; inSession?: boolean })
   const app = useApp.getState();
   const last = s.history[s.history.length - 1];
   const running = last?.outcome === 'running';
-  const when = s.done ? t('task.done') : s.paused ? t('task.paused') : running ? t('task.runningNow') : t('sched.next', { in: fmtIn(s.next_run), clock: fmtClock(s.next_run) });
+  const when = s.done ? t('task.done') : s.paused ? t('task.paused') : running ? t('task.runningNow') : s.kind.type === 'event' ? watchText(s) : t('sched.next', { in: fmtIn(s.next_run), clock: fmtClock(s.next_run) });
   return (
     <div className={cx('tcard', s.paused && 'is-paused', s.done && 'is-done')} data-task={s.id}>
       <div className="task-h">
@@ -104,6 +188,7 @@ export function TaskCard({ s, inSession }: { s: Schedule; inSession?: boolean })
             )}
           </div>
         )}
+        <Watch s={s} />
         {last && (
           <div className="task-last">
             <Outcome run={last} />
@@ -112,6 +197,7 @@ export function TaskCard({ s, inSession }: { s: Schedule; inSession?: boolean })
             {last.summary && <span className="task-sum trunc">{last.summary}</span>}
           </div>
         )}
+        {s.kind.type === 'event' && s.kind.on.includes('webhook') && !remoteClient && <Hook id={s.id} />}
         {s.history.length > 0 && (
           <button type="button" className="btn btn-ghost btn-sm task-hist-t" aria-expanded={open} onClick={() => setOpen(!open)}>
             <Icon name={open ? 'down' : 'right'} size="xs" />{t('task.history', { count: s.history.length })}

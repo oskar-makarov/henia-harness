@@ -952,6 +952,7 @@ impl Eyes {
         cwd: &Path,
         runtime: Runtime,
         wait: Duration,
+        sandbox: &crate::sandbox::Sandbox,
     ) -> Result<(), String> {
         let mut open = self.open.lock().await;
         if let Some(old) = open.take() {
@@ -964,7 +965,8 @@ impl Eyes {
             Runtime::WebView2 => command.to_string(),
             Runtime::Electron => format!("{command} --remote-debugging-port={port}"),
         };
-        let mut process = crate::tools::shell::shell_command(&script);
+        let command_line = crate::tools::shell::shell_command(&script);
+        let mut process = sandbox.command(command_line).await?;
         process
             .current_dir(cwd)
             .env("HENIA_APP_EYES", &marker_value)

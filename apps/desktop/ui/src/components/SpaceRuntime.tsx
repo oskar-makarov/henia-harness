@@ -303,7 +303,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
     };
     let refreshing = false;
     const history = async () => {
-      if (!contextReady || failed || refreshing || currentSpace.current.adapter === 'browser_runtime') return;
+      if (!contextReady || failed || refreshing || currentSpace.current.adapter !== 'web_platform') return;
       refreshing = true;
       const historyConnection = connection;
       try {

@@ -363,8 +363,14 @@ impl Session {
                     )
                     .await?;
                     let wait = args["wait_seconds"].as_u64().unwrap_or(120).clamp(5, 900);
-                    eyes.open_app(command, &cwd, runtime, Duration::from_secs(wait))
-                        .await?;
+                    eyes.open_app(
+                        command,
+                        &cwd,
+                        runtime,
+                        Duration::from_secs(wait),
+                        &self.sandbox(),
+                    )
+                    .await?;
                 } else if let Some(port) = args["port"].as_u64() {
                     let port = u16::try_from(port).map_err(|_| "The port is out of range.")?;
                     self.allow_program(

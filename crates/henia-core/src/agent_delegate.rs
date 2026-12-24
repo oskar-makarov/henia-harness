@@ -767,6 +767,7 @@ impl Session {
                     &self.id,
                 )
                 .map(|removed| {
+                    crate::events::dropped(shared, &removed);
                     self.emit(Event::ScheduleRemoved {
                         schedule_id: removed.id.clone(),
                     });

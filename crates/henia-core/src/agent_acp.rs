@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use henia_protocol::{
@@ -27,12 +27,12 @@ use tokio_util::sync::CancellationToken;
 use super::evidence_side::{Ended, Watch};
 use super::{blank_message, Session};
 use crate::acp::{Connection, Incoming, RpcError};
+use crate::acp_v2::{self, Adapter};
 use crate::agents::SearchPath;
 use crate::permissions::{default_prefix, rule_matches};
 use crate::tools::{self, is_sensitive};
 use crate::{lock, new_id};
 
-const PROTOCOL_VERSION: u64 = crate::agents::ACP_VERSION;
 /// How long a stopped turn may take to wind down before the agent is ended.
 const CANCEL_GRACE: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -46,10 +46,15 @@ mod recovery;
 #[path = "agent_idle_tests.rs"]
 mod idle_tests;
 
+/// What version 2 of the protocol needs beside version 1, once the agent chose it.
+type V2 = Arc<OnceLock<Mutex<Adapter>>>;
+
 /// A live agent process with its ACP session.
 pub(super) struct AgentLink {
     pub(super) conn: Arc<Connection>,
     acp_session: String,
+    /// Set when the agent speaks version 2 of the protocol.
+    v2: V2,
     generation: AtomicU64,
     idle_cancel: Mutex<CancellationToken>,
     /// Options set through the older ACP methods, by option id.
@@ -57,6 +62,8 @@ pub(super) struct AgentLink {
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     /// The session cost the agent last reported, in USD.
     cost_usd: Mutex<Option<f64>>,
+    /// The isolation of commands it was started with.
+    sandbox: Option<henia_protocol::SandboxSettings>,
     /// Actions the user allowed in this turn that the agent may carry out through Henia's
     /// file and terminal methods without a second question, each exactly once.
     grants: Mutex<Vec<Grant>>,
@@ -122,6 +129,7 @@ fn rpc(code: i64, message: impl Into<String>) -> RpcError {
     RpcError {
         code,
         message: message.into(),
+        data: Value::Null,
     }
 }
 
@@ -153,7 +161,9 @@ impl Session {
         let _guard = self.connecting.lock().await;
         let existing = lock(&self.data).agent.clone();
         if let Some(link) = existing {
-            if !link.conn.closed.is_cancelled() {
+            // Its commands follow the isolation it was started with: changed settings need
+            // a new start.
+            if !link.conn.closed.is_cancelled() && link.sandbox == self.sandbox().fingerprint() {
                 link.generation.fetch_add(1, Ordering::Relaxed);
                 lock(&link.idle_cancel).cancel();
                 self.arm_agent_idle_cleanup();
@@ -187,6 +197,8 @@ impl Session {
             launch.env.push(("CODEX_CONFIG".into(), config));
         }
         launch.env.extend(crate::process::session_env(&self.id));
+        let sandbox = self.sandbox();
+        let launch = sandbox.launch(&agent_id, launch).await?;
         let admission_cancel = {
             let data = lock(&self.data);
             data.cancel
@@ -207,7 +219,11 @@ impl Session {
             resource_lease.set_pid(pid);
         }
         conn.resource_lease(resource_lease);
-        tokio::spawn(self.clone().serve(conn.clone(), incoming, agent_id.clone()));
+        let v2: V2 = Arc::default();
+        tokio::spawn(
+            self.clone()
+                .serve(conn.clone(), incoming, agent_id.clone(), v2.clone()),
+        );
 
         let setup = async {
             let mut capabilities = json!({
@@ -219,25 +235,32 @@ impl Session {
             if agent_id == "claude-acp" {
                 capabilities["_meta"] = json!({ "terminal_output": true });
             }
-            let init = conn
-                .request(
-                    "initialize",
-                    json!({
-                        "protocolVersion": PROTOCOL_VERSION,
-                        "clientCapabilities": capabilities,
-                        "clientInfo": { "name": "henia", "title": "Henia", "version": env!("CARGO_PKG_VERSION") }
-                    }),
-                )
+            let (version, init) = acp_v2::initialize(&conn, &capabilities, acp_v2::newest_first())
                 .await
-                .map_err(|e| format!("{} did not start the protocol: {}", launch.name, e.message))?;
-            if init["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
+                .map_err(|e| {
+                    format!("{} did not start the protocol: {}", launch.name, e.message)
+                })?;
+            if !acp_v2::supported(version) {
                 return Err(format!(
-                    "{} speaks ACP version {}, Henia speaks version {PROTOCOL_VERSION}.",
-                    launch.name, init["protocolVersion"]
+                    "{} speaks ACP version {}, Henia speaks versions {:?}.",
+                    launch.name,
+                    init["protocolVersion"],
+                    acp_v2::VERSIONS
                 ));
             }
-            let takes_http =
-                init["agentCapabilities"]["mcpCapabilities"]["http"].as_bool() == Some(true);
+            let second = version == 2;
+            let offers = &init["capabilities"]["session"];
+            if second {
+                if offers.is_null() {
+                    return Err(format!("{} does not offer sessions.", launch.name));
+                }
+                let _ = v2.set(Mutex::default());
+            }
+            let takes_http = if second {
+                !offers["mcp"]["http"].is_null()
+            } else {
+                init["agentCapabilities"]["mcpCapabilities"]["http"].as_bool() == Some(true)
+            };
             // Proxy memory through Henia so a long CLI session can renew its sign-in.
             let memory = if crate::memory::connected(&self.shared) {
                 Some(
@@ -265,12 +288,38 @@ impl Session {
                         false
                     }
                 };
+            let (memory, bridged) = if second {
+                // An agent may take neither local nor remote servers.
+                let offered = mcp_servers.len();
+                mcp_servers = acp_v2::mcp_servers(&mcp_servers, offers);
+                let all = mcp_servers.len() == offered;
+                (memory.filter(|_| all), bridged && all)
+            } else {
+                (memory, bridged)
+            };
             let memory = memory.map(|_| henia_protocol::AgentMemory::ToolsOnly);
             let stored_key = format!("acp_session:{}", self.id);
             let stored: Option<String> = self.shared.store.setting(&stored_key)?;
             let fork_key = format!("agent_fork:{}", self.id);
             let source: Option<String> = self.shared.store.setting(&fork_key)?;
-            let can_load = init["agentCapabilities"]["loadSession"].as_bool() == Some(true);
+            let can_load =
+                second || init["agentCapabilities"]["loadSession"].as_bool() == Some(true);
+            // Version 2 resumes a conversation and shows its history again only when asked.
+            let load = |id: &str, history: bool| {
+                if let Some(v2) = v2.get() {
+                    lock(v2).set_session(id);
+                }
+                let mut params = json!({ "sessionId": id, "cwd": project.display().to_string(), "mcpServers": mcp_servers });
+                if second && history {
+                    params["replayFrom"] = json!({ "type": "start" });
+                }
+                let method = if second {
+                    "session/resume"
+                } else {
+                    "session/load"
+                };
+                (method, params)
+            };
             let cwd = project.display().to_string();
             // Extra folders go to the agents that take them. ACP has no field for them;
             // Claude Code's adapter passes `_meta.claudeCode.options` on to its SDK.
@@ -284,6 +333,7 @@ impl Session {
                         params["_meta"]["claudeCode"]["options"]["additionalDirectories"] =
                             json!(extra);
                     }
+                    sandbox.claude_options(&launch, &mut params["_meta"]["claudeCode"]["options"]);
                 }
                 params
             };
@@ -302,7 +352,7 @@ impl Session {
                 ));
             }
             if let Some(source) = &source {
-                if !can_load {
+                if !can_load || (second && offers["fork"].is_null()) {
                     return Err(format!(
                         "{} cannot load a forked conversation.",
                         launch.name
@@ -334,12 +384,8 @@ impl Session {
                     id
                 };
                 lock(&self.data).agent_turn.importing = Some(Vec::new());
-                let loaded = conn
-                    .request(
-                        "session/load",
-                        with_dirs(json!({"sessionId":forked,"cwd":cwd,"mcpServers":mcp_servers})),
-                    )
-                    .await;
+                let (method, params) = load(&forked, true);
+                let loaded = conn.request(method, with_dirs(params)).await;
                 let updates = lock(&self.data)
                     .agent_turn
                     .importing
@@ -390,14 +436,8 @@ impl Session {
                 created = Some((forked, result));
             } else if let (Some(acp_session), true) = (&stored, can_load) {
                 lock(&self.data).agent_turn.replaying = true;
-                let loaded = conn
-                    .request(
-                        "session/load",
-                        with_dirs(
-                            json!({ "sessionId": acp_session, "cwd": cwd, "mcpServers": mcp_servers }),
-                        ),
-                    )
-                    .await;
+                let (method, params) = load(acp_session, false);
+                let loaded = conn.request(method, with_dirs(params)).await;
                 lock(&self.data).agent_turn.replaying = false;
                 if let Ok(result) = loaded {
                     created = Some((acp_session.clone(), result));
@@ -414,7 +454,7 @@ impl Session {
                 }
             }
             let resumed = created.is_some();
-            let (acp_session, result) = match created {
+            let (acp_session, mut result) = match created {
                 Some(created) => created,
                 None => {
                     let result = conn
@@ -431,6 +471,11 @@ impl Session {
                     (id, result)
                 }
             };
+            if let Some(v2) = v2.get() {
+                lock(v2).set_session(&acp_session);
+                self.on_update(&acp_v2::commands(&result))?;
+                result = acp_v2::config_options(&result);
+            }
             // A conversation nothing was sent to yet is not kept by the agent, and nothing is
             // lost with it: Henia's history still goes with the first message.
             let unused_key = format!("acp_unused:{}", self.id);
@@ -487,12 +532,14 @@ impl Session {
         let link = Arc::new(AgentLink {
             conn,
             acp_session,
+            v2,
             generation: AtomicU64::new(1),
             idle_cancel: Mutex::new(CancellationToken::new()),
             legacy,
             terminals: Mutex::default(),
             grants: Mutex::default(),
             cost_usd: Mutex::default(),
+            sandbox: sandbox.fingerprint(),
         });
         lock(&self.data).agent = Some(link.clone());
         self.set_options(options, &launch.name);
@@ -650,14 +697,17 @@ impl Session {
                 self.set_options(options, &name);
             }
             None => {
+                let mut params =
+                    json!({ "sessionId": session, "configId": option.id, "value": value });
+                if link.v2.get().is_some() {
+                    params["type"] = json!("id");
+                }
                 let result = link
                     .conn
-                    .request(
-                        "session/set_config_option",
-                        json!({ "sessionId": session, "configId": option.id, "value": value }),
-                    )
+                    .request("session/set_config_option", params)
                     .await
                     .map_err(|e| e.message)?;
+                let result = acp_v2::config_options(&result);
                 let mut legacy = HashMap::new();
                 self.set_options(parse_options(&result, &mut legacy), &name);
             }
@@ -713,10 +763,14 @@ impl Session {
                 crate::process::working(pid);
             }
             let session = link.acp_session.clone();
-            let prompt = link.conn.request(
-                "session/prompt",
-                json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
-            );
+            let params =
+                json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] });
+            let prompt = async {
+                match link.v2.get() {
+                    Some(v2) => acp_v2::prompt(&link.conn, v2, params).await,
+                    None => link.conn.request("session/prompt", params).await,
+                }
+            };
             tokio::pin!(prompt);
             let cost_before = *lock(&link.cost_usd);
             // ACP has no way to add input to a running turn: a message sent now cancels the
@@ -897,6 +951,7 @@ impl Session {
         let input = find(&["inputTokens", "input_tokens"]);
         let output = find(&["outputTokens", "output_tokens"]);
         // (input, output, reasoning, cached), as far as anything reported them.
+        // Thinking and cached tokens are parts of the output and the input.
         let mut counted = (input.is_some() || output.is_some()).then(|| {
             (
                 input.unwrap_or(0),
@@ -997,6 +1052,7 @@ impl Session {
                 SessionState::Idle | SessionState::Done | SessionState::Error
             )
             && !link.conn.has_pending_requests()
+            && !link.v2.get().is_some_and(|v2| lock(v2).busy())
             && lock(&link.terminals)
                 .values()
                 .all(|terminal| terminal.exited.is_cancelled())
@@ -1135,7 +1191,10 @@ impl Session {
         conn: Arc<Connection>,
         mut incoming: mpsc::UnboundedReceiver<Incoming>,
         agent_id: String,
+        v2: V2,
     ) {
+        // Requests of the agent that are not answered yet, for the agent to take back.
+        let mut asked: HashMap<String, CancellationToken> = HashMap::new();
         while let Some(message) = incoming.recv().await {
             // A stopped agent may still have queued notifications.
             if conn.closed.is_cancelled()
@@ -1150,15 +1209,39 @@ impl Session {
                 Incoming::Notification { method, params, at } => {
                     if method == "session/update" {
                         lock(&self.data).agent_turn.arrived = Some(at);
-                        if let Err(error) = self.on_update(&params["update"]) {
-                            self.emit(Event::Error { message: error });
+                        let updates = match v2.get() {
+                            Some(v2) => lock(v2).update(&params),
+                            None => vec![params["update"].clone()],
+                        };
+                        for update in &updates {
+                            if let Err(error) = self.on_update(update) {
+                                self.emit(Event::Error { message: error });
+                            }
+                        }
+                    } else if method == "$/cancel_request" {
+                        if let Some(taken_back) = asked.remove(&params["requestId"].to_string()) {
+                            taken_back.cancel();
                         }
                     }
                 }
                 Incoming::Request { id, method, params } => {
+                    let params = match v2.get() {
+                        // Files and terminals are the agent's own business in version 2.
+                        Some(_) if method != "session/request_permission" => {
+                            let error = format!("Henia does not implement {method}.");
+                            conn.respond(id, Err(rpc(-32601, error)));
+                            continue;
+                        }
+                        Some(v2) => lock(v2).permission(&params),
+                        None => params,
+                    };
+                    let taken_back = CancellationToken::new();
+                    asked.retain(|_, waiting| !waiting.is_cancelled());
+                    asked.insert(id.to_string(), taken_back.clone());
                     let (session, conn) = (self.clone(), conn.clone());
                     tokio::spawn(async move {
-                        let result = session.on_request(&method, params).await;
+                        let result = session.on_request(&method, params, &taken_back).await;
+                        taken_back.cancel();
                         conn.respond(id, result);
                     });
                 }
@@ -1463,6 +1546,10 @@ impl Session {
             {
                 tool.ran.get_or_insert_default().0.push_str(text);
             }
+            // Version 2 may replace all of it.
+            if let Some(text) = meta["terminal_snapshot"].as_str() {
+                tool.ran.get_or_insert_default().0 = text.to_string();
+            }
             if let Some(exit) = meta["terminal_exit"].as_object() {
                 tool.ran.get_or_insert_default().1 = exit
                     .get("exit_code")
@@ -1607,7 +1694,7 @@ impl Session {
         }
         self.agent_command_ended(call_id, failure.is_some());
         // Files the agent changed itself: what they were, as it reports, is the point.
-        let edits: Vec<(String, Option<String>)> = lock(&self.data)
+        let edits: Vec<(String, Option<Option<String>>)> = lock(&self.data)
             .agent_turn
             .tools
             .get(call_id)
@@ -1618,14 +1705,22 @@ impl Session {
                     .filter(|c| c["type"] == "diff")
                     .filter_map(|c| {
                         let path = c["path"].as_str()?.to_string();
-                        Some((path, c["oldText"].as_str().map(str::to_string)))
+                        let old = if c["patch"].is_string() {
+                            acp_v2::text_before(c, |path| fs::read_to_string(path).ok())
+                        } else {
+                            Some(c["oldText"].as_str().map(str::to_string))
+                        };
+                        Some((path, old))
                     })
                     .collect()
             })
             .unwrap_or_default();
         for (path, old) in &edits {
-            self.checkpoint_before(path, Some(old.as_deref()));
-            self.checkpoint_after(path);
+            // Without the text from before there is nothing to go back to.
+            if let Some(old) = old {
+                self.checkpoint_before(path, Some(old.as_deref()));
+                self.checkpoint_after(path);
+            }
             self.note_edit(path);
         }
         let (result, is_error) = {
@@ -1720,9 +1815,15 @@ impl Session {
         }
     }
 
-    async fn on_request(self: &Arc<Self>, method: &str, params: Value) -> Result<Value, RpcError> {
+    /// `taken_back` is cancelled when the agent no longer waits for the answer.
+    async fn on_request(
+        self: &Arc<Self>,
+        method: &str,
+        params: Value,
+        taken_back: &CancellationToken,
+    ) -> Result<Value, RpcError> {
         match method {
-            "session/request_permission" => Ok(self.agent_permission(&params).await),
+            "session/request_permission" => Ok(self.agent_permission(&params, taken_back).await),
             "fs/read_text_file" => self.fs_read(&params).await,
             "fs/write_text_file" => self.fs_write(&params).await,
             "terminal/create" => self.terminal_create(&params).await,
@@ -1762,7 +1863,11 @@ impl Session {
 
     /// Asks the user, or answers from the permission mode and rules, and returns the
     /// option the agent offered that matches.
-    async fn agent_permission(self: &Arc<Self>, params: &Value) -> Value {
+    async fn agent_permission(
+        self: &Arc<Self>,
+        params: &Value,
+        taken_back: &CancellationToken,
+    ) -> Value {
         let call = &params["toolCall"];
         let call_id = call["toolCallId"].as_str().unwrap_or_default().to_string();
         // The request may carry details the earlier tool_call did not.
@@ -1988,12 +2093,13 @@ impl Session {
                     paths_incomplete: matches!(kind, Some(ToolCallKind::Edit | ToolCallKind::Read))
                         && !paths_complete,
                     can_always,
-                    title: Some(title),
+                    // Version 2 words the question apart from the call it is about.
+                    title: Some(params["title"].as_str().map_or(title, str::to_string)),
                     scope: None,
                     secret: None,
                     removal,
                 };
-                let decision = self.ask_user(request).await;
+                let decision = self.ask_user_until(request, taken_back).await;
                 if let Some(PermissionDecision::AllowAlways { prefix }) = &decision {
                     match (permission_kind, &grant) {
                         (
@@ -2043,10 +2149,21 @@ impl Session {
 
     /// Shows a permission request and waits for the answer. `None` when the turn stopped.
     pub(super) async fn ask_user(&self, request: PermissionRequest) -> Option<PermissionDecision> {
+        self.ask_user_until(request, &CancellationToken::new())
+            .await
+    }
+
+    /// `ask_user` that also ends without an answer when `taken_back` is cancelled.
+    async fn ask_user_until(
+        &self,
+        request: PermissionRequest,
+        taken_back: &CancellationToken,
+    ) -> Option<PermissionDecision> {
         let waiting = lock(&self.data).cancel.clone().unwrap_or_default();
         let _one_at_a_time = tokio::select! {
             turn = self.ask_lock.lock() => turn,
             _ = waiting.cancelled() => return None,
+            _ = taken_back.cancelled() => return None,
         };
         let (answer, answered) = tokio::sync::oneshot::channel();
         let cancel = {
@@ -2059,6 +2176,7 @@ impl Session {
         let decision = tokio::select! {
             decision = answered => decision.ok(),
             _ = cancel.cancelled() => None,
+            _ = taken_back.cancelled() => None,
         };
         let running = {
             let mut data = lock(&self.data);
@@ -2416,10 +2534,12 @@ impl Session {
             crate::process::hide_window(&mut command);
             command
         };
+        // The agent's variables go in first: they are not for what isolates the command.
+        command.envs(env);
+        let mut command = (self.sandbox().command(command).await).map_err(|e| rpc(-32603, e))?;
         crate::process::for_session(&mut command, &self.id);
         command
             .current_dir(&run_in)
-            .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2622,6 +2742,17 @@ fn tool_result(
                     .strip_prefix(project)
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_else(|_| path.to_string());
+                if let Some(hunks) = item["patch"].as_str() {
+                    // The path a moved file left: its new one has the changes.
+                    if item["moved_to"].is_null() {
+                        if item["operation"] == "add" {
+                            created = Some((shown.clone(), acp_v2::added_text(hunks)));
+                        }
+                        diffs.push(format!("--- a/{shown}\n+++ b/{shown}\n{hunks}"));
+                    }
+                    paths.push(shown);
+                    continue;
+                }
                 let old = item["oldText"].as_str().unwrap_or_default();
                 let new = item["newText"].as_str().unwrap_or_default();
                 if item["oldText"].is_null() {
@@ -2856,6 +2987,12 @@ pub(crate) fn agent_mode(option: &AgentOption, mode: PermissionMode) -> Option<S
                 .map(|v| v.value.clone())
         })
     };
+    // Codex offers it only when Henia isolates it as a whole. Its other modes put an
+    // isolation of their own in between, which cannot start there. It asks Henia, whose
+    // mode answers.
+    if let Some(isolated) = find(&["external-sandbox"]) {
+        return Some(isolated);
+    }
     // No match: the narrowest mode, so a wider one picked before does not stay.
     find(wanted).or_else(|| {
         (mode != PermissionMode::FullAccess)
@@ -2900,7 +3037,8 @@ mod tests {
             "options":[{"optionId":"allow", "kind":"allow_once"}, {"optionId":"deny", "kind":"reject_once"}]
         });
         let observed = tokio::time::timeout(Duration::from_secs(3), async {
-            let permission = session.agent_permission(&params);
+            let never = CancellationToken::new();
+            let permission = session.agent_permission(&params, &never);
             tokio::pin!(permission);
             loop {
                 tokio::select! {
@@ -2970,12 +3108,13 @@ mod tests {
             })
         };
         let (one, two) = (params("call-1", "make one"), params("call-2", "make two"));
+        let never = CancellationToken::new();
         let stop = CancellationToken::new();
         let answers = tokio::time::timeout(Duration::from_secs(10), async {
             let both = async {
                 tokio::join!(
-                    session.agent_permission(&one),
-                    session.agent_permission(&two),
+                    session.agent_permission(&one, &never),
+                    session.agent_permission(&two, &never),
                     // Henia's own question shares the slot.
                     session.ask_once(PermissionKind::Tool, "henia", "call-3".into(), "make three", &stop)
                 )
@@ -3419,6 +3558,13 @@ mod tests {
             agent_mode(&codex, PermissionMode::AcceptEdits).as_deref(),
             Some("read-only")
         );
+        let isolated = option(&["read-only", "agent-full-access", "external-sandbox"]);
+        for mode in [PermissionMode::Ask, PermissionMode::FullAccess] {
+            assert_eq!(
+                agent_mode(&isolated, mode).as_deref(),
+                Some("external-sandbox")
+            );
+        }
         let claude = option(&["default", "acceptEdits", "plan", "bypassPermissions"]);
         assert_eq!(
             agent_mode(&claude, PermissionMode::AcceptEdits).as_deref(),

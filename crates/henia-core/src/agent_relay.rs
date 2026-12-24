@@ -70,13 +70,16 @@ pub fn package(input: &PackageInput<'_>) -> String {
         ),
     ];
     if let Some(goal) = users.first() {
-        out.push(format!("\n## Goal\n{}", clip(&goal.text, GOAL_CHARS)));
+        out.push(format!(
+            "\n## Goal\n{}",
+            crate::pull_request::closed(clip(&goal.text, GOAL_CHARS))
+        ));
     }
     if users.len() > 1 {
         let last = users[users.len() - 1];
         out.push(format!(
             "\n## Latest request\n{}",
-            clip(&last.text, GOAL_CHARS)
+            crate::pull_request::closed(clip(&last.text, GOAL_CHARS))
         ));
     }
     let summary = match input.summary {
@@ -305,6 +308,7 @@ impl Session {
                 ChatMessage::User(compact::transcript(None, &messages, 60_000)),
             ],
             tools: Vec::new(),
+            info: self.shared.stored_model_info(&provider_id, &model),
         });
         let mut ignore = |_: henia_provider::Delta<'_>| {};
         let _waiting_for_summary = self.shared.pool.suspend_work(&self.id);

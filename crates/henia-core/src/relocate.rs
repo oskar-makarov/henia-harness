@@ -17,8 +17,9 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// Never copied: it names the running app of the old folder, and a start on the new
-/// folder that found it would ask that app to show itself and end.
-const NOT_COPIED: &[&str] = &["instance.port"];
+/// folder that found it would ask that app to show itself and end. And what the isolation
+/// of commands makes again by itself: caches, and a copy of Git that is half links.
+const NOT_COPIED: &[&str] = &["instance.port", crate::sandbox::FOLDER];
 /// The app's identifier: its own folder in the system's settings folder.
 const APP_ID: &str = "app.henia.desktop";
 

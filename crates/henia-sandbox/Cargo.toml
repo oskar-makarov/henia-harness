@@ -1,0 +1,40 @@
+[package]
+name = "henia-sandbox"
+description = "Runs a command so that it can write only to the folders it is given, with what the operating system offers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Stands in for Henia's executable in the tests, which find it with `CARGO_BIN_EXE_*`.
+[[bin]]
+name = "sandbox_run"
+path = "tests/support/run.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.1.0"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Lowering a token, labelling files, Landlock and seccomp have no safe interface. They are
+# kept here, so that the rest of the workspace keeps its `forbid`.
+[lints.rust]
+unsafe_code = "deny"

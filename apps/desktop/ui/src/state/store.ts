@@ -23,7 +23,7 @@ import { answeredRequests } from '../lib/attention';
 const restored = loadWorkspace();
 const PANEL_TABS: PanelTab[] = ['plan', 'changes', 'terminal', 'agents', 'board', 'schedules', 'browser', 'preview', 'files', 'serial'];
 
-export type View = 'session' | 'welcome' | 'general' | 'appearance' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'promises' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
+export type View = 'session' | 'welcome' | 'general' | 'appearance' | 'updates' | 'about' | 'engines' | 'providers' | 'defaults' | 'permissions' | 'isolation' | 'prompt' | 'connectors' | 'skills' | 'import' | 'usage' | 'remote' | 'privacy' | 'memory' | 'support' | 'web' | 'processes' | 'card' | 'rules' | 'knowledge' | 'hooks' | 'quality' | 'promises' | 'styles' | 'relay' | 'tasks' | 'secrets' | 'data';
 export type PanelTab = 'plan' | 'changes' | 'terminal' | 'agents' | 'board' | 'schedules' | 'browser' | 'preview' | 'files' | 'serial';
 
 export type Theme = 'dark' | 'light';
@@ -248,7 +248,9 @@ export function familyOf(summaries: SessionInfo[], id: string): Set<string> {
   return ids;
 }
 
-const bySoonest = (a: Schedule, b: Schedule) => a.next_run - b.next_run;
+/** A task that events start has no time: it comes after the ones that have. */
+const nextRun = (s: Schedule) => (s.kind.type === 'event' ? Number.MAX_SAFE_INTEGER : s.next_run);
+export const bySoonest = (a: Schedule, b: Schedule) => nextRun(a) - nextRun(b);
 
 /** Events that arrive while a session history is loading. */
 const loading = new Map<string, Event[]>();

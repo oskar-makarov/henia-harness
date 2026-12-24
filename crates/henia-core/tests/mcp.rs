@@ -258,6 +258,8 @@ struct Auth {
     challenge: String,
     valid_token: String,
     refreshed: bool,
+    /// Who the sign-in answer says it is from, when not the server itself.
+    another_issuer: Option<String>,
 }
 
 /// An MCP server behind OAuth with discovery, registration, PKCE and refresh.
@@ -272,19 +274,23 @@ async fn oauth_server() -> (String, Arc<Mutex<Auth>>) {
         Json(json!({
             "issuer": base, "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"), "registration_endpoint": format!("{base}/register"),
-            "code_challenge_methods_supported": ["S256"]
+            "code_challenge_methods_supported": ["S256"],
+            "authorization_response_iss_parameter_supported": true
         }))
     }
     async fn register(Json(body): Json<Value>) -> Json<Value> {
         assert_eq!(body["token_endpoint_auth_method"], "none");
+        assert_eq!(body["application_type"], "native");
         Json(json!({ "client_id": "henia-client" }))
     }
     async fn authorize(State(s): State<S>, Query(q): Query<HashMap<String, String>>) -> Redirect {
         assert_eq!(q["client_id"], "henia-client");
         assert_eq!(q["code_challenge_method"], "S256");
-        s.lock().unwrap().challenge = q["code_challenge"].clone();
+        let mut auth = s.lock().unwrap();
+        auth.challenge = q["code_challenge"].clone();
+        let issuer = auth.another_issuer.as_ref().unwrap_or(&auth.base);
         Redirect::to(&format!(
-            "{}?code=the-code&state={}",
+            "{}?code=the-code&state={}&iss={issuer}",
             q["redirect_uri"], q["state"]
         ))
     }
@@ -868,4 +874,205 @@ async fn mcp_tools_follow_permissions() {
         .filter(|t| t["function"]["name"].as_str().unwrap().starts_with("mcp__"))
         .count();
     assert_eq!(tools, 3, "the model sees the server's tools");
+}
+
+#[tokio::test]
+async fn a_sign_in_answer_of_another_server_is_refused() {
+    let mut b = Bench::new();
+    let (base, auth) = oauth_server().await;
+    auth.lock().unwrap().another_issuer = Some("https://attacker.example".into());
+    let url = format!("{base}/mcp");
+    let server = b.add("Secured", McpTransport::Http { url }, vec![]).await;
+    let login = Command::McpLogin {
+        server_id: server.id.clone(),
+    };
+    let ResponseData::McpLoginStarted { url } = ok(&b.app, login).await else {
+        panic!()
+    };
+    reqwest::get(&url).await.unwrap();
+    let refused = |e: &Event| matches!(e, Event::McpServerUpdated { server } if server.error.as_deref().is_some_and(|e| e.contains("came from another server")));
+    b.until(|_, e| refused(e)).await;
+    assert!(
+        auth.lock().unwrap().valid_token.is_empty(),
+        "the code was not used"
+    );
+}
+
+/// Servers of both eras over stdio, each found out by itself.
+#[tokio::test]
+async fn stdio_servers_of_both_protocols_connect() {
+    let b = Bench::new();
+    for flag in ["--modern", "--exits", "--silent"] {
+        let transport = McpTransport::Stdio {
+            command: mock_mcp(),
+            args: vec![flag.into()],
+            cwd: None,
+        };
+        let server = b.add(flag, transport, vec![]).await;
+        assert_eq!(
+            server.status,
+            McpStatus::Connected,
+            "{flag}: {:?}",
+            server.error
+        );
+        assert_eq!((server.tools, server.resources, server.prompts), (3, 1, 1));
+        let read = Command::ReadMcpResource {
+            server_id: server.id,
+            uri: "mock://readme".into(),
+        };
+        let ResponseData::McpText { text } = ok(&b.app, read).await else {
+            panic!()
+        };
+        assert_eq!(text, "The readme text.");
+    }
+}
+
+/// A server of `2026-07-28` over HTTP: no handshake, no session, headers that must match.
+async fn modern_server(supported: &'static str) -> (String, Arc<Mutex<Vec<Value>>>) {
+    type S = (&'static str, Arc<Mutex<Vec<Value>>>);
+    async fn handle(
+        State((supported, seen)): State<S>,
+        headers: HeaderMap,
+        Json(message): Json<Value>,
+    ) -> Response {
+        seen.lock().unwrap().push(message.clone());
+        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        let refuse = |code: i64, data: Value| {
+            let error = json!({ "code": code, "message": "refused", "data": data });
+            let body = json!({ "jsonrpc": "2.0", "id": message["id"], "error": error });
+            (StatusCode::BAD_REQUEST, Json(body)).into_response()
+        };
+        let params = &message["params"];
+        let version = &params["_meta"]["io.modelcontextprotocol/protocolVersion"];
+        if header("mcp-protocol-version") != version.as_str()
+            || header("mcp-method") != message["method"].as_str()
+            || header("mcp-name") != params["name"].as_str()
+            || header("mcp-session-id").is_some()
+        {
+            return refuse(-32020, Value::Null);
+        }
+        if version != supported {
+            return refuse(
+                -32022,
+                json!({ "supported": [supported], "requested": version }),
+            );
+        }
+        let result = match message["method"].as_str().unwrap() {
+            "server/discover" => {
+                json!({ "supportedVersions": [supported], "capabilities": { "tools": {} } })
+            }
+            "tools/list" => json!({ "tools": [
+                { "name": "query", "inputSchema": { "type": "object", "properties": {
+                    "region": { "type": "string", "x-mcp-header": "Region" } } } },
+                { "name": "broken", "inputSchema": { "type": "object", "properties": {
+                    "region": { "type": "string", "x-mcp-header": "not a name" } } } }
+            ] }),
+            "tools/call" if params["requestState"].is_null() => {
+                json!({ "resultType": "input_required", "requestState": "again" })
+            }
+            "tools/call" => {
+                assert_eq!(params["requestState"], "again");
+                assert_eq!(params["arguments"]["region"], "\u{442}\u{443}\u{442}");
+                let region = header("mcp-param-region").unwrap_or("none");
+                json!({ "content": [{ "type": "text", "text": format!("region {region}") }] })
+            }
+            _ => json!({ "resources": [], "prompts": [] }),
+        };
+        let mut result = result;
+        if result["resultType"].is_null() {
+            result["resultType"] = json!("complete");
+        }
+        Json(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result })).into_response()
+    }
+    let seen = Arc::<Mutex<Vec<Value>>>::default();
+    let router = Router::new()
+        .route("/mcp", post(handle))
+        .with_state((supported, seen.clone()));
+    (serve(router).await, seen)
+}
+
+#[tokio::test]
+async fn a_server_without_a_handshake_gets_everything_with_each_request() {
+    let mut b = Bench::new();
+    let (http, seen) = modern_server("2026-07-28").await;
+    let url = format!("{http}/mcp");
+    let server = b.add("New", McpTransport::Http { url }, vec![]).await;
+    assert_eq!(server.status, McpStatus::Connected, "{:?}", server.error);
+    assert_eq!(server.tools, 1, "the tool with a broken header is left out");
+
+    let mock = MockServer::start(vec![
+        Reply::tool_calls(&[(
+            "q1",
+            "mcp__new__query",
+            "{\"region\":\"\u{442}\u{443}\u{442}\"}",
+        )]),
+        Reply::text("Done."),
+    ])
+    .await;
+    let provider = ProviderInput {
+        id: Some("p".into()),
+        name: "p".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        base_url: mock.url.clone(),
+        api_key: None,
+        role: Default::default(),
+    };
+    ok(&b.app, Command::SaveProvider { provider }).await;
+    let project = tempfile::tempdir().unwrap();
+    let create = Command::CreateSession {
+        group_id: None,
+        parent_id: None,
+        project_path: project.path().display().to_string(),
+        agent_id: None,
+        target: Some(RunTarget::Henia {
+            provider_id: "p".into(),
+            model: "m".into(),
+        }),
+    };
+    let ResponseData::Session { session } = ok(&b.app, create).await else {
+        panic!("session")
+    };
+    let session_id = session.info.id;
+    let mode = Command::SetPermissionMode {
+        session_id: session_id.clone(),
+        mode: PermissionMode::FullAccess,
+    };
+    ok(&b.app, mode).await;
+    let send = Command::SendMessage {
+        session_id,
+        text: "query".into(),
+        delivery: None,
+    };
+    ok(&b.app, send).await;
+    let Event::ToolCallFinished {
+        result, is_error, ..
+    } = b
+        .until(|_, e| matches!(e, Event::ToolCallFinished { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(!is_error, "{result:?}");
+    assert_eq!(
+        result,
+        ToolResult::Text {
+            text: "region =?base64?0YLRg9GC?=".into()
+        }
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|m| m["method"] != "initialize"));
+    assert!(seen
+        .iter()
+        .all(|m| m["params"]["_meta"]["io.modelcontextprotocol/clientInfo"]["name"] == "henia"));
+}
+
+#[tokio::test]
+async fn a_server_of_an_unknown_version_says_which() {
+    let b = Bench::new();
+    let (http, _) = modern_server("2031-01-01").await;
+    let url = format!("{http}/mcp");
+    let server = b.add("Future", McpTransport::Http { url }, vec![]).await;
+    assert_eq!(server.status, McpStatus::Failed);
+    let error = server.error.unwrap();
+    assert!(error.contains("2031-01-01"), "{error}");
 }

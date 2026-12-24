@@ -538,6 +538,7 @@ impl Session {
                 env: Vec::new(),
                 scrub: vault_side::scrubber(self),
                 session_id: self.id.clone(),
+                sandbox: self.sandbox(),
                 emit: {
                     let session = self.clone();
                     Arc::new(move |event| session.emit(event))

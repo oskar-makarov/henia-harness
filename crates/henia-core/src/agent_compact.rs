@@ -136,7 +136,10 @@ pub(super) fn transcript(previous: Option<&str>, messages: &[Message], max_chars
     let mut parts: Vec<String> = Vec::new();
     for message in messages {
         let part = match message.role {
-            Role::User => format!("USER:\n{}", clip(&message.text, MESSAGE_CHARS)),
+            Role::User => format!(
+                "USER:\n{}",
+                crate::pull_request::closed(clip(&message.text, MESSAGE_CHARS))
+            ),
             Role::Assistant => {
                 let mut text = format!("AGENT:\n{}", clip(&message.text, MESSAGE_CHARS));
                 for call in &message.tool_calls {
@@ -366,6 +369,7 @@ impl Session {
                 )),
             ],
             tools: Vec::new(),
+            info: self.shared.stored_model_info(&provider_id, &model),
         });
         let mut ignore = |_: henia_provider::Delta<'_>| {};
         let _work = match self

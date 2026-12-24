@@ -788,7 +788,11 @@ async fn run_attempt(
         .await
         .ok();
     let check = match check {
-        Some(command) if checking => Some(run_check(&command, Path::new(&copy.path)).await),
+        Some(command) if checking => {
+            let folder = Path::new(&copy.path);
+            let sandbox = shared.sandbox_in(&copy.origin_path, folder, &copy.owner_session_id);
+            Some(run_check_for(&command, folder, CHECK_TIMEOUT, &sandbox).await)
+        }
         _ => None,
     };
     let (cost_usd, tokens) = spending(&store.store, &child.id);
@@ -809,22 +813,31 @@ fn spending(store: &Store, session_id: &str) -> (f64, u64) {
     let family = usage::subtree(&sessions, session_id);
     let records = store.usage().unwrap_or_default();
     let totals = usage::totals(records.iter().filter(|r| family.contains(&r.session_id)));
-    (
-        totals.cost_usd,
-        totals.input_tokens + totals.output_tokens + totals.reasoning_tokens,
-    )
+    (totals.cost_usd, totals.input_tokens + totals.output_tokens)
 }
 
 /// Runs the user's check command in the copy. The user typed it, so it runs without asking,
 /// in the copy only, with a time limit.
-pub(crate) async fn run_check(command: &str, folder: &Path) -> CheckResult {
-    run_check_for(command, folder, CHECK_TIMEOUT).await
-}
-
-/// `run_check` with a time limit of the caller's.
-pub(crate) async fn run_check_for(command: &str, folder: &Path, limit: Duration) -> CheckResult {
+pub(crate) async fn run_check_for(
+    command: &str,
+    folder: &Path,
+    limit: Duration,
+    sandbox: &crate::sandbox::Sandbox,
+) -> CheckResult {
     let started = Instant::now();
-    let mut process = crate::tools::shell_command(command);
+    let isolated = sandbox.command(crate::tools::shell_command(command)).await;
+    let mut process = match isolated {
+        Ok(process) => process,
+        Err(output) => {
+            return CheckResult {
+                command: command.to_string(),
+                passed: false,
+                exit_code: None,
+                output,
+                duration_ms: 0,
+            }
+        }
+    };
     process
         .current_dir(folder)
         .stdin(Stdio::null())

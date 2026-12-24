@@ -256,6 +256,9 @@ pub(super) async fn project_status(shared: &Shared, space: &Space) -> Result<Val
 
 pub(super) async fn diagnostics(shared: &crate::app::Shared, id: &str) -> Result<Value, String> {
     let space = spaces::profile(&shared.store, id)?;
+    if space.adapter == crate::ssh_space::ADAPTER {
+        return crate::ssh_space::rpc(shared, &space, &json!({ "op": "diagnostics" })).await;
+    }
     let url = space
         .runtime_url
         .as_deref()
@@ -682,7 +685,10 @@ fn editor_request(
     expected_hash: Option<&str>,
     create: bool,
 ) -> Result<Value, String> {
-    if space.adapter != "web_platform" {
+    if !matches!(
+        space.adapter.as_str(),
+        "web_platform" | crate::ssh_space::ADAPTER
+    ) {
         return Err("Manual file editing needs an Office web workspace.".into());
     }
     if !space.projects.iter().any(|p| p.path == project_path)
@@ -755,6 +761,13 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                     "Choose a public document inside an authorized workspace project.".into(),
                 );
             }
+            if space.adapter == crate::ssh_space::ADAPTER {
+                let request = json!({"op":if read {"read_file"} else {"list_files"},"project":project_path,"path":if path.is_empty() {"."} else {&path}});
+                let data = crate::ssh_space::rpc(shared, &space, &request).await?;
+                return Ok(ResponseData::SpaceFiles {
+                    data: data.to_string(),
+                });
+            }
             let url = space
                 .runtime_url
                 .as_deref()
@@ -801,6 +814,12 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                 expected_hash.as_deref(),
                 create,
             )?;
+            if space.adapter == crate::ssh_space::ADAPTER {
+                let data = crate::ssh_space::rpc(shared, &space, &request).await?;
+                return Ok(ResponseData::SpaceFiles {
+                    data: data.to_string(),
+                });
+            }
             let url = space
                 .runtime_url
                 .as_deref()
@@ -936,6 +955,11 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             let found = spaces::profile(store, &space_id);
             profile.result(&found);
             let space = found?;
+            if space.adapter == crate::ssh_space::ADAPTER {
+                let opened = crate::ssh_space::open(shared, &space, &connection_id).await;
+                total.result(&opened);
+                return opened.map(|()| ResponseData::Ok);
+            }
             let mut credentials =
                 shared
                     .diagnostics
@@ -1048,6 +1072,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             if !valid_connection(&connection_id) {
                 return Err("Invalid workspace connection id.".into());
             }
+            shared.servers.close_channel(&connection_id);
             // Closing must not reconnect a dead browser just to dispose its socket.
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 spaces
@@ -1077,6 +1102,10 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
             }
             serde_json::from_str::<henia_protocol::ClientMessage>(&data)
                 .map_err(|_| "Invalid workspace protocol message.")?;
+            if space.adapter == crate::ssh_space::ADAPTER {
+                crate::ssh_space::send(shared, &connection_id, data).await?;
+                return Ok(ResponseData::Ok);
+            }
             let cdp = spaces.cdp(&space_id).await?;
             in_space(&cdp, &space, &send_script(&connection_id, &data)).await?;
             Ok(ResponseData::Ok)

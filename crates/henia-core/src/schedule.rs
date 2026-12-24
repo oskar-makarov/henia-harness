@@ -2,7 +2,8 @@
 //! loop whose agent picks its next run). A task runs in one session or in a new session
 //! per run, and has an ordered chain of engines: a run starts on the first one that is not
 //! limited and goes on on the next at a limit, an empty balance or when an engine is
-//! unavailable. Runs missed while the core was closed fold into one.
+//! unavailable. Runs missed while the core was closed fold into one. A task of the kind
+//! `Event` has no time: `events` says when it is due and what its run is about.
 
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 use crate::agent::Session;
 use crate::app::{NewSession, Shared};
+use crate::events::{self, Waiting};
 use crate::store::Store;
 use crate::{lock, new_id};
 
@@ -121,7 +123,7 @@ fn migrate(value: &mut Value) {
     value["kind"] = kind;
 }
 
-fn save(store: &Store, schedules: &[Schedule]) -> Result<(), String> {
+pub(crate) fn save(store: &Store, schedules: &[Schedule]) -> Result<(), String> {
     store.set_json_setting(KEY, &schedules)
 }
 
@@ -175,6 +177,23 @@ fn plan(new: &NewSchedule, created_by: &str, now: u64) -> Result<Plan, String> {
             start.unwrap_or(now)
         }
         ScheduleKind::Once => start.ok_or("Say when: a time, a delay or an interval.")?,
+        ScheduleKind::Event { .. } if agent => {
+            return Err("Only the user can make a task that events start.".into())
+        }
+        ScheduleKind::Event {
+            on, max_per_hour, ..
+        } => {
+            if on.is_empty() {
+                return Err("Choose at least one event.".into());
+            }
+            if !(1..=events::MAX_PER_HOUR).contains(max_per_hour) {
+                return Err(format!(
+                    "Events may start 1 to {} runs an hour.",
+                    events::MAX_PER_HOUR
+                ));
+            }
+            now
+        }
     };
     if let ScheduleKind::Cron { expr } = &kind {
         let cron = crate::cron::Cron::parse(expr)?;
@@ -200,6 +219,19 @@ fn plan(new: &NewSchedule, created_by: &str, now: u64) -> Result<Plan, String> {
         first,
         expires_at,
     })
+}
+
+/// Whether the branch of an event task is a name git takes: it goes to GitHub as it is.
+pub(crate) async fn check_event(new: &NewSchedule) -> Result<(), String> {
+    match &new.kind {
+        Some(ScheduleKind::Event {
+            branch: Some(branch),
+            ..
+        }) if !crate::pull_request::watch::branch_fits(branch).await => {
+            Err(format!("\"{branch}\" is not a name for a branch."))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn name_of(new: &NewSchedule) -> String {
@@ -276,7 +308,16 @@ pub fn create(
         notify: new.notify.unwrap_or(true),
         history: Vec::new(),
         created_at: now,
+        watch: None,
     };
+    let event = matches!(schedule.kind, ScheduleKind::Event { .. });
+    let schedule = Schedule {
+        watch: event.then(Default::default),
+        ..schedule
+    };
+    if event {
+        events::reset(store, &schedule.id);
+    }
     let mut schedules = load(store);
     schedules.push(schedule.clone());
     save(store, &schedules)?;
@@ -323,6 +364,10 @@ pub fn update(
         ScheduleKind::Every { minutes } => Some(minutes),
         _ => None,
     };
+    let event = matches!(plan.kind, ScheduleKind::Event { .. });
+    // Other events, or another project: what is there now is old news.
+    let anew =
+        event && (!same_watch(&schedule.kind, &plan.kind) || project_path != schedule.project_path);
     schedule.kind = plan.kind;
     schedule.next_run = plan.first;
     schedule.expires_at = plan.expires_at;
@@ -335,12 +380,34 @@ pub fn update(
     }
     schedule.notify = new.notify.unwrap_or(schedule.notify);
     schedule.done = false;
+    if anew || !event {
+        schedule.watch = event.then(Default::default);
+    }
     let changed = schedule.clone();
+    if anew {
+        events::reset(store, id);
+    }
     save(store, &schedules)?;
     Ok(changed)
 }
 
-/// Pauses or resumes a task. A run missed while paused runs once on resuming.
+/// Two kinds that watch for the same: only the limit of runs differs.
+fn same_watch(a: &ScheduleKind, b: &ScheduleKind) -> bool {
+    match (a, b) {
+        (
+            ScheduleKind::Event { on, branch, .. },
+            ScheduleKind::Event {
+                on: other,
+                branch: there,
+                ..
+            },
+        ) => on == other && branch == there,
+        _ => false,
+    }
+}
+
+/// Pauses or resumes a task. A run missed while paused runs once on resuming; events that
+/// happened meanwhile start nothing.
 pub fn set_paused(store: &Store, id: &str, paused: bool) -> Result<Schedule, String> {
     let mut schedules = load(store);
     let schedule = schedules
@@ -348,6 +415,10 @@ pub fn set_paused(store: &Store, id: &str, paused: bool) -> Result<Schedule, Str
         .find(|s| s.id == id)
         .ok_or("This schedule does not exist.")?;
     schedule.paused = paused;
+    if matches!(schedule.kind, ScheduleKind::Event { .. }) {
+        events::reset(store, id);
+        schedule.watch = Some(Default::default());
+    }
     let changed = schedule.clone();
     save(store, &schedules)?;
     Ok(changed)
@@ -424,6 +495,7 @@ pub(crate) fn after_run(schedule: &Schedule, now: u64) -> Option<u64> {
         ScheduleKind::Cron { expr } => crate::cron::next_local(expr, now).ok()?,
         // Planned again when the run ends, from what the agent says.
         ScheduleKind::SelfPaced { max_minutes, .. } => now + u64::from(*max_minutes) * 60_000,
+        ScheduleKind::Event { .. } => now,
         ScheduleKind::Once => return None,
     };
     let over = schedule.max_runs.is_some_and(|max| schedule.runs >= max)
@@ -504,10 +576,12 @@ fn due(shared: &Arc<Shared>) -> u64 {
             kept.push(schedule);
             continue;
         }
+        let event = matches!(schedule.kind, ScheduleKind::Event { .. });
         if schedule
             .expires_at
-            .is_some_and(|end| now > end && schedule.next_run > end)
+            .is_some_and(|end| now > end && (event || schedule.next_run > end))
         {
+            events::dropped(shared, &schedule);
             notify(
                 shared,
                 &schedule.session_id,
@@ -518,8 +592,19 @@ fn due(shared: &Arc<Shared>) -> u64 {
             changed = true;
             continue;
         }
-        if schedule.next_run > now {
-            wake = wake.min(schedule.next_run);
+        let at = match event {
+            false => schedule.next_run,
+            true => match events::due(&shared.store, &schedule, now) {
+                events::Due::Now => now,
+                events::Due::At(at) => at,
+                events::Due::Nothing => {
+                    kept.push(schedule);
+                    continue;
+                }
+            },
+        };
+        if at > now {
+            wake = wake.min(at);
             kept.push(schedule);
             continue;
         }
@@ -527,6 +612,7 @@ fn due(shared: &Arc<Shared>) -> u64 {
             match shared.session(&schedule.session_id) {
                 // The session is gone: so is its task, and the clients hear of it.
                 Err(_) => {
+                    events::dropped(shared, &schedule);
                     notify(
                         shared,
                         &schedule.session_id,
@@ -556,7 +642,10 @@ fn due(shared: &Arc<Shared>) -> u64 {
             }
         }
         lock(&shared.firing).insert(schedule.id.clone());
-        tokio::spawn(fire(shared.clone(), schedule.clone(), false));
+        let mut schedule = schedule;
+        let taken = events::take(&shared.store, &mut schedule, now);
+        changed |= !taken.is_empty();
+        tokio::spawn(fire(shared.clone(), schedule.clone(), false, taken));
         kept.push(schedule);
     }
     if changed {
@@ -568,8 +657,9 @@ fn due(shared: &Arc<Shared>) -> u64 {
 /// Runs a task now, whatever its next time.
 pub(crate) fn run_now(shared: &Arc<Shared>, id: &str) -> Result<(), String> {
     let _guard = lock(&shared.schedules_lock);
-    let schedule = load(&shared.store)
-        .into_iter()
+    let mut schedules = load(&shared.store);
+    let schedule = schedules
+        .iter_mut()
         .find(|s| s.id == id)
         .ok_or("This schedule does not exist.")?;
     if !lock(&shared.firing).insert(schedule.id.clone()) {
@@ -585,20 +675,30 @@ pub(crate) fn run_now(shared: &Arc<Shared>, id: &str) -> Result<(), String> {
             return Err("The task's session is busy. Try again when its turn ends.".into());
         }
     }
-    tokio::spawn(fire(shared.clone(), schedule, true));
+    // With what waits, if anything does; otherwise the instruction alone.
+    let taken = events::take(&shared.store, schedule, shared.clock.now_ms());
+    let schedule = schedule.clone();
+    if !taken.is_empty() {
+        save(&shared.store, &schedules)?;
+    }
+    tokio::spawn(fire(shared.clone(), schedule, true, taken));
     Ok(())
 }
 
 /// Starts one run and records it.
-async fn fire(shared: Arc<Shared>, schedule: Schedule, manual: bool) {
-    let started = start_run(&shared, &schedule).await;
+async fn fire(shared: Arc<Shared>, schedule: Schedule, manual: bool, taken: Vec<Waiting>) {
+    let started = start_run(&shared, &schedule, &taken).await;
+    let happened = events::run_events(&taken);
     {
         let _guard = lock(&shared.schedules_lock);
         let now = shared.clock.now_ms();
         let mut schedules = load(&shared.store);
         if let Some(stored) = schedules.iter_mut().find(|s| s.id == schedule.id) {
             let ran = match &started {
-                Ok(Started::Busy) => false,
+                Ok(Started::Busy) => {
+                    events::give_back(&shared.store, stored, taken);
+                    false
+                }
                 Ok(Started::Run {
                     session_id,
                     engine_label,
@@ -619,6 +719,7 @@ async fn fire(shared: Arc<Shared>, schedule: Schedule, manual: bool) {
                             outcome: TaskOutcome::Running,
                             switches: switches.clone(),
                             summary: String::new(),
+                            events: happened,
                         },
                     );
                     true
@@ -634,12 +735,15 @@ async fn fire(shared: Arc<Shared>, schedule: Schedule, manual: bool) {
                             outcome: TaskOutcome::Error,
                             switches: Vec::new(),
                             summary: clip(error, SUMMARY_CHARS),
+                            events: happened,
                         },
                     );
                     true
                 }
             };
-            if ran {
+            if !ran {
+                let _ = save(&shared.store, &schedules);
+            } else {
                 stored.runs += 1;
                 stored.last_run = Some(now);
                 if !manual {
@@ -749,7 +853,11 @@ fn local_time(at: u64) -> String {
         .unwrap_or_default()
 }
 
-async fn start_run(shared: &Arc<Shared>, schedule: &Schedule) -> Result<Started, String> {
+async fn start_run(
+    shared: &Arc<Shared>,
+    schedule: &Schedule,
+    taken: &[Waiting],
+) -> Result<Started, String> {
     let now = shared.clock.now_ms();
     let target = start_target(shared, &schedule.chain, now);
     let mut group_id = None;
@@ -821,7 +929,7 @@ async fn start_run(shared: &Arc<Shared>, schedule: &Schedule) -> Result<Started,
             min_minutes,
             max_minutes,
         } => format!("{}{}", schedule.prompt, pace_note(min_minutes, max_minutes)),
-        _ => schedule.prompt.clone(),
+        _ => events::message(&schedule.prompt, taken),
     };
     let chain = (!schedule.chain.is_empty()).then(|| ChainRun {
         targets: schedule.chain.clone(),
@@ -969,7 +1077,7 @@ pub(crate) fn run_ended(
     shared.schedules_changed.notify_one();
 }
 
-fn task_notice(shared: &Shared, schedule: &Schedule, outcome: TaskOutcome, text: &str) {
+pub(crate) fn task_notice(shared: &Shared, schedule: &Schedule, outcome: TaskOutcome, text: &str) {
     if !schedule.notify {
         return;
     }
@@ -988,7 +1096,7 @@ fn task_notice(shared: &Shared, schedule: &Schedule, outcome: TaskOutcome, text:
     );
 }
 
-fn notify(shared: &Shared, session_id: &str, event: Event) {
+pub(crate) fn notify(shared: &Shared, session_id: &str, event: Event) {
     let _ = shared.events.send((session_id.to_string(), event));
 }
 
@@ -1169,6 +1277,7 @@ mod tests {
             outcome,
             switches: Vec::new(),
             summary: String::new(),
+            events: Vec::new(),
         };
         task.history = vec![
             run(TaskOutcome::Finished),

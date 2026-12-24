@@ -147,8 +147,20 @@ function manifest(a) {
   }
 }
 
+/** `fetch` that tries again when the connection breaks. An answer of the server, good or bad, is final. */
+async function reach(url, options) {
+  for (let left = 5; ; left--) {
+    try {
+      return await fetch(url, options);
+    } catch (error) {
+      if (!left) throw error;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
 async function put(url, body, token) {
-  const r = await fetch(url, { method: 'PUT', body, headers: { Authorization: `Bearer ${token}` } });
+  const r = await reach(url, { method: 'PUT', body, headers: { Authorization: `Bearer ${token}` } });
   return r.status;
 }
 
@@ -158,7 +170,7 @@ const PART_SIZE = Number(process.env.HENIA_UPLOAD_PART_SIZE) || 50 * 1024 * 1024
 /** One file in parts (infra/update-worker multipart). Returns the final status; drops the upload on failure. */
 async function putParts(url, bytes, token) {
   const auth = { Authorization: `Bearer ${token}` };
-  const started = await fetch(`${url}?uploads`, { method: 'POST', headers: auth });
+  const started = await reach(`${url}?uploads`, { method: 'POST', headers: auth });
   if (started.status !== 201) return started.status;
   const { uploadId } = await started.json();
   const at = `${url}?uploadId=${encodeURIComponent(uploadId)}`;
@@ -168,18 +180,18 @@ async function putParts(url, bytes, token) {
       const chunk = bytes.subarray(offset, offset + PART_SIZE);
       let r;
       for (let attempt = 1; attempt <= 3; attempt++) {
-        r = await fetch(`${at}&partNumber=${n}`, { method: 'PUT', body: chunk, headers: auth }).catch(() => null);
+        r = await reach(`${at}&partNumber=${n}`, { method: 'PUT', body: chunk, headers: auth }).catch(() => null);
         if (r?.ok) break;
       }
       if (!r?.ok) throw new Error(`part ${n} answered ${r?.status ?? 'no response'}`);
       parts.push(await r.json());
       console.log(`  part ${n}/${Math.ceil(bytes.length / PART_SIZE)}`);
     }
-    const done = await fetch(at, { method: 'POST', body: JSON.stringify({ parts }), headers: { ...auth, 'content-type': 'application/json' } });
+    const done = await reach(at, { method: 'POST', body: JSON.stringify({ parts }), headers: { ...auth, 'content-type': 'application/json' } });
     if (done.status !== 201) throw Object.assign(new Error(`completing answered ${done.status}`), { status: done.status });
     return done.status;
   } catch (e) {
-    await fetch(at, { method: 'DELETE', headers: auth }).catch(() => {});
+    await reach(at, { method: 'DELETE', headers: auth }).catch(() => {});
     if (e.status) return e.status;
     throw e;
   }
@@ -196,7 +208,7 @@ async function checkListed(a, manifestFile) {
   const { platforms = {} } = JSON.parse(readFileSync(manifestFile, 'utf8'));
   for (const [platform, { url }] of Object.entries(platforms)) {
     const name = basename(new URL(url).pathname);
-    const r = await fetch(url, { method: 'HEAD' }).catch(() => null);
+    const r = await reach(url, { method: 'HEAD' }).catch(() => null);
     if (!r) problems.push(`${platform}: ${name} did not answer`);
     else if (r.status !== 200) problems.push(`${platform}: ${name} answered ${r.status}`);
     else if (sizes[name] != null && Number(r.headers.get('content-length')) !== sizes[name]) {

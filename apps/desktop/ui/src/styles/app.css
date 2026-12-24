@@ -651,6 +651,20 @@ button.appcard:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
 .task-day.on{background:var(--color-accent-subtle);border-color:var(--color-accent-border);color:var(--color-accent-text)}
 .task-day:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
 .task-raw{align-self:flex-start}
+.task-events{display:flex;flex-direction:column;gap:var(--space-3);min-width:0}
+.task-ev-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2) var(--space-3)}
+.task-when>button{padding-inline:var(--space-2);gap:var(--space-1)}
+.modal:has(.task-ed){max-width:calc(var(--size-panel) + var(--space-16) * 2)}
+.task-ev-list .cb-native{flex:none}
+.task-ev-more{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-3);align-items:end}
+.task-ev-more>.field:only-child{justify-self:start}
+.task-hook{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.task-hook-b{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2);min-width:0}
+.task-hook-b .pr-cmd{margin:0;max-width:100%;min-width:0}
+.task-hook-b .pr-cmd>.mono{min-width:0;font-size:var(--text-xs)}
+.task-hook-b .pr-cmd>.t3{flex:none;font-size:var(--text-xs)}
+.task-hook-a{display:flex;flex-wrap:wrap;gap:var(--space-1-5)}
+.task-sw>.btn{flex:none}
 .task-at{max-width:calc(var(--size-col-label) * 3)}
 .task-chain{display:flex;flex-direction:column;gap:var(--space-1);margin:0;padding:0;list-style:none}
 .task-link{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-control-md);padding:0 var(--space-1) 0 var(--space-2);border-radius:var(--rin);background:var(--color-fill);font-size:var(--text-sm)}
@@ -964,6 +978,8 @@ html.remote-page,.remote-page body{background-color:var(--color-canvas);overscro
   /* The first row is back, title and the panel button; the status and chips go under it. */
   .remote .main-h>*{order:1}
   .remote .main-h>.m-only,.remote .main-h>button:last-child{order:0}
+  /* A small phone with the keyboard open: the composer needs the second row of the header. */
+  html.short .remote .main-h>:not(.m-only,button:last-child,.pop:has(.ses-title)){display:none}
   .remote .main-h>.pop:has(.ses-title){order:0;flex:1 1 calc(100% - 2 * var(--size-touch) - var(--space-8));min-width:var(--size-control-sm)}
 }
 @media(max-width:360px){.remote .win-bar>.med{display:none}}
@@ -1814,3 +1830,10 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 @media (max-width:640px){.ask .ask-options .btn{min-height:var(--size-touch)}}
 .ask textarea.input{margin-top:var(--space-3)}
 .push-note{max-width:var(--size-menu,18rem);padding:var(--space-1) var(--space-3);white-space:normal}
+
+/* Command isolation */
+.iso-scope .seg{min-width:0}
+.iso-scope .seg button{max-width:28ch}
+.iso-set{display:contents;border:0}
+.iso-set.is-off>*{opacity:.55}
+.iso-follows{margin-block-end:var(--space-3)}

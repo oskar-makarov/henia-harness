@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use henia_protocol::{
     Command, Delivery, EvidenceFileStatus, PullRequest, PullRequestBlock, PullRequestChange,
-    PullRequestDraft, PullRequestFix, PullRequestSend, PullRequestState, PullRequestTexts,
-    PullRequestView, ResponseData,
+    PullRequestCheck, PullRequestDraft, PullRequestFix, PullRequestSend, PullRequestState,
+    PullRequestTexts, PullRequestView, ResponseData,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -32,8 +32,10 @@ use crate::{evidence, lock, new_id, now_ms, safe_git, workspace};
 mod fix;
 #[path = "pull_request_state.rs"]
 mod state;
+#[path = "pull_request_watch.rs"]
+pub(crate) mod watch;
 
-pub(crate) use fix::own_words;
+pub(crate) use fix::{closed, event_message, own_words};
 
 /// Between two looks at GitHub for one session.
 const FRESH_MS: u64 = 45_000;
@@ -565,11 +567,20 @@ async fn graphql(
     query: &str,
     variables: Value,
 ) -> Result<Value, Trouble> {
+    Ok(graphql_data(project, host, query, variables).await?["repository"].clone())
+}
+
+async fn graphql_data(
+    project: &Path,
+    host: &str,
+    query: &str,
+    variables: Value,
+) -> Result<Value, Trouble> {
     let body = json!({ "query": query, "variables": variables });
     let text = api(project, host, &["graphql"], Some(body), None).await?;
     let answer: Value = serde_json::from_str(&text)
         .map_err(|_| Trouble::Error("gh gave an answer that is not JSON.".into()))?;
-    Ok(answer["data"]["repository"].clone())
+    Ok(answer["data"].clone())
 }
 
 /// The repository a pull request goes to, and what is public.
@@ -1141,6 +1152,36 @@ async fn at_rest(shared: &Arc<Shared>, root: &Path) -> Result<(), String> {
 // ---------------------------------------------------------------------------------------
 // Back to the agent
 
+/// The failed checks with the ends of their logs, without values of secrets.
+async fn failures(
+    shared: &Shared,
+    project: &Path,
+    host: &str,
+    repo: &str,
+    failed: &[PullRequestCheck],
+) -> String {
+    let scrubber = shared.vault.scrubber();
+    let mut logs = Vec::new();
+    let mut read = 0;
+    for check in failed {
+        let job = check
+            .url
+            .as_deref()
+            .filter(|_| check.log && read < MAX_LOGS);
+        let mut log = None;
+        if let Some(job) = job.and_then(fix::job_of) {
+            let path = format!("repos/{repo}/actions/jobs/{job}/logs");
+            log = api(project, host, &[&path], None, Some(400_000))
+                .await
+                .ok()
+                .map(|text| fix::excerpt(&scrubber.scrub(&fix::bare(&text))));
+            read += usize::from(log.is_some());
+        }
+        logs.push(log);
+    }
+    fix::failures(failed, &logs)
+}
+
 async fn give_to_agent(
     shared: &Arc<Shared>,
     session_id: &str,
@@ -1160,26 +1201,14 @@ async fn give_to_agent(
             if pull.failed.is_empty() {
                 return Err("No check of the pull request has failed.".into());
             }
-            let scrubber = shared.vault.scrubber();
-            let mut logs = Vec::new();
-            let mut read = 0;
-            for check in &pull.failed {
-                let job = check
-                    .url
-                    .as_deref()
-                    .filter(|_| check.log && read < MAX_LOGS);
-                let mut log = None;
-                if let Some(job) = job.and_then(fix::job_of) {
-                    let path = format!("repos/{}/actions/jobs/{job}/logs", pull.repo);
-                    log = api(&project, &local.remote.host, &[&path], None, Some(400_000))
-                        .await
-                        .ok()
-                        .map(|text| fix::excerpt(&scrubber.scrub(&fix::bare(&text))));
-                    read += usize::from(log.is_some());
-                }
-                logs.push(log);
-            }
-            fix::failures(&pull, &logs)
+            failures(
+                shared,
+                &project,
+                &local.remote.host,
+                &pull.repo,
+                &pull.failed,
+            )
+            .await
         }
         PullRequestFix::Remarks => {
             if pull.remarks.is_empty() {

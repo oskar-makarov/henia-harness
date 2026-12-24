@@ -255,7 +255,7 @@ fn read_chunks(
     });
 }
 
-/// ACP's `authenticate`: the agent opens the sign-in page itself and says where on stderr.
+/// ACP's `authenticate` (`auth/login` in version 2): the agent opens the sign-in page itself and says where on stderr.
 async fn run_acp(
     launch: &Launch,
     method: Option<&str>,
@@ -267,35 +267,39 @@ async fn run_acp(
     let (conn, _incoming) =
         crate::acp::Connection::spawn_watched(launch, &home, ProcessKind::Agent, Some(lines))?;
     let result = async {
-        let init = conn.request(
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {
-                    "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false
-                },
-                "clientInfo": { "name": "henia", "title": "Henia", "version": env!("CARGO_PKG_VERSION") }
-            }),
-        );
-        let init = match tokio::time::timeout(START_TIMEOUT, watch(init, &mut stderr, progress, cancel)).await {
-            Ok(Some(Ok(init))) => init,
-            Ok(Some(Err(e))) => return Err(format!("{} did not start: {}", launch.name, e.message)),
-            Ok(None) => return Ok(()),
-            Err(_) => {
-                return Err(progress.last_words().map_or_else(
-                    || format!("{} did not start in time.", launch.name),
-                    |words| format!("{} did not start in time: {words}", launch.name),
-                ))
-            }
-        };
+        let capabilities = json!({
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "terminal": false
+        });
+        let init = crate::acp_v2::initialize(&conn, &capabilities, crate::acp_v2::newest_first());
+        let (version, init) =
+            match tokio::time::timeout(START_TIMEOUT, watch(init, &mut stderr, progress, cancel))
+                .await
+            {
+                Ok(Some(Ok(init))) => init,
+                Ok(Some(Err(e))) => {
+                    return Err(format!("{} did not start: {}", launch.name, e.message))
+                }
+                Ok(None) => return Ok(()),
+                Err(_) => {
+                    return Err(progress.last_words().map_or_else(
+                        || format!("{} did not start in time.", launch.name),
+                        |words| format!("{} did not start in time: {words}", launch.name),
+                    ))
+                }
+            };
         let method_id = pick_method(&init["authMethods"], method).ok_or_else(|| {
             format!(
                 "{} offers no sign-in through the browser. Open its sign-in in a terminal.",
                 launch.name
             )
         })?;
-        let authenticate = conn.request("authenticate", json!({ "methodId": method_id }));
+        let login = if version >= 2 {
+            "auth/login"
+        } else {
+            "authenticate"
+        };
+        let authenticate = conn.request(login, json!({ "methodId": method_id }));
         match watch(authenticate, &mut stderr, progress, cancel).await {
             Some(result) => result.map(|_| ()).map_err(|e| e.message),
             None => Ok(()),
@@ -333,16 +337,21 @@ async fn watch<T>(
 /// gateway or a terminal command.
 fn pick_method(methods: &Value, wanted: Option<&str>) -> Option<String> {
     let methods = methods.as_array()?;
-    let id = |m: &Value| m["id"].as_str().map(str::to_string);
+    // `methodId` in version 2 of the protocol.
+    let id = |m: &Value| {
+        let id = m["methodId"].as_str().or_else(|| m["id"].as_str());
+        id.map(str::to_string)
+    };
+    // One that runs in a terminal is never asked for over the protocol.
+    let mut methods = methods.iter().filter(|m| m["type"] != "terminal");
     if let Some(wanted) = wanted {
-        if let Some(found) = methods.iter().find(|m| m["id"] == wanted) {
+        if let Some(found) = methods.clone().find(|m| id(m).as_deref() == Some(wanted)) {
             return id(found);
         }
     }
     methods
-        .iter()
         .find(|m| {
-            let name = m["id"].as_str().unwrap_or_default().to_lowercase();
+            let name = id(m).unwrap_or_default().to_lowercase();
             let meta = &m["_meta"];
             !name.contains("key")
                 && !name.contains("vertex")
@@ -574,5 +583,10 @@ mod tests {
             ),
             None
         );
+        let second = json!([
+            { "methodId": "in-terminal", "type": "terminal" },
+            { "methodId": "browser", "type": "agent" }
+        ]);
+        assert_eq!(pick_method(&second, None).as_deref(), Some("browser"));
     }
 }

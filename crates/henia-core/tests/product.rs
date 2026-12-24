@@ -21,6 +21,7 @@ fn venice_is_told_not_to_add_its_own_system_prompt() {
         model: "m".into(),
         messages: vec![ChatMessage::System("Only this.".into())],
         tools: Vec::new(),
+        info: None,
     };
     let venice =
         Provider::new(ProviderKind::Venice, "http://127.0.0.1:9", None).chat_body(&request);

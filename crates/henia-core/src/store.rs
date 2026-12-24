@@ -1,6 +1,6 @@
 //! SQLite storage: sessions, messages, the event log, providers, permission rules, settings.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Display;
 use std::path::Path;
 use std::sync::Mutex;
@@ -9,6 +9,7 @@ use henia_protocol::{
     Event, Message, PlanItem, ProviderKind, ProviderRole, QueuedInput, SessionInfo, TimedEvent,
     UsageRecord,
 };
+use henia_provider::NativeTurn;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS permission_rules (
     project_path TEXT NOT NULL, prefix TEXT NOT NULL, PRIMARY KEY (project_path, prefix));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS review_drafts (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS native_turns (
+    session_id TEXT NOT NULL, message_id TEXT NOT NULL, body TEXT NOT NULL,
+    PRIMARY KEY (session_id, message_id));
 CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
 ";
 
@@ -214,6 +218,54 @@ impl Store {
         Ok(())
     }
 
+    /// The answers of the session as a native API sent them, by message id.
+    pub fn native_turns(&self, session_id: &str) -> Result<HashMap<String, NativeTurn>, String> {
+        let conn = lock(&self.conn);
+        let mut query = conn
+            .prepare("SELECT message_id, body FROM native_turns WHERE session_id = ?1")
+            .map_err(err)?;
+        let rows = query
+            .query_map(params![session_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(err)?;
+        Ok(rows
+            .filter_map(|row| {
+                let (id, body) = row.ok()?;
+                Some((id, serde_json::from_str(&body).ok()?))
+            })
+            .collect())
+    }
+
+    pub fn save_native_turn(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        turn: &NativeTurn,
+    ) -> Result<(), String> {
+        if self.is_purged(session_id) {
+            return Ok(());
+        }
+        let body = serde_json::to_string(turn).map_err(err)?;
+        lock(&self.conn)
+            .execute(
+                "INSERT OR REPLACE INTO native_turns (session_id, message_id, body) VALUES (?1, ?2, ?3)",
+                params![session_id, message_id, body],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    pub fn clear_native_turns(&self, session_id: &str) -> Result<(), String> {
+        lock(&self.conn)
+            .execute(
+                "DELETE FROM native_turns WHERE session_id = ?1",
+                params![session_id],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
     pub fn delete_message(&self, session_id: &str, id: &str) -> Result<(), String> {
         let conn = lock(&self.conn);
         if let Some(seq) = message_seq(&conn, session_id, id)? {
@@ -312,6 +364,7 @@ impl Store {
         .map_err(err)?;
         for table in [
             "messages",
+            "native_turns",
             "events",
             "forks",
             "checkpoints",

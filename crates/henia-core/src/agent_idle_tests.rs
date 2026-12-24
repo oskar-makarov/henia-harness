@@ -44,8 +44,10 @@ async fn fixture() -> (Arc<Session>, Arc<AgentLink>, tempfile::TempDir) {
     )
     .unwrap();
     let link = Arc::new(AgentLink {
+        sandbox: None,
         conn,
         acp_session: "idle-test".into(),
+        v2: Default::default(),
         generation: AtomicU64::new(1),
         idle_cancel: Mutex::new(CancellationToken::new()),
         legacy: HashMap::new(),

@@ -5,12 +5,15 @@
 //! Henia's own tools through the MCP server Henia gave it (over HTTP or the stdio relay)
 //! and answers with what it got; `spoof` asks about a shell call titled like one of them.
 //! `--no-models` hides the options; `--newer-models` names one more model.
+//! `--v2` speaks only version 2 of the protocol, `--both` either; the scenarios stay the
+//! same and are translated on the way out.
 //! Run with `--say <text>` it only prints the text (used as the terminal command).
 
 use std::io::{BufRead, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 struct Agent {
@@ -24,6 +27,12 @@ struct Agent {
     limited: bool,
     /// The MCP servers Henia gave the session.
     servers: Vec<Value>,
+    /// The client agreed on version 2.
+    v2: bool,
+    session: String,
+    prompts: u64,
+    /// Version 2: commands the agent ran itself, with their output and exit code.
+    ran: Vec<(String, i64)>,
 }
 
 fn send(message: Value) {
@@ -34,9 +43,79 @@ fn send(message: Value) {
 
 impl Agent {
     fn update(&self, update: Value) {
+        let update = if self.v2 {
+            second_version(update, &self.cwd)
+        } else {
+            update
+        };
+        self.update_of(&self.session, update);
+    }
+
+    fn update_of(&self, session: &str, update: Value) {
         send(
-            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": update } }),
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": session, "update": update } }),
         );
+    }
+
+    fn state(&self, state: &str, more: Value) {
+        let mut update = json!({ "sessionUpdate": "state_update", "state": state });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            update[key] = value.clone();
+        }
+        self.update_of(&self.session, update);
+    }
+
+    /// Version 2 has no files and terminals of the client: the agent does it itself and
+    /// shows the terminal.
+    fn own_work(&mut self, method: &str, params: &Value) -> Value {
+        let path = params["path"].as_str().unwrap_or_default();
+        let result = match method {
+            "fs/read_text_file" => json!({ "content": std::fs::read_to_string(path).unwrap() }),
+            "fs/write_text_file" => {
+                std::fs::write(path, params["content"].as_str().unwrap()).unwrap();
+                json!({})
+            }
+            "terminal/create" => {
+                let program = params["command"].as_str().unwrap();
+                let args = params["args"].as_array().into_iter().flatten();
+                let output = std::process::Command::new(program)
+                    .args(args.map(|a| a.as_str().unwrap()))
+                    .current_dir(&self.cwd)
+                    .output()
+                    .unwrap();
+                let code = i64::from(output.status.code().unwrap_or(-1));
+                let id = format!("term{}", self.ran.len());
+                self.update_of(
+                    &self.session,
+                    json!({ "sessionUpdate": "terminal_update", "terminalId": id,
+                    "command": program, "cwd": self.cwd }),
+                );
+                for part in output.stdout.chunks(5) {
+                    self.update_of(
+                        &self.session,
+                        json!({ "sessionUpdate": "terminal_output_chunk", "terminalId": id,
+                        "data": base64::engine::general_purpose::STANDARD.encode(part) }),
+                    );
+                }
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                self.ran.push((text, code));
+                json!({ "terminalId": id })
+            }
+            _ => {
+                let id = params["terminalId"].as_str().unwrap_or_default();
+                let n: usize = id.trim_start_matches("term").parse().unwrap();
+                let (text, code) = self.ran[n].clone();
+                if method == "terminal/wait_for_exit" {
+                    self.update_of(
+                        &self.session,
+                        json!({ "sessionUpdate": "terminal_update", "terminalId": id,
+                        "exitStatus": { "exitCode": code } }),
+                    );
+                }
+                json!({ "output": text, "exitCode": code })
+            }
+        };
+        json!({ "result": result })
     }
 
     fn chunk(&self, text: &str) {
@@ -44,13 +123,30 @@ impl Agent {
     }
 
     /// Sends a request to the client and waits for its answer, noting a cancel on the way.
-    fn call(&mut self, method: &str, params: Value) -> Value {
+    fn call(&mut self, method: &str, mut params: Value) -> Value {
+        params["sessionId"] = json!(self.session);
+        let blocks = self.v2 && method == "session/request_permission";
+        if self.v2 && !blocks {
+            return self.own_work(method, &params);
+        }
+        if blocks {
+            let mut call = params["toolCall"].take();
+            if let Some(content) = call.get_mut("content") {
+                *content = second_content(content, &self.cwd);
+            }
+            params = json!({ "sessionId": self.session, "title": "May I?", "options": params["options"],
+                "subject": { "type": "tool_call", "toolCall": call } });
+            self.state("requires_action", json!({}));
+        }
         self.next_id += 1;
         let id = format!("c{}", self.next_id);
         send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         loop {
             let message = self.inbox.recv().expect("client gone");
             if message["id"] == id && message.get("method").is_none() {
+                if blocks {
+                    self.state("running", json!({}));
+                }
                 return message;
             }
             if message["method"] == "session/cancel" {
@@ -129,6 +225,48 @@ impl Agent {
         }
         if let Some(steps) = text.strip_prefix("steps ") {
             return self.steps(&serde_json::from_str(steps).expect("steps"));
+        }
+        if text == "withdraw" {
+            // Asks, and takes the question back before it is answered.
+            let id = "taken-back";
+            send(
+                json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
+                "sessionId": self.session, "title": "Run it?", "options": [{ "optionId": "a1", "name": "Allow", "kind": "allow_once" }],
+                "subject": { "type": "command", "command": "make it", "cwd": self.cwd } } }),
+            );
+            let ready = std::path::Path::new(&self.cwd).join("asked");
+            while !ready.exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            send(
+                json!({ "jsonrpc": "2.0", "method": "$/cancel_request", "params": { "requestId": id } }),
+            );
+            let answer = self.inbox.recv().expect("client gone");
+            assert_eq!(answer["id"], id);
+            self.chunk(&format!(
+                "outcome {}",
+                answer["result"]["outcome"]["outcome"]
+            ));
+            return "end_turn";
+        }
+        if text == "delegate" {
+            // A child session: its updates are its own.
+            self.update_of(
+                &self.session,
+                json!({ "sessionUpdate": "subagent_update", "sessionId": "kid", "title": "Kid" }),
+            );
+            self.update_of(
+                "kid",
+                json!({ "sessionUpdate": "state_update", "state": "running" }),
+            );
+            self.update_of(
+                "kid",
+                json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                "content": { "type": "text", "text": "child text" } }),
+            );
+            self.update_of("kid", json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" }));
+            self.chunk("parent text");
+            return "end_turn";
         }
         if text.contains("VERDICT: approve or changes") {
             return self.review(text);
@@ -457,10 +595,15 @@ impl Agent {
             let id = format!("step{n}-{}", self.next_id);
             if let Some(path) = step["write"].as_str() {
                 let path = std::path::Path::new(&self.cwd).join(path);
-                std::fs::write(path, step["text"].as_str().unwrap()).unwrap();
+                let written = std::fs::write(path, step["text"].as_str().unwrap());
+                let status = if written.is_ok() {
+                    "completed"
+                } else {
+                    "failed"
+                };
                 self.update(
                     json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Work",
-                    "kind": "other", "status": "completed" }),
+                    "kind": "other", "status": status }),
                 );
             } else if let Some(line) = step["terminal"].as_str() {
                 let title = step["command"].as_str().unwrap_or(line);
@@ -470,7 +613,7 @@ impl Agent {
                 );
                 let created = self.call(
                     "terminal/create",
-                    json!({ "sessionId": "s1", "command": line, "cwd": self.cwd }),
+                    json!({ "sessionId": "s1", "command": line, "cwd": self.cwd, "env": step["env"] }),
                 );
                 let terminal = created["result"]["terminalId"].clone();
                 self.update(
@@ -708,6 +851,10 @@ fn main() {
         mode: "ask".into(),
         limited: false,
         servers: Vec::new(),
+        v2: false,
+        session: "s1".into(),
+        prompts: 0,
+        ran: Vec::new(),
     };
     while let Ok(message) = agent.inbox.recv() {
         let id = message["id"].clone();
@@ -725,6 +872,29 @@ fn main() {
             "initialize" => {
                 // `--mcp-http`: the agent takes remote MCP servers from the client.
                 let http = std::env::args().any(|a| a == "--mcp-http");
+                let only_second = args.iter().any(|a| a == "--v2");
+                let asked = params["protocolVersion"].as_u64().unwrap_or(0);
+                if only_second && asked < 2 {
+                    send(
+                        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32022, "message": "Unsupported protocol version",
+                        "data": { "requested": asked, "supported": [2] } } }),
+                    );
+                    continue;
+                }
+                if asked >= 2 && (only_second || args.iter().any(|a| a == "--both")) {
+                    assert!(
+                        params["info"]["name"].is_string() && params["capabilities"].is_object()
+                    );
+                    agent.v2 = true;
+                    let mut mcp = json!({ "stdio": {} });
+                    if http {
+                        mcp["http"] = json!({});
+                    }
+                    let answer = json!({ "protocolVersion": 2, "info": { "name": "mock", "version": "1" },
+                        "capabilities": { "session": { "mcp": mcp, "fork": {} } }, "authMethods": [] });
+                    send(json!({ "jsonrpc": "2.0", "id": id, "result": answer }));
+                    continue;
+                }
                 json!({ "protocolVersion": 1,
                 "agentCapabilities": { "loadSession": args.iter().any(|a| a == "--external-history"), "mcpCapabilities": { "http": http } },
                 "agentInfo": { "name": "mock", "version": "1" }, "authMethods": [] })
@@ -745,7 +915,13 @@ fn main() {
                     .as_str()
                     .unwrap_or_default()
                     .replace('\\', "/");
-                json!({ "sessionId": uuid::Uuid::new_v4().to_string(), "configOptions": agent.config() })
+                if agent.v2 {
+                    assert!(agent.servers.iter().all(|s| s["type"].is_string()));
+                    agent.session = uuid::Uuid::new_v4().to_string();
+                    json!({ "sessionId": agent.session, "configOptions": second_config(agent.config()) })
+                } else {
+                    json!({ "sessionId": uuid::Uuid::new_v4().to_string(), "configOptions": agent.config() })
+                }
             }
             "session/fork" => {
                 if args.iter().any(|a| a == "--fork-error") {
@@ -755,6 +931,41 @@ fn main() {
                     continue;
                 }
                 json!({"sessionId":uuid::Uuid::new_v4().to_string()})
+            }
+            "session/resume" if agent.v2 => {
+                agent.cwd = params["cwd"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace('\\', "/");
+                agent.session = params["sessionId"].as_str().unwrap_or_default().into();
+                if args.iter().any(|a| a == "--external-load-error")
+                    || !args.iter().any(|a| a == "--external-history")
+                {
+                    send(
+                        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": "Unknown session" } }),
+                    );
+                    continue;
+                }
+                if params["replayFrom"]["type"] == "start" {
+                    let whole = |kind: &str, id: &str, text: &str| {
+                        json!({ "sessionUpdate": kind, "messageId": id,
+                        "content": [{ "type": "text", "text": text }] })
+                    };
+                    agent.update_of(
+                        &agent.session,
+                        whole("user_message", "u1", "Original question"),
+                    );
+                    agent.update_of(
+                        &agent.session,
+                        whole("agent_message", "a1", "Original answer."),
+                    );
+                    agent.update_of(
+                        &agent.session,
+                        json!({ "sessionUpdate": "replay_complete" }),
+                    );
+                }
+                agent.state("idle", json!({ "stopReason": "end_turn" }));
+                json!({ "configOptions": second_config(agent.config()) })
             }
             "session/load" => {
                 agent.cwd = params["cwd"]
@@ -781,7 +992,40 @@ fn main() {
                     Some("mode") => agent.mode = value,
                     _ => {}
                 }
-                json!({ "configOptions": agent.config() })
+                if agent.v2 {
+                    assert_eq!(params["type"], "id");
+                    json!({ "configOptions": second_config(agent.config()) })
+                } else {
+                    json!({ "configOptions": agent.config() })
+                }
+            }
+            "session/prompt" if agent.v2 => {
+                agent.prompts += 1;
+                let message_id = format!("u{}", agent.prompts);
+                let answer =
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "messageId": message_id } });
+                // The answer may come first or last: both are allowed.
+                let late = agent.prompts.is_multiple_of(2);
+                if !late {
+                    send(answer.clone());
+                }
+                agent.state("running", json!({}));
+                agent.update_of(&agent.session, json!({ "sessionUpdate": "user_message", "messageId": message_id, "content": params["prompt"] }));
+                let text = params["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let end = if text.contains("limit") && !agent.limited {
+                    agent.limited = true;
+                    json!({ "stopReason": "error", "error": { "code": -32603, "message": "Usage limit reached. Try again later." } })
+                } else {
+                    json!({ "stopReason": agent.prompt(&text) })
+                };
+                agent.state("idle", end);
+                if late {
+                    send(answer);
+                }
+                continue;
             }
             "session/prompt" => {
                 if args.iter().any(|a| a == "--no-review") {
@@ -855,4 +1099,54 @@ fn idle_child(args: &[&str]) -> std::process::Child {
         command.creation_flags(0x0800_0000);
     }
     command.spawn().unwrap()
+}
+
+/// An update of version 1 as version 2 words it.
+fn second_version(mut update: Value, cwd: &str) -> Value {
+    match update["sessionUpdate"].as_str().unwrap_or_default() {
+        "tool_call" => update["sessionUpdate"] = json!("tool_call_update"),
+        "agent_thought_chunk" => update["messageId"] = json!("m1"),
+        "plan" => {
+            return json!({ "sessionUpdate": "plan_update",
+                "plan": { "type": "items", "planId": "p1", "entries": update["entries"] } })
+        }
+        _ => {}
+    }
+    if let Some(content) = update.get_mut("content").filter(|c| c.is_array()) {
+        *content = second_content(content, cwd);
+    }
+    update
+}
+
+/// Diffs of version 2 are patches with absolute paths.
+fn second_content(content: &Value, cwd: &str) -> Value {
+    let list = content.as_array().into_iter().flatten().map(|item| {
+        if item["type"] != "diff" {
+            return item.clone();
+        }
+        let path = item["path"].as_str().unwrap();
+        let path = if path.starts_with(cwd) {
+            path.to_string()
+        } else {
+            format!("{cwd}/{path}")
+        };
+        let (old, new) = (item["oldText"].as_str(), item["newText"].as_str().unwrap());
+        let from = if old.is_some() { path.as_str() } else { "/dev/null" };
+        let patch = similar::TextDiff::from_lines(old.unwrap_or_default(), new)
+            .unified_diff()
+            .header(from, &path)
+            .to_string();
+        json!({ "type": "diff",
+            "changes": [{ "operation": if old.is_some() { "modify" } else { "add" }, "path": path }],
+            "patch": { "format": "git_patch", "text": format!("diff --git {path} {path}\n{patch}") } })
+    });
+    list.collect()
+}
+
+fn second_config(mut options: Value) -> Value {
+    for option in options.as_array_mut().into_iter().flatten() {
+        let id = option.as_object_mut().unwrap().remove("id").unwrap();
+        option["configId"] = id;
+    }
+    options
 }

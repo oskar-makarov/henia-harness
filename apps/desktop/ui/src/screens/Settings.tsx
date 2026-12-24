@@ -25,6 +25,7 @@ import { Secrets } from './Secrets';
 import { Processes } from './Processes';
 import { DataPage } from './DataFolder';
 import { CardPage, HooksPage, KnowledgePage, PromisesPage, QualityPage, RulesPage, StylesPage } from './Project';
+import { IsolationPage } from './Isolation';
 import { Relay } from './Relay';
 
 // The QR encoder is loaded only when Remote access opens.
@@ -62,6 +63,7 @@ const GROUPS: { title: Key; items: Item[] }[] = [
     title: 'settings.group.safety',
     items: [
       { id: 'permissions', icon: 'shield', label: 'perm.title' },
+      { id: 'isolation', icon: 'lock', label: 'isolation.title' },
       { id: 'secrets', icon: 'key', label: 'settings.secrets' },
       { id: 'privacy', icon: 'chart', label: 'settings.privacy' },
     ],
@@ -208,6 +210,7 @@ export function Settings({ view }: { view: Section }) {
       {view === 'providers' && <Providers />}
       {view === 'defaults' && <Defaults />}
       {view === 'permissions' && <Permissions />}
+      {view === 'isolation' && <IsolationPage />}
       {view === 'prompt' && <SystemPrompt />}
       {view === 'import' && <ImportPage />}
       {view === 'usage' && <Page title="usage.title" note="usage.note"><UsageHistory /></Page>}

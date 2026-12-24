@@ -1,6 +1,6 @@
 [package]
 name = "henia-provider"
-description = "Client for OpenAI-compatible chat APIs (Venice first)"
+description = "Client for OpenAI-compatible chat APIs and the native APIs of OpenAI and Anthropic"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,9 @@ henia-protocol.workspace = true
 axum = { workspace = true, optional = true }
 futures-util.workspace = true
 reqwest = { version = "0.13", features = ["json", "stream"] }
+serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tokio.workspace = true
 
 [dev-dependencies]

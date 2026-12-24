@@ -2,17 +2,17 @@
 // opens over the window from the task list, the right panel, the palette and the slash
 // commands `/loop` and `/schedule`.
 import { useEffect, useMemo, useState } from 'react';
-import type { NewSchedule, ScheduleKind, TaskMode } from '../protocol/types';
+import type { EventSource, NewSchedule, ScheduleKind, TaskMode } from '../protocol/types';
 import type { RunTarget } from '@protocol/RunTarget';
 import { useApp, type TaskEditorState } from '../state/store';
 import { t } from '../i18n';
 import { cx } from '../lib/format';
 import { allChoices, targetKey, type Choice } from '../lib/engines';
-import { chainFromText, cronLooksValid, dayName, fromCron, parseTimes, targetLabel, toCron, WEEK } from '../lib/tasks';
+import { chainFromText, cronLooksValid, dayName, EVENTS, eventName, fromCron, parseTimes, targetLabel, toCron, WEEK } from '../lib/tasks';
 import { Icon, IconButton, Modal } from './ui';
 import { PickMenu } from './PickMenu';
 
-type When = 'every' | 'times' | 'loop' | 'once';
+type When = 'every' | 'times' | 'loop' | 'once' | 'event';
 type Unit = 'minutes' | 'hours';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -41,6 +41,9 @@ interface Draft {
   loopMin: string;
   loopMax: string;
   at: string;
+  on: EventSource[];
+  branch: string;
+  perHour: string;
   mode: TaskMode;
   chain: RunTarget[];
   maxRuns: string;
@@ -67,6 +70,9 @@ function draftOf(state: TaskEditorState): Draft {
     loopMin: String(kind.type === 'self_paced' ? kind.min_minutes : 10),
     loopMax: String(kind.type === 'self_paced' ? kind.max_minutes : 120),
     at: localInput(s && kind.type === 'once' ? s.next_run : Date.now() + 3_600_000),
+    on: kind.type === 'event' ? kind.on : ['ci_failed'],
+    branch: (kind.type === 'event' && kind.branch) || '',
+    perHour: String(kind.type === 'event' ? kind.max_per_hour : 4),
     mode: s?.mode ?? state.mode ?? 'continue',
     chain: s?.chain ?? [],
     maxRuns: s?.max_runs ? String(s.max_runs) : '',
@@ -81,6 +87,8 @@ function cronOf(d: Draft): string | null {
   const times = parseTimes(d.times);
   return times ? toCron({ days: d.days, times }) : null;
 }
+
+const asksGithub = (d: Draft) => d.on.some((x) => x !== 'webhook');
 
 function kindOf(d: Draft): ScheduleKind | null {
   switch (d.when) {
@@ -99,6 +107,10 @@ function kindOf(d: Draft): ScheduleKind | null {
     }
     case 'once':
       return d.at ? { type: 'once' } : null;
+    case 'event': {
+      const max = Math.round(Number(d.perHour));
+      return d.on.length && max >= 1 && max <= 30 ? { type: 'event', on: EVENTS.filter((x) => d.on.includes(x)), branch: (asksGithub(d) && d.branch.trim()) || null, max_per_hour: max } : null;
+    }
   }
 }
 
@@ -209,10 +221,10 @@ function TaskEditor({ state }: { state: TaskEditorState }) {
 
         <div className="field">
           <span className="label">{t('task.when')}</span>
-          <div className="seg task-seg" role="group" aria-label={t('task.when')}>
-            {(['every', 'times', 'loop', 'once'] as const).map((w) => (
+          <div className="seg task-seg task-when" role="group" aria-label={t('task.when')}>
+            {(['every', 'times', 'loop', 'once', 'event'] as const).map((w) => (
               <button key={w} type="button" className={cx(d.when === w && 'on')} aria-pressed={d.when === w} onClick={() => set({ when: w })}>
-                <Icon name={w === 'every' ? 'repeat' : w === 'times' ? 'calendar' : w === 'loop' ? 'refresh' : 'clock'} size="sm" />{t(`task.when.${w}`)}
+                <Icon name={w === 'every' ? 'repeat' : w === 'times' ? 'calendar' : w === 'loop' ? 'refresh' : w === 'event' ? 'zap' : 'clock'} size="sm" />{t(`task.when.${w}`)}
               </button>
             ))}
           </div>
@@ -268,6 +280,32 @@ function TaskEditor({ state }: { state: TaskEditorState }) {
             </>
           )}
           {d.when === 'once' && <input className="input task-at" type="datetime-local" aria-label={t('task.at')} value={d.at} onChange={(e) => set({ at: e.target.value })} />}
+          {d.when === 'event' && (
+            <div className="task-events">
+              <div className="task-ev-list" role="group" aria-label={t('task.events')}>
+                {EVENTS.map((x) => (
+                  <label key={x} className="cp-check">
+                    <input type="checkbox" className="cb-native" checked={d.on.includes(x)} onChange={(e) => set({ on: e.target.checked ? [...d.on, x] : d.on.filter((y) => y !== x) })} />
+                    <span>{eventName(x)}</span>
+                  </label>
+                ))}
+              </div>
+              {asksGithub(d) && <span className="hint">{t('task.eventHint')}</span>}
+              <div className="task-ev-more">
+                {asksGithub(d) && (
+                  <label className="field">
+                    <span className="label">{t('task.branch')}</span>
+                    <input className="input" dir="ltr" value={d.branch} maxLength={200} placeholder={t('task.branchAll')} title={t('task.branchAll')} onChange={(e) => set({ branch: e.target.value })} />
+                  </label>
+                )}
+                <label className="field">
+                  <span className="label">{t('task.perHour')}</span>
+                  <input className="input num" type="number" min={1} max={30} value={d.perHour} onChange={(e) => set({ perHour: e.target.value })} />
+                </label>
+              </div>
+              <span className="hint">{t('task.eventRights')}</span>
+            </div>
+          )}
         </div>
 
         <div className="field">

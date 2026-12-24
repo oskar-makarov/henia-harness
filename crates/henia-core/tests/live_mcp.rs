@@ -130,7 +130,7 @@ impl Owned {
                             let result = match method.as_str() {
                                 "ping" => Ok(json!({})),
                                 "roots/list" => Ok(json!({"roots":[]})),
-                                _ => Err(RpcError { code: -32601, message: "Unsupported fixture client request".into() }),
+                                _ => Err(RpcError { code: -32601, message: "Unsupported fixture client request".into(), data: Value::Null }),
                             };
                             connection.respond(id, result);
                         },

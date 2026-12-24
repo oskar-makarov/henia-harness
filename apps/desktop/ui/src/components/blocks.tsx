@@ -22,6 +22,7 @@ import { fmtList, t, type Key } from '../i18n';
 import { fmtMemory } from '../lib/memorySize';
 import { coreText } from '../i18n/core';
 import { enterAllows, simplePermission } from '../lib/attention';
+import { useIsolationHint, withoutNote } from '../lib/sandbox';
 import { useSettled } from '../lib/settled';
 import { isSignInError, startSignIn } from '../lib/signin';
 import { useAttention } from '../state/attention';
@@ -411,14 +412,28 @@ function toolMeta(call: ToolCall): ReactNode {
   return <><span className={r.exit_code === 0 ? 'add' : 'del'}>{status}</span><span>{fmtDuration(call.duration_ms)}</span></>;
 }
 
+/** Under a failed command, when a write outside the project may be why. */
+function IsolationHint({ failed, output }: { failed: boolean; output: string }) {
+  const setView = useApp((s) => s.setView);
+  if (!useIsolationHint(failed, output)) return null;
+  return (
+    <div className="tool-f">
+      <Icon name="shield" size="sm" />
+      <span className="grow">{t('isolation.hint')}</span>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setView('isolation')}>{t('isolation.allowFolder')}</button>
+    </div>
+  );
+}
+
 function ToolBody({ call }: { call: ToolCall }) {
   const setPanel = useApp((s) => s.setPanel);
   const r = call.result;
   if (!r || r.kind === 'command') {
-    const out = r ? r.output : call.output;
+    const out = withoutNote(r ? r.output : call.output);
     return (
       <>
         <pre className="scroll"><TermText text={out} />{!r && <span className="caret" />}</pre>
+        {r && <IsolationHint failed={r.exit_code !== 0} output={out} />}
         {r && (
           <div className="tool-f">
             <span>

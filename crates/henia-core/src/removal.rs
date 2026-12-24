@@ -557,7 +557,7 @@ fn within(path: &Path, root: &Path) -> bool {
 }
 
 /// A path for people: without the `\\?\` Windows puts before a resolved one.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let text = path.display().to_string();
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
     text.trim_end_matches(['/', '\\']).to_string()

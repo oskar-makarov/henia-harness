@@ -184,6 +184,7 @@ impl Session {
                 HookEvent::TurnEnd,
                 &project,
                 &Default::default(),
+                &self.sandbox(),
                 cancel,
             )
             .await;

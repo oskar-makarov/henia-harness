@@ -44,6 +44,8 @@ pub struct ToolCtx {
     /// Puts placeholders in place of secret values in what the tool returns.
     pub scrub: Arc<crate::vault::Scrubber>,
     pub session_id: String,
+    /// How its commands are isolated.
+    pub sandbox: crate::sandbox::Sandbox,
 }
 
 /// `Err` is a message for the model, written so that it can correct the call.

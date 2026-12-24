@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app::Shared;
 use crate::lock;
+use crate::mcp_protocol as protocol;
 
 /// The server's name in the agent's tool names (`mcp__henia__…`, `mcp.henia.…`).
 pub const SERVER_NAME: &str = "henia";
@@ -35,7 +36,6 @@ pub const ENV_URL: &str = "HENIA_BRIDGE_URL";
 pub const ENV_TOKEN: &str = "HENIA_BRIDGE_TOKEN";
 const PATH: &str = "/mcp";
 const MEMORY_PATH: &str = "/memory";
-const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// The tools an agent gets, and the Henia tool each one runs. Nothing else is reachable
 /// through the bridge: no file tools or plain shell.
@@ -384,6 +384,11 @@ async fn handle(
             "error": { "code": -32700, "message": "The body is not JSON." } });
         return (StatusCode::BAD_REQUEST, json_body(&error)).into_response();
     };
+    // A notification has no answer and needs no headers: the same in both protocols.
+    let notice = message.is_object() && message.get("id").is_none();
+    if let Some(asked) = modern_version(&headers, &message).filter(|_| !notice) {
+        return modern(&shared, &session_id, &asked, &headers, message, memory).await;
+    }
     let answer = match message {
         Value::Array(batch) => {
             let mut answers = Vec::new();
@@ -403,6 +408,117 @@ async fn handle(
             .into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
+}
+
+fn server_info() -> Value {
+    json!({ "name": SERVER_NAME, "title": "Henia", "version": env!("CARGO_PKG_VERSION") })
+}
+
+/// The version a request without a handshake asks for; `None` for the older protocol.
+/// Clients of both kinds may use the server at the same time.
+fn modern_version(headers: &HeaderMap, message: &Value) -> Option<String> {
+    if message["method"] == "initialize" {
+        return None;
+    }
+    let header = headers
+        .get("mcp-protocol-version")
+        .and_then(|v| v.to_str().ok());
+    // Versions are dates, so later ones sort after.
+    let named = message["params"]["_meta"][protocol::VERSION_KEY]
+        .as_str()
+        .or(header.filter(|v| *v >= protocol::MODERN))?;
+    Some(named.to_string())
+}
+
+/// One request of the protocol without a handshake: it says everything about itself, and
+/// what its headers repeat must match.
+async fn modern(
+    shared: &Arc<Shared>,
+    session_id: &str,
+    asked: &str,
+    headers: &HeaderMap,
+    message: Value,
+    memory: bool,
+) -> Response {
+    let id = message.get("id").cloned().unwrap_or(Value::Null);
+    let refuse = |status: StatusCode, code: i64, text: String, data: Value| {
+        let mut error = json!({ "code": code, "message": text });
+        if !data.is_null() {
+            error["data"] = data;
+        }
+        let body = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+        let kind = [(header::CONTENT_TYPE, "application/json")];
+        (status, kind, json_body(&body)).into_response()
+    };
+    let bad = StatusCode::BAD_REQUEST;
+    let method = message["method"].as_str().unwrap_or_default();
+    if !message.is_object() || method.is_empty() {
+        return refuse(
+            bad,
+            -32600,
+            "Send one request at a time.".into(),
+            Value::Null,
+        );
+    }
+    let header = |name: &str| {
+        let value = headers.get(name).and_then(|v| v.to_str().ok());
+        value.and_then(protocol::header_text)
+    };
+    let meta = &message["params"]["_meta"];
+    let body_version = meta[protocol::VERSION_KEY].as_str();
+    for (name, value) in [
+        ("MCP-Protocol-Version", body_version),
+        ("Mcp-Method", Some(method)),
+        ("Mcp-Name", protocol::named(&message)),
+    ] {
+        let sent = header(name);
+        // A name is asked for only where the body has one.
+        if sent.as_deref() != value && (value.is_some() || name != "Mcp-Name") {
+            let text = format!("Header mismatch: {name} does not match the body.");
+            return refuse(bad, protocol::HEADER_MISMATCH, text, Value::Null);
+        }
+    }
+    if asked != protocol::MODERN {
+        let mut supported = vec![protocol::MODERN];
+        supported.extend(protocol::LEGACY);
+        return refuse(
+            bad,
+            protocol::UNSUPPORTED_VERSION,
+            "Unsupported protocol version".into(),
+            json!({ "supported": supported, "requested": asked }),
+        );
+    }
+    if !meta[protocol::CAPABILITIES_KEY].is_object() {
+        let text = format!("`_meta` has no {}.", protocol::CAPABILITIES_KEY);
+        return refuse(bad, -32602, text, Value::Null);
+    }
+    if !["server/discover", "tools/list", "tools/call"].contains(&method) {
+        let text = format!("Henia's tool server has no method {method}.");
+        return refuse(StatusCode::NOT_FOUND, -32601, text, Value::Null);
+    }
+    let discover = method == "server/discover";
+    let fresh = discover || method == "tools/list";
+    let mut answer = if discover {
+        let mut versions = vec![protocol::MODERN];
+        versions.extend(protocol::LEGACY);
+        json!({ "jsonrpc": "2.0", "id": id, "result": {
+            "supportedVersions": versions, "capabilities": { "tools": {} } } })
+    } else {
+        answer(shared, session_id, message, memory)
+            .await
+            .unwrap_or_default()
+    };
+    if let Some(result) = answer.get_mut("result") {
+        result["resultType"] = json!("complete");
+        result["_meta"][protocol::SERVER_KEY] = server_info();
+        if fresh {
+            // The list follows the settings and the session: asked for anew each time.
+            result["ttlMs"] = json!(0);
+            result["cacheScope"] = json!("private");
+        }
+    }
+    let kind = [(header::CONTENT_TYPE, "application/json")];
+    (StatusCode::OK, kind, json_body(&answer)).into_response()
 }
 
 fn json_body(value: &Value) -> String {
@@ -433,14 +549,14 @@ async fn answer(
     let result = match method.as_str() {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
-            let version = PROTOCOL_VERSIONS
+            let version = protocol::LEGACY
                 .iter()
                 .find(|v| **v == asked)
-                .unwrap_or(&PROTOCOL_VERSIONS[1]);
+                .unwrap_or(&protocol::LEGACY[1]);
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": SERVER_NAME, "title": "Henia", "version": env!("CARGO_PKG_VERSION") }
+                "serverInfo": server_info()
             }))
         }
         "ping" => Ok(json!({})),
@@ -605,11 +721,16 @@ pub async fn stdio_proxy() -> Result<(), String> {
         let (client, url, token, out) = (client.clone(), url.clone(), token.clone(), out.clone());
         // Calls run side by side: a long wait does not hold up the others.
         tokio::spawn(async move {
-            let id = serde_json::from_str::<Value>(&line)
-                .ok()
-                .and_then(|m| m.get("method").and(m.get("id")).cloned());
-            let sent = client
-                .post(&url)
+            let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            let id = message.get("method").and(message.get("id")).cloned();
+            let mut request = client.post(&url);
+            // On stdio a request without a handshake has no headers: they are made here.
+            if !message["params"]["_meta"][protocol::VERSION_KEY].is_null() {
+                for (name, value) in protocol::headers(&message) {
+                    request = request.header(name, value);
+                }
+            }
+            let sent = request
                 .header("Authorization", format!("Bearer {token}"))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
@@ -642,12 +763,19 @@ pub async fn stdio_proxy() -> Result<(), String> {
                         Err(error) => failure(error.to_string()).into_iter().collect(),
                     }
                 }
-                Ok(response) => failure(format!(
-                    "Henia's tool server answered {}.",
-                    response.status()
-                ))
-                .into_iter()
-                .collect(),
+                Ok(response) => {
+                    let status = response.status();
+                    let body = response.text().await.unwrap_or_default();
+                    // A refusal of the newer protocol says why, and the agent acts on it.
+                    let refusal: Value = serde_json::from_str(&body).unwrap_or_default();
+                    if refusal["error"]["code"].is_i64() && id.is_some() {
+                        vec![body]
+                    } else {
+                        failure(format!("Henia's tool server answered {status}."))
+                            .into_iter()
+                            .collect()
+                    }
+                }
                 Err(_) => failure("Henia is not running.".into())
                     .into_iter()
                     .collect(),

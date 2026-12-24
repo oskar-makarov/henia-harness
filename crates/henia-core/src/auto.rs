@@ -641,6 +641,7 @@ pub(crate) async fn judge(
             ChatMessage::User(question),
         ],
         tools: Vec::new(),
+        info: shared.stored_model_info(&provider_id, &model),
     });
     let _waiting_for_judge = shared.pool.suspend_work(session_id);
     let cancel = shared

@@ -25,6 +25,7 @@ import type {
 import { expectAnswer, type Answer } from '../protocol/types';
 import type { ScopeBreach } from '@protocol/ScopeBreach';
 import type { Space } from '@protocol/Space';
+import { mockSsh } from './mockSsh';
 import type { HookEvent } from '@protocol/HookEvent';
 import type { TaskScope } from '@protocol/TaskScope';
 import { defaultPrefix } from '../protocol/tools';
@@ -36,6 +37,8 @@ import type { CompactionSettings } from '@protocol/CompactionSettings';
 import type { WebStatus } from '@protocol/WebStatus';
 import type { ToolCallModeRule } from '@protocol/ToolCallModeRule';
 import type { DelegationSettings } from '@protocol/DelegationSettings';
+import type { SandboxSettings } from '@protocol/SandboxSettings';
+import { demoSandbox, sandboxView } from './mockSandbox';
 import type { ModelCatalog } from '@protocol/ModelCatalog';
 import type { AgentInfo } from '@protocol/AgentInfo';
 import type { ComputerUseStatus } from '@protocol/ComputerUseStatus';
@@ -159,6 +162,8 @@ const message = (id: string, role: Message['role'], text: string, reasoning = ''
 });
 
 /** One running turn: emits events with a realistic tempo and can be stopped. */
+const sshDemo = mockSsh();
+
 /** Two Office spaces for the pictures: the page opens with `?spaces`. */
 const DEMO_SPACES: Space[] = ['Atlas Office', 'Nord Office'].map((name, i) => ({
   id: `0123456789abcdef0123456789abcde${i}`, name, adapter: 'web_platform', url: `https://office${i}.example.test`, runtime_url: null,
@@ -652,7 +657,7 @@ export class MockTransport implements Transport {
     const prev = this.schedules.get(s.id);
     clearTimeout(prev?.timer);
     const wait = s.next_run - Date.now();
-    const timer = wait < 86_400_000 && !s.paused && !s.done ? setTimeout(() => this.fireSchedule(s.id), Math.max(0, wait) * this.speed) : undefined;
+    const timer = wait < 86_400_000 && !s.paused && !s.done && s.kind.type !== 'event' ? setTimeout(() => this.fireSchedule(s.id), Math.max(0, wait) * this.speed) : undefined;
     this.schedules.set(s.id, { s, timer });
   }
 
@@ -663,7 +668,7 @@ export class MockTransport implements Transport {
     const now = Date.now();
     this.emit(session, { type: 'ScheduleFired', schedule_id: id }, now);
     void this.handle({ type: 'SendMessage', session_id: session.info.id, text: entry.s.prompt });
-    const run = { started_at: now, finished_at: now, session_id: session.info.id, engine_label: session.info.model ?? session.info.engine.agent_name ?? '', outcome: 'finished' as const, switches: [], summary: '' };
+    const run = { started_at: now, finished_at: now, session_id: session.info.id, engine_label: session.info.model ?? session.info.engine.agent_name ?? '', outcome: 'finished' as const, switches: [], summary: '', events: [] };
     const s: Schedule = { ...entry.s, runs: entry.s.runs + 1, last_run: now, history: [...entry.s.history, run].slice(-20) };
     if (!manual) {
       if (s.kind.type === 'once') s.done = true;
@@ -788,6 +793,7 @@ export class MockTransport implements Transport {
     return MODELS_BY_PROVIDER.venice.slice(0, 3);
   }
 
+  private sandbox = new Map<string | null, SandboxSettings>([[null, demoSandbox()]]);
   private delegation: DelegationSettings = { mode: 'subsession', subsession_target: { kind: 'inherit' }, subagent_target: { kind: 'inherit' }, max_concurrent: 4, max_depth: 1, isolation: 'shared', copy_skips: ['node_modules', 'target', '.venv', 'dist'] };
 
   /** Tokens and cost of a session's finished turns and of its child's requests. */
@@ -896,7 +902,11 @@ export class MockTransport implements Transport {
       case 'SetLook':
         return { type: 'Ok' };
       case 'ListSpaces':
-        return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : [] };
+        return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : new URLSearchParams(globalThis.location?.search ?? '').has('ssh') ? [sshDemo.space] : [] };
+      case 'ListSshHosts':
+      case 'CheckSshHost':
+      case 'SshServer':
+        return sshDemo.handle(cmd);
       case 'ConnectSpaceRuntime':
       case 'SpaceFiles':
       case 'SpaceEdit':
@@ -1251,6 +1261,7 @@ export class MockTransport implements Transport {
           chain: n.chain ?? [],
           notify: n.notify ?? true,
           done: false,
+          watch: kind.type === 'event' ? { ready: true, block: null, error: null, waiting: 0, held: [] } : null,
         });
         this.arm(schedule);
         if (target) this.emit(target, { type: 'ScheduleUpdated', schedule }, now);
@@ -1267,6 +1278,10 @@ export class MockTransport implements Transport {
         if (owner) this.emit(owner, { type: 'ScheduleUpdated', schedule }, Date.now());
         return { type: 'Schedule', schedule };
       }
+
+      case 'GetScheduleHook':
+        if (!this.schedules.has(cmd.schedule_id)) throw new Error('This schedule does not exist.');
+        return { type: 'ScheduleHook', hook: { url: `http://127.0.0.1:28411/hook/${cmd.schedule_id}`, secret: (cmd.renew ? 'b' : 'a').repeat(60) + '7c1e' } };
 
       case 'RunScheduleNow':
         if (!this.schedules.has(cmd.schedule_id)) throw new Error('This schedule does not exist.');
@@ -1555,6 +1570,16 @@ export class MockTransport implements Transport {
           type: 'ImportReport',
           results: cmd.choices.map((choice) => ({ choice, outcome: 'imported', detail: choice.name === 'github' ? 'Sign in to GitHub in Henia to use it' : choice.kind === 'mcp_servers' && !cmd.with_secrets ? 'Add the secret values in Connectors' : null })),
         };
+
+      case 'GetSandbox': {
+        const own = cmd.project_path === null ? undefined : this.sandbox.get(cmd.project_path);
+        return { type: 'Sandbox', view: sandboxView(own ?? this.sandbox.get(null), !!own) };
+      }
+
+      case 'SetSandbox':
+        if (cmd.settings) this.sandbox.set(cmd.project_path, cmd.settings);
+        else this.sandbox.delete(cmd.project_path);
+        return { type: 'Ok' };
 
       case 'GetDelegationSettings':
         return { type: 'DelegationSettings', settings: this.delegation, project_specific: false };

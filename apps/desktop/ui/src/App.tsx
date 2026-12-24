@@ -421,6 +421,7 @@ export function App() {
       root.style.setProperty('--app-top', `${place.top}px`);
       root.style.setProperty('--app-kb', `${place.keyboard}px`);
       root.classList.toggle('kb', innerHeight - (viewport?.height ?? innerHeight) > 150);
+      root.classList.toggle('short', place.height < 440);
     };
     const resize = () => { if (!pending) pending = requestAnimationFrame(apply); };
     // iOS may report the closed keyboard late, with no event of its own.
@@ -438,7 +439,7 @@ export function App() {
       viewport?.removeEventListener('scroll', resize);
       window.removeEventListener('resize', resize);
       document.removeEventListener('focusout', settle);
-      root.classList.remove('kb');
+      root.classList.remove('kb', 'short');
       for (const name of ['--app-height', '--app-top', '--app-kb']) root.style.removeProperty(name);
     };
   }, []);

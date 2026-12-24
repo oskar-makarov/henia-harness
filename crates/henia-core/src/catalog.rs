@@ -37,7 +37,10 @@ pub fn presets() -> Vec<ProviderPreset> {
             "OpenAI",
             "https://api.openai.com/v1",
             Some("https://platform.openai.com/api-keys"),
-            Some("The model list carries no capabilities, so every model is enabled at first."),
+            Some(
+                "Uses the Responses API. The model list carries no capabilities, so every model \
+                 is enabled at first.",
+            ),
         ),
         preset(
             ProviderKind::Anthropic,
@@ -45,8 +48,8 @@ pub fn presets() -> Vec<ProviderPreset> {
             "https://api.anthropic.com/v1",
             Some("https://platform.claude.com/settings/keys"),
             Some(
-                "Uses Anthropic's OpenAI-compatible endpoint: streaming and tools work, \
-                 reasoning text is not returned and prompt caching is unavailable.",
+                "Uses the Messages API, with prompt caching and summaries of the model's \
+                 thinking.",
             ),
         ),
         preset(

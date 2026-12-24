@@ -669,6 +669,21 @@ mod tests {
             public_key: "key".into(),
         };
         assert!(!phone_session_may(&recovery));
+        // The secret of a webhook, and what is done to the user's servers, stay here.
+        for command in [
+            Command::GetScheduleHook {
+                schedule_id: "t".into(),
+                renew: false,
+            },
+            Command::ListSshHosts,
+            Command::CheckSshHost { host: "box".into() },
+            Command::SshServer {
+                space_id: "s".into(),
+                action: henia_protocol::SshAction::Look,
+            },
+        ] {
+            assert!(!network_may(&command) && !network_may(&wrap(command)));
+        }
         assert!(!network_may(&recovery));
         for command in [
             recovery,
