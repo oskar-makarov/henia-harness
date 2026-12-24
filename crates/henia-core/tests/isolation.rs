@@ -1021,7 +1021,8 @@ async fn applying_with_autocrlf_keeps_line_endings_as_a_checkout_would() {
     let kept_before = fs::read(origin.join("kept.txt")).unwrap();
     let child = h.isolated_child(false).await;
     let copy = PathBuf::from(&child.project_path);
-    let eol = if cfg!(windows) { "\r\n" } else { "\n" };
+    // Git writes CRLF with this setting on every system, not only on Windows.
+    let eol = "\r\n";
     fs::write(
         copy.join("a.txt"),
         format!("one{eol}two, better{eol}three{eol}"),

@@ -13,7 +13,7 @@ import { useApp } from '../state/store';
 import { remoteClient, transport } from '../transport';
 import { fmtSeconds, t } from '../i18n';
 import { cx } from '../lib/format';
-import { Picture, Viewer, type Shot } from './Widgets';
+import { CopyImage, Picture, Viewer, type Shot } from './Widgets';
 import { CopyButton, Icon, IconButton } from './ui';
 import '../styles/hardware.css';
 
@@ -336,7 +336,7 @@ export function CaptureCard({ r }: { r: Extract<ToolResult, { kind: 'capture' }>
         <span className="xs t2 trunc">{r.camera}</span>
         <span className="grow" />
         <span className="xs t3 num">{t('tool.imageSize', { width: first.width, height: first.height })}</span>
-        <CopyButton text={r.shots.map((s) => s.path).join('\n')} label={t('widget.copyPaths')} />
+        {r.shots.length === 1 ? <CopyImage path={first.path} /> : <CopyButton text={r.shots.map((s) => s.path).join('\n')} label={t('widget.copyPaths')} />}
       </div>
       {open !== null && <Viewer shots={shots} at={open} onClose={() => setOpen(null)} />}
     </div>

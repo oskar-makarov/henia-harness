@@ -517,10 +517,17 @@ mod tests {
             spec(json!({ "window": "obsidian" })).unwrap().rule(),
             "tool:app_open:title:obsidian"
         );
-        let t = spec(json!({ "app": "C:/apps/tool.exe", "args": ["--a b", "c"], "flutter": "http://127.0.0.1:5000/a=/" }))
-            .unwrap();
+        let tool = if cfg!(windows) {
+            "C:/apps/tool.exe"
+        } else {
+            "/apps/tool"
+        };
+        let t = spec(
+            json!({ "app": tool, "args": ["--a b", "c"], "flutter": "http://127.0.0.1:5000/a=/" }),
+        )
+        .unwrap();
         assert!(
-            t.rule().starts_with("tool:app_open:exe:C:/apps/tool.exe:"),
+            t.rule().starts_with(&format!("tool:app_open:exe:{tool}:")),
             "{}",
             t.rule()
         );

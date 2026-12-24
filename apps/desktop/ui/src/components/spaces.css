@@ -21,7 +21,8 @@
 @media(max-width:800px){.modal.space-connection-modal{min-width:0; width:calc(100vw - 24px)}.space-connection-grid{grid-template-columns:minmax(0,1fr)}.space-connection-preview{min-height:340px}.space-connection-form{overflow:visible}}
 
 .space-runtime { display:flex; flex-direction:column; grid-column:1 / -1; min-width:0; min-height:0; height:100%; }
-.space-runtime iframe { width:100%; flex:1; min-height:0; border:0; }
+/* An island draws its outline just outside its box. The frame reaches one line higher and its page starts one line lower, so the top outline is not cut and the islands stay in place. */
+.space-runtime iframe { width:100%; flex:1; min-height:0; border:0; margin-top:calc(-1 * var(--border-width)); }
 .space-runtime iframe[hidden]{display:none}
 .space-runtime-state{display:grid;place-items:center;flex:1;min-height:0;overflow:auto;padding:var(--space-5);margin:0 var(--pad) var(--pad)}
 .space-runtime-state .empty{width:100%;max-width:480px;padding:var(--space-6);border-radius:var(--radius-island)}
@@ -33,10 +34,10 @@
 .win-body.workspace-runtime-host { padding:0; }
 /* The phone page colours its own <html> (.remote-page): inside an Office frame that must not cover the host's background. */
 .space-client,.space-client body,.space-client.remote-page,.space-client.remote-page body { background:transparent; }
-.win.space-embedded { grid-template-rows:minmax(0,1fr); padding:0; border:0; box-shadow:none; background:transparent; }
+.win.space-embedded { grid-template-rows:minmax(0,1fr); padding:var(--border-width) 0 0; border:0; box-shadow:none; background:transparent; }
 .win.space-embedded::before { display:none; }
 .space-embedded > .win-bar { display:none; }
-.win.remote.space-embedded { position:relative; inset:auto; height:100%; padding:0; }
+.win.remote.space-embedded { position:relative; inset:auto; height:100%; padding:var(--border-width) 0 0; }
 .win-ctl .space-switch { max-width:340px; }
 .win-ctl .space-select { min-width:100px; }
 .win-ctl .space-choice > span { display:block; width:auto; height:auto; background:none; border-radius:0; }

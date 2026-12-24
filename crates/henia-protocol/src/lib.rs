@@ -4199,6 +4199,13 @@ pub struct Look {
     /// Background ids of the two themes.
     pub dark: String,
     pub light: String,
+    /// Colours of the user's own messages in the two themes; an older computer sends none.
+    #[serde(default)]
+    #[ts(optional)]
+    pub bubble_dark: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub bubble_light: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

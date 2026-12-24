@@ -30,7 +30,7 @@ describe('one look for every space (the default)', () => {
     storage.set('henia.bg.dark', '"aurora"');
     const { appearance } = await load();
     expect(appearance.useAppearance.getState().sync).toBe(true);
-    expect(appearance.lookOf(SPACE)).toEqual({ theme: 'light', backgrounds: { dark: 'aurora', light: 'dawn' }, background: 'dawn' });
+    expect(appearance.lookOf(SPACE)).toEqual({ theme: 'light', backgrounds: { dark: 'aurora', light: 'dawn' }, background: 'dawn', bubbles: { dark: 'default', light: 'default' }, bubble: 'default' });
   });
 
   it('a change made while on is the local one and every space follows it at once', async () => {
@@ -114,6 +114,35 @@ describe('a look for each space', () => {
   });
 });
 
+describe('the colour of the user\'s messages', () => {
+  it('is saved for its theme and painted at once; the background\'s own colour carries no mark', async () => {
+    let { appearance } = await load();
+    appearance.setBubble('dark', 'rose');
+    expect(root.dataset.msg).toBe('rose');
+    expect(storage.get('henia.msg.dark')).toBe('"rose"');
+    appearance.setBubble('light', 'blue');
+    expect(root.dataset.msg).toBe('rose');
+    appearance.setBubble('dark', 'url(x)');
+    expect(root.dataset.msg).toBe('rose');
+    ({ appearance } = await load());
+    expect(appearance.lookOf(null).bubbles).toEqual({ dark: 'rose', light: 'blue' });
+    appearance.setBubble('dark', 'default');
+    expect(root.dataset.msg).toBeUndefined();
+  });
+
+  it('is told apart by space together with the rest of the look, and survives a change of background', async () => {
+    let { appearance } = await load();
+    appearance.setBubble('dark', 'sage');
+    appearance.setSync(false, [SPACE]);
+    appearance.setBubble('dark', 'gray', SPACE);
+    appearance.setBackground('dark', 'ocean', SPACE);
+    expect(appearance.lookOf(null).bubble).toBe('sage');
+    expect(appearance.lookOf(SPACE)).toMatchObject({ background: 'ocean', bubble: 'gray' });
+    ({ appearance } = await load());
+    expect(appearance.lookOf(SPACE)).toMatchObject({ background: 'ocean', bubble: 'gray' });
+  });
+});
+
 describe('the old keys', () => {
   it('keep their choice for the local space and for every space after the update', async () => {
     // Saved by 0.1.49: only the background of each theme and the theme itself.
@@ -155,6 +184,15 @@ describe('a page inside an Office frame', () => {
     expect(client.spaceBackgrounds(null)).toBeNull();
     client.useSpaceHistory.setState({ backgrounds: { dark: 'nope', light: 'default' } });
     expect(appearance.currentBackground('dark')).toBe('default');
+  });
+
+  it('takes the message colour of its host, only by a name it knows', async () => {
+    const { appearance, client } = await framedPage();
+    expect(appearance.currentBubble('dark')).toBe('default');
+    client.useSpaceHistory.setState({ bubbles: client.spaceBubbles({ dark: 'teal', light: '#fff;}' }) });
+    expect(appearance.currentBubble('dark')).toBe('teal');
+    expect(appearance.currentBubble('light')).toBe('default');
+    expect(client.spaceBubbles('teal')).toBeNull();
   });
 
   it('has the standard look until the host says anything, and ignores its own storage', async () => {

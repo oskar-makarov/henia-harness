@@ -454,7 +454,7 @@ mod tests {
         let loud = if cfg!(windows) {
             "Write-Output ('x' * 300000); Write-Output 'the end'"
         } else {
-            "head -c 300000 /dev/zero | tr '\0' x; echo; echo the end"
+            "head -c 300000 /dev/zero | tr '\\0' x; echo; echo the end"
         };
         let done = run(
             &hook(HookEvent::TurnEnd, loud),

@@ -8,7 +8,7 @@ import { confirmPresence } from '../remote/presence';
 import { useApp } from '../state/store';
 import { useSpaces } from '../state/spaces';
 import { useUpdates } from '../lib/updates';
-import { lookOf, useAppearance, useBackground } from '../lib/appearance';
+import { lookOf, useAppearance, useBackground, useBubble } from '../lib/appearance';
 import { paintFrames } from '../lib/theme';
 import { t } from '../i18n';
 import { Icon } from './ui';
@@ -67,7 +67,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
     let connection: string | null = null;
     let live = true;
     let lastLook = '';
-    const lookKey = () => { const look = lookOf(space.id); return JSON.stringify([look.theme, look.backgrounds]); };
+    const lookKey = () => { const look = lookOf(space.id); return JSON.stringify([look.theme, look.backgrounds, look.bubbles]); };
     let prepared: Promise<Space> | null = null;
     let failed = false;
     let contextReady = false;
@@ -190,7 +190,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
           if (!live || failed) return;
           contextReady = true;
           const projectId = useSpaces.getState().projectId;
-          post({ type: 'context', projects: space.projects.map((p) => p.path), projectPath: space.projects.find((p) => p.id === projectId)?.path ?? space.projects[0]?.path ?? '', theme: lookOf(space.id).theme, backgrounds: lookOf(space.id).backgrounds, sidebarOff: useApp.getState().sidebarOff === true, locale: localStorage.getItem('henia.locale') });
+          post({ type: 'context', projects: space.projects.map((p) => p.path), projectPath: space.projects.find((p) => p.id === projectId)?.path ?? space.projects[0]?.path ?? '', theme: lookOf(space.id).theme, backgrounds: lookOf(space.id).backgrounds, bubbles: lookOf(space.id).bubbles, sidebarOff: useApp.getState().sidebarOff === true, locale: localStorage.getItem('henia.locale') });
           lastLook = lookKey();
           post({ type: 'update', view: useUpdates.getState().view });
           void history();
@@ -335,7 +335,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
       if (key !== lastLook) {
         lastLook = key;
         const look = lookOf(space.id);
-        post({ type: 'background', backgrounds: look.backgrounds });
+        post({ type: 'background', backgrounds: look.backgrounds, bubbles: look.bubbles });
         post({ type: 'theme', theme: look.theme });
       }
       paintFrames();
@@ -343,7 +343,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
     const appearance = [useApp.subscribe((state, previous) => {
       postLook();
       if (state.sidebarOff !== previous.sidebarOff) post({ type: 'sidebar', off: state.sidebarOff });
-    }), useAppearance.subscribe(postLook), useBackground.subscribe(postLook)];
+    }), useAppearance.subscribe(postLook), useBackground.subscribe(postLook), useBubble.subscribe(postLook)];
     addEventListener('message', receive);
     const askPanel = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string; open?: boolean }>).detail;

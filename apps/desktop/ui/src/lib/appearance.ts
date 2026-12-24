@@ -7,10 +7,13 @@
 // (`henia.theme`, `henia.bg.dark`, `henia.bg.light`), so nothing a user chose is lost by updating.
 import { create } from 'zustand';
 import { shell } from './shell';
-import { BG_KEY, canvasOf, DEFAULT_BG, isBackground, readBackground, type Theme } from './backgrounds';
+import { BG_KEY, BUBBLE_KEY, canvasOf, DEFAULT_BG, DEFAULT_BUBBLE, isBackground, isBubble, readBackground, readBubble, type Theme } from './backgrounds';
 import { useSpaceHistory } from './spaceClient';
 
 export const useBackground = create<Record<Theme, string>>(() => ({ dark: readBackground('dark'), light: readBackground('light') }));
+
+/** The colour of the user's own messages in each theme: a hue, painted in the shade of the background. */
+export const useBubble = create<Record<Theme, string>>(() => ({ dark: readBubble('dark'), light: readBubble('light') }));
 
 export const THEME_KEY = 'henia.theme';
 export const SYNC_KEY = 'henia.appearance.sync';
@@ -19,7 +22,7 @@ const THEMES: Theme[] = ['dark', 'light'];
 const SPACE_ID = /^[\w-]{1,64}$/;
 
 /** What one Office space keeps of its own; a missing part is the local space's. */
-export interface Look { theme?: Theme; dark?: string; light?: string }
+export interface Look { theme?: Theme; dark?: string; light?: string; bubbles?: Partial<Record<Theme, string>> }
 
 const parse = (key: string): unknown => {
   try {
@@ -44,6 +47,8 @@ export function readLook(space: string): Look {
   const data = raw as Record<string, unknown>;
   if (data.theme === 'dark' || data.theme === 'light') look.theme = data.theme;
   for (const theme of THEMES) if (isBackground(theme, data[theme])) look[theme] = data[theme] as string;
+  const bubbles = data.bubbles as Record<string, unknown> | null | undefined;
+  if (bubbles && typeof bubbles === 'object') for (const theme of THEMES) if (isBubble(bubbles[theme])) look.bubbles = { ...look.bubbles, [theme]: bubbles[theme] };
   return look;
 }
 
@@ -77,7 +82,8 @@ export function lookOf(scope: string | null) {
   const own = scope && !sync && SPACE_ID.test(scope) ? entry(scope) : null;
   const theme = own?.theme ?? localTheme;
   const backgrounds: Record<Theme, string> = { dark: own?.dark ?? local.dark, light: own?.light ?? local.light };
-  return { theme, backgrounds, background: backgrounds[theme] };
+  const bubbles: Record<Theme, string> = { ...useBubble.getState(), ...own?.bubbles };
+  return { theme, backgrounds, background: backgrounds[theme], bubbles, bubble: bubbles[theme] };
 }
 
 /** Whose look this window paints: the Office space on screen when spaces are not shared, else the local one. */
@@ -95,12 +101,20 @@ export function currentBackground(theme: Theme): string {
   return lookOf(effectiveScope()).backgrounds[theme];
 }
 
+/** The message colour of a theme as this page paints it; a framed page takes the host's. */
+export function currentBubble(theme: Theme): string {
+  if (framed()) return useSpaceHistory.getState().bubbles?.[theme] ?? DEFAULT_BUBBLE;
+  return lookOf(effectiveScope()).bubbles[theme];
+}
+
 const themeOf = (root: HTMLElement): Theme => (root.dataset.theme === 'light' ? 'light' : 'dark');
 
-/** Sets data-bg on a document root; the standard look carries none, so only tokens.css rules. */
-export function paintBackground(root: HTMLElement, theme: Theme, id = currentBackground(theme)) {
+/** Sets data-bg and data-msg on a document root; the standard look carries none, so only tokens.css rules. */
+export function paintBackground(root: HTMLElement, theme: Theme, id = currentBackground(theme), bubble = currentBubble(theme)) {
   if (id === DEFAULT_BG) delete root.dataset.bg;
   else root.dataset.bg = id;
+  if (bubble === DEFAULT_BUBBLE) delete root.dataset.msg;
+  else root.dataset.msg = bubble;
 }
 
 /**
@@ -123,7 +137,7 @@ export function startAppearance(root: HTMLElement = document.documentElement) {
   paintBackground(root, theme);
   void syncWindowColor(theme);
   // A page in a frame repaints when its host sends another background.
-  if (framed()) useSpaceHistory.subscribe((state, previous) => { if (state.backgrounds !== previous.backgrounds) paintBackground(root, themeOf(root)); });
+  if (framed()) useSpaceHistory.subscribe((state, previous) => { if (state.backgrounds !== previous.backgrounds || state.bubbles !== previous.bubbles) paintBackground(root, themeOf(root)); });
 }
 
 let pending = 0;
@@ -143,6 +157,17 @@ export function setBackground(theme: Theme, id: string, scope: string | null = e
   cancelAnimationFrame(pending);
   pending = requestAnimationFrame(() => (pending = requestAnimationFrame(() => root.removeAttribute('data-theme-changing'))));
   void syncWindowColor(theme, id);
+}
+
+/** Chooses the message colour of a theme for a space; paints it at once when it is on screen. */
+export function setBubble(theme: Theme, id: string, scope: string | null = effectiveScope()) {
+  if (!isBubble(id)) return;
+  if (scope === null) {
+    save(BUBBLE_KEY(theme), id);
+    useBubble.setState({ [theme]: id });
+  } else updateLook(scope, { bubbles: { ...lookOf(scope).bubbles, [theme]: id } });
+  const root = document.documentElement;
+  if (scope === effectiveScope() && themeOf(root) === theme) paintBackground(root, theme);
 }
 
 function updateLook(space: string, patch: Look) {
@@ -173,7 +198,7 @@ export function setSync(sync: boolean, spaces: string[] = []) {
     const local = useBackground.getState();
     for (const id of spaces) {
       if (!SPACE_ID.test(id) || looks[id] || parse(LOOK_KEY(id)) !== null) continue;
-      updateLook(id, { theme: localTheme, dark: local.dark, light: local.light });
+      updateLook(id, { theme: localTheme, dark: local.dark, light: local.light, bubbles: useBubble.getState() });
     }
   }
   save(SYNC_KEY, sync);

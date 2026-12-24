@@ -131,3 +131,25 @@ export function frameUrl(base64: string): string {
   const mime = base64.startsWith('iVBOR') ? 'image/png' : base64.startsWith('PHN2') || base64.startsWith('PD94') ? 'image/svg+xml' : 'image/jpeg';
   return `data:${mime};base64,${base64}`;
 }
+
+/** A picture as PNG, the only image type every clipboard takes. */
+async function pngOf(url: string): Promise<Blob> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.getContext('2d')!.drawImage(image, 0, 0);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('PNG')), 'image/png'));
+}
+
+/** Puts the picture itself on the clipboard. The promise goes into the item: WebKit allows
+ *  the write only when it starts within the click. */
+export function copyImage(path: string, sessionId?: string | null): Promise<void> {
+  const png = imageUrl(path, sessionId, { priority: true }).then((url) => {
+    if (!url) throw new Error(path);
+    return pngOf(url);
+  });
+  return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+}

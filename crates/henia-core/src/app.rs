@@ -2144,7 +2144,10 @@ impl App {
             }),
             Command::SetLook { look } => {
                 let known = matches!(look.theme.as_str(), "dark" | "light")
-                    && [&look.dark, &look.light].iter().all(|id| id.len() <= 40);
+                    && [Some(&look.dark), Some(&look.light), look.bubble_dark.as_ref(), look.bubble_light.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .all(|id| id.len() <= 40);
                 if !known {
                     return Err("Unknown look.".into());
                 }

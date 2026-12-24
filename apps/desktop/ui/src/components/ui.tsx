@@ -40,14 +40,15 @@ export function IconButton(p: { label: string; icon: string; onClick?: () => voi
   );
 }
 
-export function CopyButton({ text, label = t('common.copy') }: { text: string; label?: string }) {
+/** Copies `text`, or whatever `copy` puts on the clipboard. */
+export function CopyButton({ text, copy, label = t('common.copy') }: { label?: string } & ({ text: string; copy?: undefined } | { text?: undefined; copy: () => Promise<void> })) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
     const t = setTimeout(() => setDone(false), 1200);
     return () => clearTimeout(t);
   }, [done]);
-  return <IconButton small label={done ? t('common.copied') : label} icon={done ? 'check' : 'copy'} onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true))} />;
+  return <IconButton small label={done ? t('common.copied') : label} icon={done ? 'check' : 'copy'} onClick={() => void (copy ? copy() : navigator.clipboard.writeText(text)).then(() => setDone(true), () => {})} />;
 }
 
 /** Ticking duration since a moment. Only this text node re-renders. */

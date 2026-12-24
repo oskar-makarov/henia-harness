@@ -5,15 +5,21 @@ import type { SpaceSession } from '@protocol/SpaceSession';
 import type { SpaceProject } from '@protocol/SpaceProject';
 import type { UpdateView } from './updates';
 import { setConfirmer } from '../remote/presence';
-import { DEFAULT_BG, isBackground } from './backgrounds';
+import { DEFAULT_BG, DEFAULT_BUBBLE, isBackground, isBubble } from './backgrounds';
 type Theme = 'dark' | 'light';
 export type SpaceBackgrounds = Record<Theme, string>;
-export const useSpaceHistory = create<{ sessions: SpaceSession[]; projects: SpaceProject[]; update: UpdateView | null; theme: Theme | null; backgrounds: SpaceBackgrounds | null; sidebarOff: boolean | null }>(() => ({ sessions: [], projects: [], update: null, theme: null, backgrounds: null, sidebarOff: null }));
+export const useSpaceHistory = create<{ sessions: SpaceSession[]; projects: SpaceProject[]; update: UpdateView | null; theme: Theme | null; backgrounds: SpaceBackgrounds | null; bubbles: Record<Theme, string> | null; sidebarOff: boolean | null }>(() => ({ sessions: [], projects: [], update: null, theme: null, backgrounds: null, bubbles: null, sidebarOff: null }));
 /** The host's background of each theme. Only an id this build knows for that theme is taken, the standard look otherwise: no colour or CSS ever comes from the message. */
 export function spaceBackgrounds(value: unknown): SpaceBackgrounds | null {
   if (!value || typeof value !== 'object') return null;
   const data = value as Record<string, unknown>;
   return { dark: isBackground('dark', data.dark) ? data.dark : DEFAULT_BG, light: isBackground('light', data.light) ? data.light : DEFAULT_BG };
+}
+/** The host's message colour of each theme, by the same rule: only a name this build knows. */
+export function spaceBubbles(value: unknown): Record<Theme, string> | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Record<string, unknown>;
+  return { dark: isBubble(data.dark) ? data.dark : DEFAULT_BUBBLE, light: isBubble(data.light) ? data.light : DEFAULT_BUBBLE };
 }
 const params = new URLSearchParams(globalThis.location?.search ?? '');
 const channel = params.get('channel');
@@ -78,7 +84,7 @@ export function spaceEdit(project: string, request: SpaceEditRequest): Promise<S
 if (spaceClient) addEventListener('message', (event) => {
   if (fromHost(event) && event.data.type === 'theme' && (event.data.theme === 'dark' || event.data.theme === 'light')) useSpaceHistory.setState({ theme: event.data.theme });
   if (fromHost(event) && event.data.type === 'sidebar' && typeof event.data.off === 'boolean') useSpaceHistory.setState({ sidebarOff: event.data.off });
-  if (fromHost(event) && event.data.type === 'background') { const backgrounds = spaceBackgrounds(event.data.backgrounds); if (backgrounds) useSpaceHistory.setState({ backgrounds }); }
+  if (fromHost(event) && event.data.type === 'background') { const backgrounds = spaceBackgrounds(event.data.backgrounds); if (backgrounds) useSpaceHistory.setState({ backgrounds, bubbles: spaceBubbles(event.data.bubbles) ?? useSpaceHistory.getState().bubbles }); }
   if (fromHost(event) && event.data.type === 'update') useSpaceHistory.setState({ update: event.data.view });
   if (fromHost(event) && event.data.type === 'history' && Array.isArray(event.data.sessions) && Array.isArray(event.data.projects)) {
     useSpaceHistory.setState({ sessions: event.data.sessions, projects: event.data.projects });
@@ -155,7 +161,7 @@ export async function prepareSpaceClient() {
     tellSpaceHost('presence', { id });
   }));
   document.documentElement.classList.add('space-client');
-  const context = await new Promise<{ projects: string[]; projectPath: string; theme: string; backgrounds?: unknown; locale: string | null }>((resolve, reject) => {
+  const context = await new Promise<{ projects: string[]; projectPath: string; theme: string; backgrounds?: unknown; bubbles?: unknown; locale: string | null }>((resolve, reject) => {
     const listen = (event: MessageEvent) => { if (fromHost(event) && event.data.type === 'context' && Array.isArray(event.data.projects) && event.data.projects.every((p: unknown) => typeof p === 'string') && typeof event.data.projectPath === 'string') { clearInterval(retry); clearTimeout(timeout); removeEventListener('message', listen); resolve(event.data); } };
     addEventListener('message', listen);
     const retry = setInterval(() => tellSpaceHost('context'), 250);
@@ -178,7 +184,7 @@ export async function prepareSpaceClient() {
   storage.setItem('henia.space.preferredProject', JSON.stringify(context.projectPath));
   const theme = useSpaceHistory.getState().theme ?? (context.theme === 'light' ? 'light' : 'dark');
   storage.setItem('henia.theme', JSON.stringify(theme));
-  useSpaceHistory.setState({ theme, backgrounds: spaceBackgrounds(context.backgrounds) ?? useSpaceHistory.getState().backgrounds });
+  useSpaceHistory.setState({ theme, backgrounds: spaceBackgrounds(context.backgrounds) ?? useSpaceHistory.getState().backgrounds, bubbles: spaceBubbles(context.bubbles) ?? useSpaceHistory.getState().bubbles });
   // The fold of the session list is the shell's: the page starts the way the shell has it.
   const sidebarOff = (context as { sidebarOff?: unknown }).sidebarOff === true;
   storage.setItem('henia.sidebarOff', JSON.stringify(sidebarOff));

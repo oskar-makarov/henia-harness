@@ -8,4 +8,8 @@ theme: string,
 /**
  * Background ids of the two themes.
  */
-dark: string, light: string, };
+dark: string, light: string, 
+/**
+ * Colours of the user's own messages in the two themes; an older computer sends none.
+ */
+bubble_dark?: string, bubble_light?: string, };

@@ -1,7 +1,7 @@
 // Result widgets in the feed: generated images in a grid with a full screen viewer, shots
 // of a browser page or of the screen with the point the agent clicked, the app the agent
 // builds as it saw it, and its layout check with each problem outlined on the shot.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { GeneratedImage } from '@protocol/GeneratedImage';
 import type { GeneratedVideo } from '@protocol/GeneratedVideo';
@@ -9,7 +9,7 @@ import type { UiFinding } from '@protocol/UiFinding';
 import type { ToolResult } from '../protocol/types';
 import { t } from '../i18n';
 import { cx, fmtCost, fmtDuration } from '../lib/format';
-import { useImage, useNearViewport } from '../lib/files';
+import { copyImage, useImage, useNearViewport } from '../lib/files';
 import { useVideo } from '../lib/media';
 import { galleryIndex, sessionGallery, type Shot } from '../lib/gallery';
 import { useActive, useApp } from '../state/store';
@@ -60,6 +60,14 @@ export function Picture({ path, alt, className, foreground = false, ratio }: { p
   }} />;
 }
 
+/** Copies the picture itself, ready to paste into a chat or an editor. */
+export function CopyImage({ path }: { path: string }) {
+  const sessionId = useApp((s) => s.activeId);
+  const fail = useApp((s) => s.fail);
+  const copy = useCallback(() => copyImage(path, sessionId).catch((e) => { fail(e); throw e; }), [path, sessionId, fail]);
+  return <CopyButton copy={copy} label={t('widget.copyImage')} />;
+}
+
 /** An outlined box on a shot, in its page pixels. */
 type Box = NonNullable<Shot['boxes']>[number];
 export type { Shot } from '../lib/gallery';
@@ -107,7 +115,7 @@ export function Viewer({ shots: initialShots, at, onClose }: { shots: Shot[]; at
         {s.width > 0 && s.height > 0 && <span className="num t3">{t('tool.imageSize', { width: s.width, height: s.height })}</span>}
         {shots.length > 1 && <span className="num t3">{t('widget.of', { at: i + 1, count: shots.length })}</span>}
         <span className="grow" />
-        <CopyButton text={s.path} label={t('widget.copyPath')} />
+        <CopyImage path={s.path} />
         <IconButton label={t('common.close')} icon="x" onClick={onClose} />
       </div>
       <div className="viewer-b" onClick={(e) => e.stopPropagation()}>
@@ -161,7 +169,7 @@ export function ImageGrid({ images, prompt }: { images: GeneratedImage[]; prompt
         <span className="xs t3 num trunc">{[first.width > 0 && first.height > 0 ? t('tool.imageSize', { width: first.width, height: first.height }) : null, first.elapsed_ms > 0 ? fmtDuration(first.elapsed_ms) : null, cost !== null ? fmtCost(cost) : null].filter(Boolean).join(' · ')}</span>
         <span className="grow" />
         {prompt && <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showPrompt} onClick={() => setShowPrompt(!showPrompt)}>{t('widget.prompt')}</button>}
-        <CopyButton text={images.map((im) => im.path).join('\n')} label={t('widget.copyPaths')} />
+        {images.length === 1 ? <CopyImage path={first.path} /> : <CopyButton text={images.map((im) => im.path).join('\n')} label={t('widget.copyPaths')} />}
       </div>
       {open !== null && <Viewer shots={shots} at={open} onClose={() => setOpen(null)} />}
     </div>

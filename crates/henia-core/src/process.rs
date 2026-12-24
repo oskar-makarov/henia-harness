@@ -19,7 +19,9 @@ use henia_protocol::{OrphanProcess, ProcessInfo, ProcessKind};
 
 /// Re-exported for the desktop app, which does not depend on the protocol crate.
 pub use henia_protocol::ProcessKind as Kind;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{
+    Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
+};
 
 use crate::{lock, now_ms};
 
@@ -360,6 +362,14 @@ fn scan_with(environ: bool, cmd: bool) -> Option<System> {
     Some(system)
 }
 
+/// The process if it still runs. On Unix an ended process stays listed until its parent
+/// collects it, and in a container without an init that may be never.
+fn running(system: &System, pid: Pid) -> Option<&Process> {
+    system
+        .process(pid)
+        .filter(|p| p.status() != ProcessStatus::Zombie)
+}
+
 /// The process and everything below it, parents first. A child must have started after
 /// its parent: a pid reused by an unrelated program is not taken for a child.
 fn tree(system: &System, root: Pid) -> Vec<Pid> {
@@ -396,7 +406,7 @@ pub(crate) fn trees(roots: &[u32]) -> HashMap<u32, Vec<u32>> {
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
     roots
         .iter()
-        .filter(|root| system.process(Pid::from_u32(**root)).is_some())
+        .filter(|root| running(&system, Pid::from_u32(**root)).is_some())
         .map(|root| {
             let pids = tree(&system, Pid::from_u32(*root));
             (*root, pids.into_iter().map(|p| p.as_u32()).collect())
@@ -486,7 +496,7 @@ fn taskkill(pids: &[Pid]) {
 
 /// Is the registered process still the one Henia started, not a program that got its pid?
 fn alive(system: &System, pid: u32, entry: &Entry) -> bool {
-    system.process(Pid::from_u32(pid)).is_some_and(|p| {
+    running(system, Pid::from_u32(pid)).is_some_and(|p| {
         let started = p.start_time().saturating_mul(1000);
         started <= entry.started_at.saturating_add(5_000)
             && started.saturating_add(120_000) >= entry.started_at
@@ -981,9 +991,7 @@ fn owner_gone(system: &System, marker: &str) -> bool {
     let (Ok(pid), Ok(start)) = (pid.parse::<u32>(), start.parse::<u64>()) else {
         return false;
     };
-    !system
-        .process(Pid::from_u32(pid))
-        .is_some_and(|p| p.start_time() == start)
+    !running(system, Pid::from_u32(pid)).is_some_and(|p| p.start_time() == start)
 }
 
 /// Processes an earlier run left behind: they carry the marker of a Henia process that
@@ -1069,7 +1077,7 @@ fn stop_selected_orphans(system: &mut System, pids: &[Pid]) -> Result<Vec<Orphan
         let mut left: Vec<_> = pids
             .iter()
             .filter_map(|pid| {
-                let process = system.process(*pid)?;
+                let process = running(system, *pid)?;
                 (started.get(pid) == Some(&process.start_time())).then(|| OrphanProcess {
                     pid: pid.as_u32(),
                     name: process.name().to_string_lossy().into_owned(),
@@ -1223,7 +1231,7 @@ mod tests {
 
     fn gone(pids: &[Pid]) -> bool {
         let system = scan(false).unwrap();
-        pids.iter().all(|p| system.process(*p).is_none())
+        pids.iter().all(|p| running(&system, *p).is_none())
     }
 
     fn wait_for(test: impl Fn() -> bool) -> bool {

@@ -6,8 +6,8 @@ import { remoteClient } from '../transport';
 import { spaceClient } from '../lib/spaceClient';
 import { isMac } from '../components/WindowControls';
 import { Choice, Toggle } from '../components/rows';
-import { backgroundsFor, DEFAULT_BG, type Theme } from '../lib/backgrounds';
-import { effectiveScope, lookOf, saveTheme, setBackground, setSync, useAppearance, useBackground } from '../lib/appearance';
+import { backgroundsFor, bubblesFor, DEFAULT_BG, DEFAULT_BUBBLE, type Theme } from '../lib/backgrounds';
+import { effectiveScope, lookOf, saveTheme, setBackground, setBubble, setSync, useAppearance, useBackground, useBubble } from '../lib/appearance';
 import { percent, SCALES, setScale, useScale } from '../lib/scale';
 import { cx } from '../lib/format';
 import { Page } from './Settings';
@@ -63,6 +63,34 @@ function BackgroundPicker({ scope, theme, chosen }: { scope: string | null; them
   );
 }
 
+/** The colour of the user's own messages: each choice is drawn as a message on the panel of the chosen background. */
+function BubblePicker({ scope, theme, background, chosen }: { scope: string | null; theme: Theme; background: string; chosen: string }) {
+  const offered = bubblesFor(theme, background);
+  // A hue this background already wears is painted as its own colour.
+  const current = offered.includes(chosen) ? chosen : DEFAULT_BUBBLE;
+  return (
+    <>
+      <div className="caps glist-h">{t('appearance.bubble')}</div>
+      <div className="glist nest bg-grid msg-grid" role="radiogroup" aria-label={t('appearance.bubble')}>
+        {offered.map((id) => {
+          const name = t(`appearance.bubble.${id}` as Key);
+          return (
+            <button key={id} type="button" role="radio" aria-checked={id === current} aria-label={name} title={name} className={cx('bgt', id === current && 'on')} onClick={() => setBubble(theme, id, scope)}>
+              <span className="bgt-frame">
+                <span className="bgt-msg" aria-hidden="true" data-theme={theme} data-bg={background === DEFAULT_BG ? undefined : background} data-msg={id === DEFAULT_BUBBLE ? undefined : id}>
+                  <i><b className="bgt-ln" /><b className="bgt-ln short" /></i>
+                </span>
+              </span>
+              <span className="bgt-name trunc">{name}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="xs t3 glist-note">{t('appearance.bubbleNote')}</p>
+    </>
+  );
+}
+
 /** One look for every space, or a look for each: then the space being set is picked here. */
 function SpacesRows({ scope, pick }: { scope: string | null; pick: (id: string | null) => void }) {
   const profiles = useSpaces((s) => s.profiles);
@@ -97,6 +125,7 @@ export function Appearance() {
   useAppearance((s) => s.looks);
   useAppearance((s) => s.localTheme);
   useBackground();
+  useBubble();
   const spaces = !spaceClient && profiles.length > 0;
   const wanted = picked === undefined ? active : picked;
   const scope = shared || !wanted || !profiles.some((p) => p.id === wanted) ? null : wanted;
@@ -123,6 +152,7 @@ export function Appearance() {
         <ScaleRow />
       </div>
       {!spaceClient && <BackgroundPicker scope={scope} theme={theme} chosen={look.background} />}
+      {!spaceClient && <BubblePicker scope={scope} theme={theme} background={look.background} chosen={look.bubble} />}
     </Page>
   );
 }

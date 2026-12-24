@@ -582,6 +582,8 @@ mod tests {
                 theme: "dark".into(),
                 dark: "standard".into(),
                 light: "standard".into(),
+                bubble_dark: None,
+                bubble_light: None,
             },
         }));
         // The evidence of a session, never the quality settings of a folder it names.

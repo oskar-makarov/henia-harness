@@ -17,4 +17,6 @@ if (!new URLSearchParams(location.search).has('quick') && label !== 'quick' && w
   root.dataset.theme = theme;
   const background = stored(`henia.bg.${theme}`);
   if (typeof background === 'string' && /^[a-z]+$/.test(background) && background !== 'default') root.dataset.bg = background;
+  const bubble = stored(`henia.msg.${theme}`);
+  if (typeof bubble === 'string' && /^[a-z]+$/.test(bubble) && bubble !== 'default') root.dataset.msg = bubble;
 }

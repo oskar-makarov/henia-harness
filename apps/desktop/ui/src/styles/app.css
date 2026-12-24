@@ -234,7 +234,9 @@ details.think pre{font-family:var(--font-sans);font-size:var(--text-sm);line-hei
 /* A page that has nothing to show yet: its empty state in the middle of the island, no box around it */
 .set-in:has(>.set-empty),.scr-b:has(>.set-empty){display:flex;flex-direction:column;min-height:100%}
 .set-empty{flex:1;justify-content:center;border:0}
-.widget{--r:var(--radius-card);--pad:var(--space-2);display:flex;flex-direction:column;gap:var(--space-2);margin-block:var(--space-2);margin-inline:calc(var(--size-plate) + var(--space-3)) var(--space-2);padding:var(--pad);border-radius:var(--r);background:var(--color-surface-1);box-shadow:0 0 0 var(--border-width) var(--color-separator)}
+.widget{--r:var(--radius-card);--pad:var(--space-2);display:flex;flex-direction:column;gap:var(--space-2);padding:var(--pad);border-radius:var(--r);background:var(--color-surface-1);box-shadow:0 0 0 var(--border-width) var(--color-separator)}
+/* On its own in the feed a widget is as wide as a message; under a step of the action list it lines up with the step's text. */
+.tools>.widget{margin-block:var(--space-2);margin-inline:calc(var(--size-plate) + var(--space-3)) var(--space-2)}
 .widget-h{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-1) var(--space-1) 0}
 .widget-h small{display:block;font-size:var(--text-2xs);color:var(--color-text-tertiary)}
 .widget-f{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-1) var(--space-1);min-width:0}
@@ -388,7 +390,10 @@ button.appcard:focus-visible{outline:none;box-shadow:var(--shadow-focus)}
    Translucent layers above the feed may show the canvas, never the feed text.
    The feed fades out over the gap between its scrollbar and the composer and stays
    invisible under the composer. Menus and the floating panel use solid surfaces. */
-.feed{--fade-end:calc(100% - var(--composer-h) - var(--pad));-webkit-mask-image:linear-gradient(to bottom,#000 calc(var(--fade-end) - var(--gap-island)),transparent var(--fade-end));mask-image:linear-gradient(to bottom,#000 calc(var(--fade-end) - var(--gap-island)),transparent var(--fade-end))}
+.feed{--fade-top:8px;--fade-end:calc(100% - var(--composer-h) - var(--pad));-webkit-mask-image:linear-gradient(to bottom,transparent,rgb(0 0 0/.3) calc(var(--fade-top)*.4),rgb(0 0 0/.75) calc(var(--fade-top)*.75),#000 var(--fade-top),#000 calc(var(--fade-end) - var(--gap-island)),transparent var(--fade-end));mask-image:linear-gradient(to bottom,transparent,rgb(0 0 0/.3) calc(var(--fade-top)*.4),rgb(0 0 0/.75) calc(var(--fade-top)*.75),#000 var(--fade-top),#000 calc(var(--fade-end) - var(--gap-island)),transparent var(--fade-end));animation:feed-fade-top linear both;animation-timeline:scroll(self);animation-range:0px 48px}
+/* Scrolled text dissolves under the session header. At the very top the fade stays within the feed padding, so the first message is whole. */
+@property --fade-top{syntax:"<length>";inherits:false;initial-value:8px}
+@keyframes feed-fade-top{from{--fade-top:8px}to{--fade-top:48px}}
 .pop-menu{background:var(--color-surface-overlay);-webkit-backdrop-filter:none;backdrop-filter:none}
 @media (max-width:1279px){.win-body .rp{background:var(--color-bg-base);-webkit-backdrop-filter:none;backdrop-filter:none}}
 
@@ -1674,7 +1679,7 @@ ul+.op-ask,ul+.op-none{margin-top:var(--space-2)}
 .gateline>.live{min-height:var(--size-control-sm)}
 .gate-b{display:flex;flex-direction:column;gap:var(--space-1);margin-top:var(--space-1);margin-inline-start:var(--space-5)}
 .gate-list{display:flex;flex-direction:column;list-style:none;margin:0;padding:0}
-.gate-check>.widget{margin-inline:0}
+.gate-check>.widget{margin-block:var(--space-2)}
 .gate-check>.hookline-b{margin-inline-start:var(--space-5)}
 .gate-row{display:flex;align-items:center;gap:var(--space-2);width:100%;min-width:0;height:var(--size-control-sm);padding:0 var(--space-2);border-radius:var(--rin);font-size:var(--text-xs);color:var(--color-text-secondary);text-align:start;transition:background var(--duration-fast) var(--ease-out)}
 .gate-row:hover:not(:disabled){background:var(--color-hover)}
@@ -1822,6 +1827,13 @@ button.attachment-preview:focus-visible{outline:var(--border-width-strong) solid
 .bgt-ln{width:88%;background:var(--color-text-tertiary)}
 .bgt-ln.short{width:62%}
 .bgt-field{align-self:end;height:auto!important;min-height:var(--space-3);border-radius:var(--radius-xs)!important;background:var(--color-field-bg);box-shadow:inset 0 0 0 var(--border-width) var(--color-border-default)}
+/* Always eight choices: full rows at every width. */
+.bg-grid.msg-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:640px){.bg-grid.msg-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bgt-msg{display:grid;align-content:center;justify-items:end;height:calc(var(--size-row) * 1.5);padding:var(--space-2);border-radius:var(--radius-control);background:var(--color-bg-base)}
+.bgt-msg>i{display:grid;gap:var(--space-1);width:78%;padding:var(--space-2);border-radius:var(--radius-control);background:var(--color-msg-user)}
+.bgt-msg b{display:block;height:var(--space-1);border-radius:var(--radius-full)}
+.bgt-msg .bgt-ln{background:var(--color-text-primary);opacity:.72}
 .bgt-name{padding-inline:var(--space-0-5)}
 .ask-q{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text-primary)}
 .perm-b p.ask-q{color:var(--color-text-primary)}

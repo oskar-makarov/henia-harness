@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BG_KEY, STATUS_TEXT, backgroundsFor, canvasOf, canvasSamples, contrast, DEFAULT_BG, DEFAULT_CANVAS, isBackground, mix, readBackground, renderCss, rgb, SEEDS, tokens, type RGB, type Theme } from './lib/backgrounds';
+import { BG_KEY, bubbleColors, BUBBLE_KEY, distance, STANDARD_BUBBLE, STATUS_TEXT, backgroundsFor, canvasOf, canvasSamples, contrast, DEFAULT_BG, DEFAULT_CANVAS, isBackground, mix, readBackground, renderCss, rgb, SEEDS, tokens, type RGB, type Theme } from './lib/backgrounds';
 import { en } from './i18n/en';
 
 const AA = 4.5;
@@ -119,6 +119,29 @@ describe('the set', () => {
     expect(boot).toContain('`henia.bg.${theme}`');
     expect(boot).toContain("'henia.theme'");
     expect(BG_KEY('dark')).toBe('henia.bg.dark');
+  });
+});
+
+describe('colours of the user\'s messages', () => {
+  it('measures the standard look by the colours tokens.css has', () => {
+    for (const theme of themes) for (const [name, value] of Object.entries(STANDARD_BUBBLE[theme])) expect(rgb(value), `${theme} ${name}`).toEqual(standard(theme)[name]);
+  });
+  for (const theme of themes) {
+    it.each(backgroundsFor(theme))(`${theme} %s: seven quiet colours that read and differ`, (id) => {
+      const seed = SEEDS.find((s) => s.theme === theme && s.id === id);
+      const t = seed ? tokens(seed, true) as Record<string, RGB> : standard(theme);
+      const colors = Object.entries(bubbleColors(theme, id));
+      expect(colors).toHaveLength(7);
+      colors.forEach(([name, c], i) => {
+        for (const text of ['--color-text-primary', '--color-text-secondary', '--color-accent-text']) expect(contrast(t[text], c), `${text} on ${name}`).toBeGreaterThanOrEqual(AA);
+        for (const other of [t['--color-msg-user'], t['--color-msg-agent'], t['--color-bg-base'], ...colors.slice(0, i).map(([, o]) => o)]) expect(distance(c, other), name).toBeGreaterThan(0.02);
+        expect(en).toHaveProperty([`appearance.bubble.${name}`]);
+      });
+    });
+  }
+  it('is there before the first paint', () => {
+    expect(css('./boot.ts')).toContain('`henia.msg.${theme}`');
+    expect(BUBBLE_KEY('dark')).toBe('henia.msg.dark');
   });
 });
 

@@ -241,6 +241,103 @@ export function renderCss(): string {
     const body = Object.entries(tokens(seed)).map(([k, v]) => `${k}:${v as string}`).join(';');
     lines.push(`[data-theme="${seed.theme}"][data-bg="${seed.id}"]{${body}}`);
   }
+  // The message colour the user picked, in the shade of the background it lies on.
+  for (const theme of ['dark', 'light'] as const) {
+    for (const bg of backgroundsFor(theme)) {
+      const on = bg === DEFAULT_BG ? ':not([data-bg])' : `[data-bg="${bg}"]`;
+      for (const [id, color] of Object.entries(bubbleColors(theme, bg))) lines.push(`[data-theme="${theme}"]${on}[data-msg="${id}"]{--color-msg-user:${hex(color)}}`);
+    }
+  }
   lines.push('body,.win{background-color:var(--color-canvas);background-image:var(--canvas-image)}', '');
   return lines.join('\n');
 }
+
+// ---------- The colour of the user's own messages ----------
+
+/** The background's own message colour. */
+export const DEFAULT_BUBBLE = 'default';
+/** Muted hues (OKLCH degrees, and how much colour each carries). Every background gets its own shade of each. */
+const BUBBLE_HUES: Record<string, { hue: number; chroma: number }> = {
+  sand: { hue: 80, chroma: 1 },
+  clay: { hue: 40, chroma: 1 },
+  rose: { hue: 5, chroma: 1 },
+  lilac: { hue: 310, chroma: 1 },
+  blue: { hue: 255, chroma: 1 },
+  teal: { hue: 195, chroma: 0.9 },
+  sage: { hue: 140, chroma: 0.9 },
+  gray: { hue: 0, chroma: 0 },
+};
+export const isBubble = (id: unknown): id is string => typeof id === 'string' && (id === DEFAULT_BUBBLE || Object.hasOwn(BUBBLE_HUES, id));
+export const BUBBLE_KEY = (theme: Theme) => `henia.msg.${theme}`;
+/** The saved message colour of a theme, else the background's own. Never throws. */
+export function readBubble(theme: Theme): string {
+  try {
+    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(BUBBLE_KEY(theme)) ?? 'null');
+    return isBubble(value) ? value : DEFAULT_BUBBLE;
+  } catch {
+    return DEFAULT_BUBBLE;
+  }
+}
+/** Colour strength of a hue: quiet on purpose, a message must not shout over the answer. */
+const BUBBLE_CHROMA = { dark: 0.05, light: 0.04 } as const;
+
+/** The colours of the standard look a message is measured against, as tokens.css has them. */
+export const STANDARD_BUBBLE: Record<Theme, Record<string, string>> = {
+  dark: { '--color-bg-base': '#1A1D18', '--color-text-primary': '#ECE9E2', '--color-text-secondary': '#B6B7AB', '--color-accent-text': '#DDB05F', '--color-msg-user': '#4E4327', '--color-msg-agent': '#2A2F27' },
+  light: { '--color-bg-base': '#F6F3EE', '--color-text-primary': '#22261F', '--color-text-secondary': '#53574D', '--color-accent-text': '#7A5810', '--color-msg-user': '#E9DABF', '--color-msg-agent': '#EAE5DC' },
+};
+
+type Lab = [number, number, number];
+function oklab(c: RGB): Lab {
+  const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+function fromOklab([L, a, b]: Lab): RGB {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
+    .map((v) => { const x = Math.max(0, Math.min(1, v)); return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)); }) as RGB;
+}
+/** How different two colours look (OKLab distance). */
+export const distance = (a: RGB, b: RGB): number => { const x = oklab(a), y = oklab(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
+
+function computeBubbles(theme: Theme, background: string): Record<string, RGB> {
+  const seed = seedOf(theme, background);
+  const all = seed ? tokens(seed, true) as Record<string, RGB> : Object.fromEntries(Object.entries(STANDARD_BUBBLE[theme]).map(([name, value]) => [name, rgb(value)])) as Record<string, RGB>;
+  const base = all['--color-bg-base'], own = all['--color-msg-user'];
+  const [baseL, baseA, baseB] = oklab(base);
+  const ownL = oklab(own)[0];
+  const reads = (c: RGB) => contrast(all['--color-text-primary'], c) >= 7 && contrast(all['--color-text-secondary'], c) >= 4.55 && contrast(all['--color-accent-text'], c) >= 4.55;
+  const out: Record<string, RGB> = {};
+  for (const [id, { hue, chroma }] of Object.entries(BUBBLE_HUES)) {
+    const angle = hue * Math.PI / 180, strength = BUBBLE_CHROMA[theme] * chroma;
+    // As light as the background's own message, with a trace of the panel's tint so it belongs there;
+    // it moves toward the panel only as far as its text needs.
+    const at = (t: number) => fromOklab([ownL + (baseL - ownL) * t, strength * Math.cos(angle) + baseA * 0.35, strength * Math.sin(angle) + baseB * 0.35]);
+    let color = at(0);
+    for (let t = 0; t < 0.9 && !reads(color); t += 0.03) color = at(t);
+    out[id] = color;
+  }
+  // The hue the background already uses would be a second copy of its own colour: the closest one gives way.
+  const [twin] = Object.keys(out).filter((id) => id !== 'gray').sort((a, b) => distance(out[a], own) - distance(out[b], own));
+  delete out[twin];
+  return out;
+}
+
+const bubbleCache = new Map<string, Record<string, RGB>>();
+/** The message colours of a background, without its own one. */
+export function bubbleColors(theme: Theme, background: string): Record<string, RGB> {
+  const key = `${theme}:${background}`;
+  const known = bubbleCache.get(key);
+  if (known) return known;
+  const made = computeBubbles(theme, background);
+  bubbleCache.set(key, made);
+  return made;
+}
+
+/** The choices a background offers, its own colour first. A hue that gave way is painted as the background's own. */
+export const bubblesFor = (theme: Theme, background: string): string[] => [DEFAULT_BUBBLE, ...Object.keys(bubbleColors(theme, background))];
