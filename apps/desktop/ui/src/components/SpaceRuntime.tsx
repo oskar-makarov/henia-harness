@@ -20,6 +20,12 @@ export const reconnectSpace = (id: string) => dispatchEvent(new CustomEvent('hen
 /** The device has no network at all, as the browser reports it. Unknown counts as online. */
 const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
+/** Pauses between the attempts Henia makes by itself; the last one repeats. An attempt may
+ * start a stopped module on the server, so they thin out. */
+const PAUSES = [5, 15, 30, 60, 120, 300];
+/** Errors that stay the same until a person changes something. */
+const NEEDS_PERSON = /office_history_update_required|Connect the workspace runtime first|Enter the workspace connection key again|This workspace no longer exists/;
+
 function requestId(data: string): number | null {
   try { const { id } = JSON.parse(data) as { id?: unknown }; return Number.isSafeInteger(id) ? (id as number) : null; } catch { return null; }
 }
@@ -36,6 +42,8 @@ export function SpaceRuntime({ space }: { space: Space }) {
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [online, setOnline] = useState(isOnline);
   const wasOffline = useRef(false);
+  const attempts = useRef(0);
+  const [again, setAgain] = useState(false);
   const currentSpace = useRef(space);
   useEffect(() => { currentSpace.current = space; }, [space]);
   useEffect(() => {
@@ -75,18 +83,28 @@ export function SpaceRuntime({ space }: { space: Space }) {
     let confirming = false;
     let clientReady = false;
     let deadline: ReturnType<typeof setTimeout> | null = null;
+    let next: ReturnType<typeof setTimeout> | null = null;
     const waiting = new Map<number, ReturnType<typeof setTimeout>>();
     const clearWaiting = () => { for (const timer of waiting.values()) clearTimeout(timer); waiting.clear(); };
     const post = (data: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ h: 'henia.space.v1', space_id: space.id, channel, ...data }, location.origin === 'null' ? '*' : location.origin);
     const clearDeadline = () => { if (deadline !== null) clearTimeout(deadline); deadline = null; };
     const closeRuntime = (id: string) => { void transport.request({ type: 'CloseSpaceRuntime', space_id: space.id, connection_id: id }).catch(() => {}); };
+    // The workspace did not answer: the same as pressing Reconnect, after a pause.
+    const unreachable = (error: unknown) => {
+      fail(error);
+      if (NEEDS_PERSON.test(String(error))) return;
+      const pause = PAUSES[Math.min(attempts.current++, PAUSES.length - 1)];
+      setAgain(true);
+      next = setTimeout(() => { if (live) reconnectSpace(space.id); }, pause * 1000);
+    };
+    const working = () => { clearDeadline(); absoluteDeadline.current = null; attempts.current = 0; setReady(true); setError(''); };
     const fail = (error: unknown, code = 1008) => {
       note('failure', diagnosticCode(error), connection ?? undefined, code);
       failed = true;
       clearDeadline(); clearWaiting();
       const id = connection;
       connection = null;
-      setConnected(false); setReady(false); setError(String(error));
+      setConnected(false); setReady(false); setAgain(false); setError(String(error));
       if (id) { post({ type: 'closed', connection_id: id, code }); closeRuntime(id); }
     };
     const closed = (id: string, error: unknown, code = 1006) => {
@@ -94,7 +112,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
       if (!live) return;
       note('close', code === 1006 ? 'connection_lost' : code === 1008 ? 'policy' : 'other', id, code);
       if (!clientReady && code === 1006) {
-        if (absoluteDeadline.current !== null && Date.now() >= absoluteDeadline.current) { fail(t('space.loadingTimedOut')); return; }
+        if (absoluteDeadline.current !== null && Date.now() >= absoluteDeadline.current) { unreachable(t('space.loadingTimedOut')); return; }
         // До первого ready меняется только child realm; persisted UI storage сохраняется.
         failed = true;
         connection = null;
@@ -118,7 +136,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
     const armDeadline = () => {
       if (deadline !== null) return;
       absoluteDeadline.current ??= Date.now() + 60_000;
-      deadline = setTimeout(() => { if (live && !failed) { note('timeout', 'timeout'); fail(t('space.loadingTimedOut')); } }, Math.max(0, absoluteDeadline.current - Date.now()));
+      deadline = setTimeout(() => { if (live && !failed) { note('timeout', 'timeout'); unreachable(t('space.loadingTimedOut')); } }, Math.max(0, absoluteDeadline.current - Date.now()));
     };
     armDeadline();
     // No network at all: stop at once instead of reloading the frame until the budget ends.
@@ -150,7 +168,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
         setConnected(true);
         try {
           const message = JSON.parse(event.data) as { kind: string };
-          if (clientReady && message.kind === 'hello') { clearDeadline(); absoluteDeadline.current = null; setReady(true); setError(''); }
+          if (clientReady && message.kind === 'hello') working();
         } catch { /* The embedded protocol client reports malformed replies. */ }
         if (!clientReady) {
           try {
@@ -170,7 +188,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
         return;
       }
       if (data.type === 'startup-stage') { if (!failed && !clientReady) setLoadingSessions(data.stage === 'load'); return; }
-      if (data.type === 'ready') { if (!failed && !clientReady && connection) { note('ready', 'ok', connection); clientReady = true; clearDeadline(); absoluteDeadline.current = null; clearWaiting(); setReady(true); setError(''); } return; }
+      if (data.type === 'ready') { if (!failed && !clientReady && connection) { note('ready', 'ok', connection); clientReady = true; clearWaiting(); working(); } return; }
       if (remoteClient && data.type === 'presence' && typeof data.id === 'string' && /^[a-f0-9-]{36}$/i.test(data.id)) {
         if (confirming) { post({ type: 'presence', id: data.id, ok: false }); return; }
         confirming = true;
@@ -195,7 +213,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
           lastLook = lookKey();
           post({ type: 'update', view: useUpdates.getState().view });
           void history();
-        }).catch((e) => { if (live && !failed) fail(e); });
+        }).catch((e) => { if (live && !failed) unreachable(e); });
         return;
       }
       // The shell updates Henia whatever workspace is open: the client never has to leave it.
@@ -282,8 +300,10 @@ export function SpaceRuntime({ space }: { space: Space }) {
         void transport.request({ type: 'OpenSpaceRuntime', space_id: space.id, connection_id: id }).then(() => {
           if (!live || connection !== id || failed) closeRuntime(id);
         }).catch((e) => {
-          if (live && connection === id && !failed) fail(e);
-          else closeRuntime(id);
+          if (!live || connection !== id || failed) closeRuntime(id);
+          // A page that has worked keeps its place and tries again until the budget ends.
+          else if (clientReady && !NEEDS_PERSON.test(String(e))) closed(id, e);
+          else unreachable(e);
         });
       } else if (data.type === 'send' && id === connection && typeof data.data === 'string' && data.data.length <= 48 << 20) {
         if (failed) return;
@@ -369,6 +389,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
       removeEventListener('offline', noNetwork);
       document.removeEventListener('visibilitychange', visible);
       clearWaiting(); clearDeadline();
+      if (next !== null) clearTimeout(next);
       removeEventListener('message', receive); removeEventListener(SPACE_PANEL_EVENT, askPanel); removeEventListener(SPACE_SESSION_EVENT, askSession); unsubscribe();
       useAttention.setState((s) => { const spaces = { ...s.spaces }; delete spaces[space.id]; return { spaces }; }); hostState();
       if (connection) void transport.request({ type: 'CloseSpaceRuntime', space_id: space.id, connection_id: connection }).catch(() => {});
@@ -386,7 +407,7 @@ export function SpaceRuntime({ space }: { space: Space }) {
       <div className="empty island nest">
         <span className="ic"><Icon name={error ? 'offline' : 'globe'} /></span>
         <h2>{t(error ? 'space.connectionFailedTitle' : loadingSessions ? 'space.loadingSessionsTitle' : 'space.connectingTitle')}</h2>
-        <p>{error.includes(t('core.notDelivered')) ? t('core.notDelivered') : error.includes('office_history_update_required') ? t('feed.historyUpdateRequired') : t(error ? 'space.connectionFailedText' : loadingSessions ? 'space.loadingSessionsText' : 'space.connectingText', { name: space.name })}</p>
+        <p>{error.includes(t('core.notDelivered')) ? t('core.notDelivered') : error.includes('office_history_update_required') ? t('feed.historyUpdateRequired') : t(error ? (again ? 'space.connectionAgainText' : 'space.connectionFailedText') : loadingSessions ? 'space.loadingSessionsText' : 'space.connectingText', { name: space.name })}</p>
         {error ? <>
           <button type="button" className="btn btn-primary btn-lg" onClick={() => reconnectSpace(space.id)}>{t('space.retryConnection')}</button>
           {!remoteClient && <button type="button" className="btn btn-ghost" onClick={() => useSpaces.setState({ dialogId: space.id })}>{t('space.connection')}</button>}

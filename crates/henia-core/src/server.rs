@@ -393,6 +393,21 @@ fn output_target(text: &str, connection: &str) -> Option<(String, u32)> {
     Some((id.into(), numeric_prefix(rest)?))
 }
 
+/// How long a connection may be silent. A proxy on the way closes a silent one: a workspace
+/// platform after ten minutes, others after one.
+const QUIET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The next text to send, or a ping when there was nothing to say. `None`: no more texts.
+async fn next_message(
+    outgoing: &mut mpsc::UnboundedReceiver<String>,
+    quiet: std::time::Duration,
+) -> Option<Message> {
+    match tokio::time::timeout(quiet, outgoing.recv()).await {
+        Ok(text) => text.map(|text| Message::Text(text.into())),
+        Err(_) => Some(Message::Ping(Default::default())),
+    }
+}
+
 async fn connection_traced(
     socket: WebSocket,
     app: Arc<App>,
@@ -405,7 +420,13 @@ async fn connection_traced(
     let diagnostics = app.diagnostics();
     let writer_trace = trace.clone();
     let writer = tokio::spawn(async move {
-        while let Some(text) = outgoing.recv().await {
+        while let Some(message) = next_message(&mut outgoing, QUIET).await {
+            let Message::Text(text) = message else {
+                if sink.send(message).await.is_err() {
+                    break;
+                }
+                continue;
+            };
             let target = output_target(&text, &writer_trace);
             let bytes = text.len();
             let started = std::time::Instant::now();
@@ -421,7 +442,7 @@ async fn connection_traced(
                     },
                 );
             }
-            let result = sink.send(Message::Text(text.into())).await;
+            let result = sink.send(Message::Text(text)).await;
             if let Some((cid, id)) = &target {
                 diagnostics.wire(
                     cid,
@@ -1027,6 +1048,28 @@ async fn serve_with_handler_traced<F, Fut>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_silent_connection_is_pinged_and_no_text_is_lost() {
+        let (out, mut outgoing) = mpsc::unbounded_channel();
+        let quiet = std::time::Duration::from_millis(20);
+        for _ in 0..2 {
+            assert!(matches!(
+                next_message(&mut outgoing, quiet).await,
+                Some(Message::Ping(_))
+            ));
+        }
+        out.send("one".to_owned()).unwrap();
+        out.send("two".to_owned()).unwrap();
+        drop(out);
+        for text in ["one", "two"] {
+            assert_eq!(
+                next_message(&mut outgoing, quiet).await,
+                Some(Message::Text(text.into()))
+            );
+        }
+        assert_eq!(next_message(&mut outgoing, quiet).await, None);
+    }
 
     #[tokio::test]
     async fn workspace_scan_does_not_block_session_or_office_commands() {

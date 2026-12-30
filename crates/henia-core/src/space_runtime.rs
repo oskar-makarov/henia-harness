@@ -354,12 +354,12 @@ async fn running_version(shared: &Shared, space: &Space, cdp: &Cdp) -> Option<St
     let url = space.runtime_url.as_ref()?;
     let token = shared.secrets.get(&key(&space.id))?;
     let script = format!(
-        r#"const r=await fetch({},{{method:'POST',signal:AbortSignal.timeout(2000),headers:{{Authorization:{},'Content-Type':'application/json'}},body:JSON.stringify({{op:'runtime_info'}})}});const reader=r.body.getReader();let bytes=new Uint8Array();try{{while(true){{const part=await reader.read();if(part.done)break;if(bytes.length+part.value.length>4096)throw Error('info_size');const next=new Uint8Array(bytes.length+part.value.length);next.set(bytes);next.set(part.value,bytes.length);bytes=next;}}}}finally{{await reader.cancel();}}if(!r.ok)return null;const value=JSON.parse(new TextDecoder('utf-8',{{fatal:true}}).decode(bytes));return value.result?.api===1&&value.result?.diagnostics===true?value.result.version:null;"#,
+        r#"const r=await fetch({},{{method:'POST',signal:AbortSignal.timeout(8000),headers:{{Authorization:{},'Content-Type':'application/json'}},body:JSON.stringify({{op:'runtime_info'}})}});const reader=r.body.getReader();let bytes=new Uint8Array();try{{while(true){{const part=await reader.read();if(part.done)break;if(bytes.length+part.value.length>4096)throw Error('info_size');const next=new Uint8Array(bytes.length+part.value.length);next.set(bytes);next.set(part.value,bytes.length);bytes=next;}}}}finally{{await reader.cancel();}}if(!r.ok)return null;const value=JSON.parse(new TextDecoder('utf-8',{{fatal:true}}).decode(bytes));return value.result?.api===1&&value.result?.diagnostics===true?value.result.version:null;"#,
         json!(format!("{}/rpc", url.trim_end_matches('/'))),
         json!(format!("Bearer {token}"))
     );
     let value = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(10),
         in_space(cdp, space, &script),
     )
     .await

@@ -363,12 +363,75 @@ describe('Office runtime reconnect lifecycle', () => {
     expect(f.alert()).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1); await f.flush();
     expect(JSON.stringify(f.alert())).toContain('space.loadingTimedOut');
-    await vi.advanceTimersByTimeAsync(120000); await f.flush();
+    expect(JSON.stringify(f.alert())).toContain('space.connectionAgainText');
+    await vi.advanceTimersByTimeAsync(4999); await f.flush();
     expect(f.frame().props.src).toBe(last);
     expect(f.opens()).toHaveLength(3);
+    // The budget ends one attempt; the next one starts by itself after a pause.
+    await vi.advanceTimersByTimeAsync(1); await f.flush();
+    expect(f.frame().props.src).not.toBe(last);
   });
 
-  it('starts a fresh60s budget only for a manual Retry after exhaustion', async () => {
+  const refuseOpens = (f: Awaited<ReturnType<typeof fixture>>, error: string) => {
+    const request = h.request.getMockImplementation()!;
+    let refusing = true;
+    h.request.mockImplementation((command: Command) => {
+      if (refusing && command.type === 'OpenSpaceRuntime') { f.calls.push(command); return Promise.reject(Error(error)); }
+      return request(command);
+    });
+    return () => { refusing = false; };
+  };
+  const SILENT = 'Unable to determine Office server compatibility. Retry the connection.';
+
+  it('keeps the page while a server that worked is silent, and goes on in it once it answers', async () => {
+    const f = await fixture(); await f.startup; await f.flush();
+    const src = f.frame().props.src;
+    const answer = refuseOpens(f, SILENT);
+    f.close(1006); await vi.advanceTimersByTimeAsync(20000); await f.flush();
+    expect(f.alert()).toBeDefined();
+    expect(f.opens().length).toBeGreaterThan(2);
+    answer(); await vi.advanceTimersByTimeAsync(20000); await f.flush();
+    expect(f.alert()).toBeUndefined();
+    expect(f.frame().props).toMatchObject({ src, hidden: false });
+  });
+
+  it('tries again by itself with longer pauses until the server answers', async () => {
+    const f = await fixture(); await f.startup; await f.flush();
+    const answer = refuseOpens(f, SILENT);
+    f.close(1006); await vi.advanceTimersByTimeAsync(60000); await f.flush();
+    for (const pause of [5, 15, 30, 60, 120, 300, 300]) {
+      expect(JSON.stringify(f.alert())).toContain('space.connectionAgainText');
+      const { src } = f.frame().props;
+      await vi.advanceTimersByTimeAsync(pause * 1000 - 1); await f.flush();
+      expect(f.frame().props.src).toBe(src);
+      await vi.advanceTimersByTimeAsync(1); await f.flush();
+      expect(f.frame().props.src).not.toBe(src);
+      expect(f.alert()).toBeUndefined();
+      await f.reload(); await f.flush();
+    }
+    answer(); reconnectSpace(space.id); f.frame(); await f.reload(); await f.startup; await f.flush();
+    expect(f.alert()).toBeUndefined();
+    expect(f.frame().props.hidden).toBe(false);
+    // It worked again: the next outage starts from the short pause.
+    refuseOpens(f, SILENT);
+    f.close(1006); await vi.advanceTimersByTimeAsync(60000); await f.flush();
+    const { src } = f.frame().props;
+    await vi.advanceTimersByTimeAsync(5000); await f.flush();
+    expect(f.frame().props.src).not.toBe(src);
+  });
+
+  it('waits for the person when trying again cannot help', async () => {
+    const f = await fixture(); await f.startup; await f.flush();
+    refuseOpens(f, 'Enter the workspace connection key again.');
+    f.close(1006); await vi.advanceTimersByTimeAsync(2000); await f.flush();
+    const { src } = f.frame().props, opens = f.opens().length;
+    expect(JSON.stringify(f.alert())).toContain('space.connectionFailedText');
+    await vi.advanceTimersByTimeAsync(600000); await f.flush();
+    expect(f.frame().props.src).toBe(src);
+    expect(f.opens()).toHaveLength(opens);
+  });
+
+  it('starts a fresh60s budget for a manual Retry after exhaustion', async () => {
     const f = await fixture(true);
     await vi.advanceTimersByTimeAsync(60000); await f.flush();
     expect(f.alert()).toBeDefined();
