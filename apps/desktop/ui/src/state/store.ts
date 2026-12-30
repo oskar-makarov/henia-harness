@@ -696,7 +696,9 @@ export const useApp = create<AppState>((set, get) => {
         const wanted = new URLSearchParams(location.search).get('session') ?? restored.activeId;
         await get().open(shown.find((s) => s.id === wanted)?.id ?? shown[0].id);
       });
-      if (spaceClient && (initialized === null || (get().activeId && !get().sessions[get().activeId!]))) {
+      // One session that does not open says so in its own feed: the space and its other sessions stay.
+      const active = get().activeId;
+      if (spaceClient && (initialized === null || (active && !get().sessions[active] && !get().historyPaging[active]?.error))) {
         failStart(get().toast ?? t('space.connectionClosed'));
         return;
       }

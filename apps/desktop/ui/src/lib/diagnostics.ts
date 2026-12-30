@@ -54,7 +54,7 @@ export function diagnosticOperation(type: string): Choice<'operation'> {
     case 'OpenSpace': return 'office_open'; case 'RefreshSpace': return 'office_refresh';
     case 'OpenSpaceRuntime': return 'office_runtime_open'; case 'SpaceCoreSend': return 'office_core_send';
     case 'ListSpaceSessions': return 'office_history'; case 'ListSessions': return 'session_list';
-    case 'GetSession': return 'session_read'; default: return 'other';
+    case 'GetSession': case 'GetSessionPage': return 'session_read'; default: return 'other';
   }
 }
 function context() {

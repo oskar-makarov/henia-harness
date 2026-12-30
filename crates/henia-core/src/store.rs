@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_session ON messages (session_id, seq);
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, ts INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS events_session ON events (session_id, seq);
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS permission_rules (
     project_path TEXT NOT NULL, prefix TEXT NOT NULL, PRIMARY KEY (project_path, prefix));
@@ -297,7 +298,8 @@ impl Store {
     pub fn load_queued(&self, session_id: &str) -> Result<VecDeque<QueuedInput>, String> {
         let mut queue = VecDeque::new();
         let mut completed = HashSet::new();
-        for entry in self.load_events(session_id)? {
+        // Only the input events: a long session holds far more than its queue needs.
+        for entry in self.events_where(session_id, "AND body GLOB '{\"type\":\"Input*'")? {
             match entry.event {
                 Event::InputQueued {
                     queue_id,
@@ -329,9 +331,15 @@ impl Store {
 
     /// Stored events of a session in order, with their time.
     pub fn load_events(&self, session_id: &str) -> Result<Vec<TimedEvent>, String> {
+        self.events_where(session_id, "")
+    }
+
+    fn events_where(&self, session_id: &str, filter: &str) -> Result<Vec<TimedEvent>, String> {
         let conn = lock(&self.conn);
         let mut statement = conn
-            .prepare("SELECT ts, body FROM events WHERE session_id = ?1 ORDER BY seq")
+            .prepare(&format!(
+                "SELECT ts, body FROM events WHERE session_id = ?1 {filter} ORDER BY seq"
+            ))
             .map_err(err)?;
         let rows = statement
             .query_map(params![session_id], |row| {

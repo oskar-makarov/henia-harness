@@ -112,3 +112,19 @@ it('does not pretend to accept a message when no session is selected', async () 
   await expect(useApp.getState().sendTextNow('Unsent')).resolves.toBe(false);
   expect(request).not.toHaveBeenCalled();
 });
+
+it('keeps the space open when its last session does not load', async () => {
+  const { useStartup } = await import('../lib/startup');
+  request.mockImplementation(async (c: { type: string }) => {
+    if (c.type === 'ListSessions') return { sessions: [info] };
+    if (c.type === 'ListSchedules') return { schedules: [] };
+    if (c.type === 'ListProviders') return { providers: [] };
+    if (c.type === 'GetSessionPage') throw new Error('history_projection_too_large');
+    return { type: 'Ok' };
+  });
+  await useApp.getState().init();
+  expect(useApp.getState().activeId).toBe(info.id);
+  expect(useApp.getState().historyPaging[info.id].error).toBe(true);
+  expect(useStartup.getState().error).toBeNull();
+  expect(useStartup.getState().done).toBe(true);
+});
