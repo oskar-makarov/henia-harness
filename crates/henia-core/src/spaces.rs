@@ -183,10 +183,16 @@ pub(super) fn profile(store: &Store, id: &str) -> Result<Space, String> {
         .ok_or_else(|| "This workspace no longer exists.".into())
 }
 
+/// The projects of the platform, without the ones Henia keeps there for its own terminals.
 fn listed_projects(data: &Value, status: Option<&Value>) -> Result<Vec<SpaceProject>, String> {
     data.as_array()
         .ok_or("The service returned an invalid project list.")?
         .iter()
+        .filter(|project| {
+            !project["name"]
+                .as_str()
+                .is_some_and(crate::space_runtime::own_project)
+        })
         .map(|project| {
             let name = project["name"].as_str().ok_or("A project has no name.")?;
             let id = match &project["id"] {
@@ -964,6 +970,14 @@ mod tests {
             "~/projects/alpha"
         );
         assert!(listed_projects(&json!({}), Some(&status)).is_err());
+        let own = json!([
+            {"id":1,"name":format!("henia-connect-{}", "a".repeat(32))},
+            {"id":2,"name":format!("henia-office-service-{}", "b".repeat(32))},
+            {"id":3,"name":"henia-connect-notes"}
+        ]);
+        let names = listed_projects(&own, None).unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].name, "henia-connect-notes");
     }
 
     #[tokio::test]

@@ -42,6 +42,25 @@ def pane(path):
     return next((item[10:].decode('ascii') for item in value.split(b'\0') if item.startswith(b'TMUX_PANE=')), None)
 
 
+def parent_pane(pid, panes):
+    """Terminal of a process that hides its exe, cwd and environment (ssh-agent, codex), told by
+    its parents. None: a background service of no terminal, with no claim on an empty project."""
+    for _ in range(64):
+        pid = int((PROC / str(pid) / 'stat').read_text().rsplit(') ', 1)[1].split()[1])
+        if pid <= 1:
+            return None
+        for name, root in panes.values():
+            if root == pid:
+                return name
+        try:
+            found = panes.get(pane(PROC / str(pid)))
+        except PermissionError:
+            continue
+        if found:
+            return found[0]
+    raise ValueError('process_parents')
+
+
 def empty_project(path):
     entries = []
     for entry in path.iterdir():
@@ -159,6 +178,11 @@ def inspect(base, names, own):
                     busy.update(name for name in candidates if cwd == str(root / name) or cwd.startswith(str(root / name) + '/'))
             except (FileNotFoundError, ProcessLookupError):
                 continue
+            except PermissionError:
+                try:
+                    busy.add(parent_pane(path.name, panes))
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
         retired = []
         for name in sorted(candidates - busy):
             path = root / name

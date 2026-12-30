@@ -74,6 +74,30 @@ class ConnectionProjectsTest(unittest.TestCase):
         self.process(61, '/usr/bin/node', self.root, '%2')
         self.assertEqual(self.inspect()['retired'], [])
 
+    def protected(self, parent):
+        """A process of the same user whose exe, cwd and environment may not be read."""
+        self.process(80, '/usr/bin/ssh-agent', self.root, '%2')
+        (self.proc / '80/stat').write_text(f'80 (fixture) S {parent} ' + '0 ' * 17 + '1234')
+        real = os.readlink
+
+        def readlink(path, *args, **kwargs):
+            if str(path).startswith(str(self.proc / '80')):
+                raise PermissionError(13, 'Permission denied')
+            return real(path, *args, **kwargs)
+        patch.object(module.os, 'readlink', side_effect=readlink).start()
+
+    def test_protected_background_process_does_not_stop_the_cleanup(self):
+        self.protected(1)
+        self.assertEqual(self.inspect(), {'verified': True, 'current': self.current, 'retired': [self.old]})
+
+    def test_protected_process_of_the_module_does_not_stop_the_cleanup(self):
+        self.protected(42)
+        self.assertEqual(self.inspect()['retired'], [self.old])
+
+    def test_protected_process_in_an_old_terminal_keeps_its_project(self):
+        self.protected(52)
+        self.assertEqual(self.inspect(), {'verified': True, 'current': self.current, 'retired': []})
+
     def platform_waiter(self):
         path = self.projects / self.old
         self.process(70, '/usr/bin/dash', path, '', '71')

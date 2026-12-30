@@ -657,7 +657,7 @@ fn refusal(reason: &str) -> henia_protocol::SpaceRuntimeUpdateCode {
 }
 
 /// A project Henia made on the platform for its own terminal.
-fn own_project(name: &str) -> bool {
+pub(crate) fn own_project(name: &str) -> bool {
     ["henia-office-service-", "henia-connect-", "henia-update-"]
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))
