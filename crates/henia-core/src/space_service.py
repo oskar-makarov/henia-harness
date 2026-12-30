@@ -221,7 +221,25 @@ class Host:
             # Не закрывать чужой descriptor, если исходный FD уже переиспользован.
             sock.detach()
 
+    def foreign(self, process, core):
+        """Чужой ли это процесс, если его exe прочитать нельзя: защищённый (ssh-agent, codex) или
+        уже завершающийся потомок. Имя и cmdline видны и у них, а ядро их не меняет."""
+        try:
+            return ((process / "comm").read_bytes().rstrip(b"\n") != os.fsencode(core.name)[:15]
+                    and (process / "cmdline").read_bytes().split(b"\0")[0] != os.fsencode(str(core)))
+        except OSError:
+            return False
+
     def managed_update_processes(self, cfg, reservation):
+        # Остановленное ядро ещё миг завершается: ждём, а не отказываемся от замены.
+        end = self.clock() + 5
+        while True:
+            status = self.scan_update_processes(cfg, reservation)
+            if status != "ambiguous" or self.clock() >= end:
+                return status
+            self.sleep(0.1)
+
+    def scan_update_processes(self, cfg, reservation):
         if not self.validate_port_reservation(cfg, reservation):
             return "ambiguous"
         try:
@@ -252,10 +270,12 @@ class Host:
                         continue
                     except OSError:
                         return "ambiguous"
-                    if self.defunct(int(process.name)):
+                    if self.defunct(int(process.name)) or self.foreign(process, expected):
                         continue
                     return "ambiguous"
                 except OSError:
+                    if self.foreign(process, expected):
+                        continue
                     return "ambiguous"
         except (OSError, KeyError, TypeError, ValueError):
             return "ambiguous"

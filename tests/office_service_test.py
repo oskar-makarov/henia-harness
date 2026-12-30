@@ -476,6 +476,50 @@ class ServiceTests(unittest.TestCase):
                 os.kill(child.pid, signal.SIGTERM)
             child.wait(timeout=3)
 
+    @unittest.skipUnless(sys.platform == "linux", "Reads the real /proc")
+    def test_protected_and_ending_processes_do_not_block_the_replacement(self):
+        """An office runs as an ordinary user next to processes whose exe it may not read."""
+        core = self.base / "fixture" / "henia-core"
+        core.parent.mkdir()
+        core.write_bytes(Path("/bin/sleep").read_bytes())
+        core.chmod(0o700)
+        host, uid = service.Host(), 65534 if os.getuid() == 0 else os.getuid()
+        cfg = dict(self.cfg, core=str(core))
+        drop = {"user": uid, "group": uid, "extra_groups": []} if os.getuid() == 0 else {}
+        children = []
+
+        def child(program):
+            process = subprocess.Popen(["/usr/bin/python3", "-c", program], stdout=subprocess.PIPE, **drop)
+            children.append(process)
+            process.stdout.readline()
+            return process
+        real = os.readlink
+
+        def hidden(path, *args, **kwargs):
+            # Root may read what the ordinary user of an office may not.
+            if str(path) == "/proc/%d/exe" % children[0].pid:
+                raise PermissionError(13, "Permission denied")
+            return real(path, *args, **kwargs)
+        running = None
+        try:
+            child("import ctypes,time;ctypes.CDLL(None).prctl(4,0,0,0,0);print(1,flush=True);time.sleep(60)")
+            with patch.object(service.Host, "validate_port_reservation", return_value=True), \
+                    patch.object(os, "getuid", return_value=uid), patch.object(os, "readlink", side_effect=hidden):
+                self.assertEqual(host.scan_update_processes(cfg, None), "absent")
+                heavy = "b=bytearray(300<<20);b[::4096]=b'x'*len(b[::4096]);print(1,flush=True);import time;time.sleep(60)"
+                for process in [child(heavy), child(heavy)]:
+                    process.kill()
+                self.assertEqual(host.scan_update_processes(cfg, None), "absent")
+            # The core itself is still recognised by its name and command line.
+            running = subprocess.Popen([str(core), "60"])
+            self.assertFalse(host.foreign(Path("/proc/%d" % running.pid), core))
+        finally:
+            for process in children + [running] * (running is not None):
+                process.kill()
+                process.wait()
+                if process.stdout:
+                    process.stdout.close()
+
 
 if __name__ == "__main__":
     unittest.main()

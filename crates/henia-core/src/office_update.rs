@@ -382,24 +382,19 @@ pub(crate) fn start(shared: &Arc<crate::app::Shared>, id: &str) -> Result<View, 
     )
 }
 
+/// The check that opening a space makes. After a failed replacement it is left to the repeat
+/// and to the button: a reconnect that replaced the module again would cut itself off forever.
+pub(crate) fn start_on_open(shared: &Arc<crate::app::Shared>, id: &str) {
+    if !shared.office_updates.failed(id) {
+        let _ = start(shared, id);
+    }
+}
+
 /// Comes back to an update that could not be applied: for as long as people work in the
-/// space, and a few times after anything else. Nobody has to press anything for it.
+/// space, and once after anything else: every attempt cuts the connections of the space. Nobody has to press anything for it.
 fn repeat_later(shared: &Arc<crate::app::Shared>, id: &str, state: &State, code: Option<Code>) {
-    const FAILURES: u32 = 3;
-    {
-        let mut jobs = crate::lock(&shared.office_updates.jobs);
-        let entry = jobs.repeats.entry(id.into()).or_default();
-        if *state == State::Updated {
-            *entry = (false, 0);
-            return;
-        }
-        if code != Some(Code::Busy) {
-            entry.1 += 1;
-        }
-        if entry.0 || entry.1 > FAILURES {
-            return;
-        }
-        entry.0 = true;
+    if !shared.office_updates.repeats(id, state, code) {
+        return;
     }
     let (weak, id) = (Arc::downgrade(shared), id.to_owned());
     let stop = shared.office_updates.stop.child_token();
@@ -501,6 +496,31 @@ impl Default for Updates {
     }
 }
 impl Updates {
+    /// Notes how a replacement went and tells whether to come back to it later.
+    fn repeats(&self, id: &str, state: &State, code: Option<Code>) -> bool {
+        const FAILURES: u32 = 1;
+        let mut jobs = crate::lock(&self.jobs);
+        let entry = jobs.repeats.entry(id.into()).or_default();
+        if *state == State::Updated {
+            *entry = (false, 0);
+            return false;
+        }
+        if code != Some(Code::Busy) {
+            entry.1 += 1;
+        }
+        if entry.0 || entry.1 > FAILURES {
+            return false;
+        }
+        entry.0 = true;
+        true
+    }
+    /// Did the module fail to be replaced since Henia started?
+    fn failed(&self, id: &str) -> bool {
+        crate::lock(&self.jobs)
+            .repeats
+            .get(id)
+            .is_some_and(|(_, failures)| *failures > 0)
+    }
     pub(crate) fn starting(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
         crate::lock(&self.jobs)
             .starting
@@ -866,6 +886,22 @@ mod tests {
         for value in ["", "foreign-id", "../157", "12?files=1", &"1".repeat(65)] {
             assert!(!project_identifier(value));
         }
+    }
+    #[test]
+    fn a_failed_replacement_is_not_started_again_by_every_reconnect() {
+        let updates = Updates::default();
+        assert!(!updates.failed("a"));
+        // Waiting for people to finish stops nothing, so opening the space may look again.
+        assert!(updates.repeats("a", &State::Deferred, Some(Code::Busy)));
+        assert!(!updates.failed("a"));
+        assert!(!updates.repeats("a", &State::Deferred, Some(Code::Ambiguous)));
+        assert!(updates.failed("a"));
+        assert!(!updates.failed("b"));
+        assert!(updates.repeats("b", &State::Deferred, Some(Code::Ambiguous)));
+        crate::lock(&updates.jobs).repeats.get_mut("b").unwrap().0 = false;
+        assert!(!updates.repeats("b", &State::Deferred, Some(Code::Ambiguous)));
+        updates.repeats("b", &State::Updated, None);
+        assert!(!updates.failed("b"));
     }
     #[tokio::test]
     async fn lifecycle_reservation_survives_caller_abort_and_is_joined_at_shutdown() {

@@ -1010,7 +1010,7 @@ pub(super) async fn run(shared: &Arc<Shared>, command: Command) -> Result<Respon
                     crate::office_update::mark_updated(shared, &space.id, &version);
                 }
             }
-            let _ = crate::office_update::start(shared, &space.id);
+            crate::office_update::start_on_open(shared, &space.id);
             crate::office_update::tidy_later(shared, &space.id);
             Ok(ResponseData::Space { space })
         }
