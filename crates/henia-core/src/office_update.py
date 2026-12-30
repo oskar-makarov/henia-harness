@@ -449,6 +449,21 @@ def backup_tuple(path, service, host):
     return result
 
 
+def clear_interrupted(path, service, host, backups=True):
+    """Прерванная замена оставляет в stage свой backup и временные файлы. Под locks и без
+    journal текущий tuple цел, поэтому backup пишется заново; иначе каждый повтор упирается
+    в O_EXCL или в лимит места, и обновление не проходит уже никогда."""
+    owned = {"backup.json", *("old-" + name for name in (*FILES.values(), "service.json"))} if backups else set()
+    stale = [child for child in path.iterdir() if child.name in owned
+             or child.name.startswith("replace-") and stage_identity(child.name[len("replace-"):])]
+    for child in stale:
+        if service.regular(child, host).st_nlink != 1:
+            fail("unsafe_update_file")
+        child.unlink()
+    if stale:
+        sync_dir(path)
+
+
 def replace_tuple(base, path, values, service, host):
     for name, raw in values.items():
         target = base / name
@@ -499,6 +514,7 @@ def recover_locked(base, origin, port, service, host, reservation=None):
         status = cold(old, base, service, host, proof)
         if status != "absent":
             return {"state": status}
+        clear_interrupted(path, service, host, backups=False)
         replace_tuple(base, path, values, service, host)
         service.load_config(base, origin, port, host)
         journal.unlink()
@@ -535,6 +551,7 @@ def activate(base, identity, origin, service, host=None, port=41871):
                 trust = trusted_descriptor(path / "trusted.json", service, host)
                 if cfg["sha256"]["core"] not in trust["compatibility"]["allowed_old_core_sha256"]:
                     fail("incompatible_old_core")
+                clear_interrupted(path, service, host)
                 values = {}
                 for role, name in FILES.items():
                     raw = read(path / name, service, host)

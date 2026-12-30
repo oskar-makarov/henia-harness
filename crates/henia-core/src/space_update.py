@@ -182,6 +182,23 @@ def candidate_reserve(base, cfg, trust, target_version, service, update, host):
             + max(*sizes, *new_sizes, len(raw), len(update.encoded(candidate))))
 
 
+def clear_unfinished(base, cfg, service, update, host):
+    """Прерванная замена оставила в своём stage backup установленного модуля. Пока journal нет,
+    он ничего не хранит: установлен прежний tuple. Stage самого установленного модуля не трогаем."""
+    for root in list(base.iterdir()):
+        identity = root.name[len(update.PREFIX):] if root.name.startswith(update.PREFIX) else ""
+        if not safe_id(identity) or update.present(root / COMMITTED) or not update.present(root / update.COMPLETE):
+            continue
+        try:
+            if update.read(root / "owner.json", service, host, 256) != update.encoded({"schema": 2, "id": identity}):
+                continue
+            trust = update.trusted_descriptor(update.stage_path(base, identity, service, host) / "trusted.json", service, host)
+        except (update.UpdateError, service.ServiceError, ValueError):
+            continue
+        if any(cfg["sha256"][key] != trust["files"][name]["sha256"] for key, name in update.FILES.items()):
+            update.clear_interrupted(root, service, host)
+
+
 def discard_unactivated(base, service, update, host, fd, protected):
     """A stage that was prepared and never activated (replaced by a newer one, or left waiting)
     holds nothing a rollback needs and can be downloaded again. Without this they fill the stage
@@ -223,6 +240,7 @@ def retain_committed_locked(base, cfg, service, update, host, fd, trust=None, ta
         raise ValueError("stage_capacity")
     # Делегировать существующий V3 orphan-reclaim, не вводя TTL completed candidates.
     update._reclaim_incomplete(base, fd, service, host)
+    clear_unfinished(base, cfg, service, update, host)
     protected = pending(base, service, update, host)
     discard_unactivated(base, service, update, host, fd, protected)
     stages = []

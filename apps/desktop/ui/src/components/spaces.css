@@ -17,7 +17,10 @@
 .space-connection-preview { display:flex; flex-direction:column; min-width:0; min-height:0; gap:12px; }
 .space-connection-form { overflow:auto; min-width:0; padding:4px; }
 .space-connection-form .mono { overflow-wrap:anywhere; }
-.space-runtime-step { border-top:1px solid var(--color-border-subtle); padding-top:16px; }
+.space-connection-form.stack>*,.space-more .stack>* { flex-shrink:0; }
+.space-status .acts { display:flex; flex-direction:column; gap:var(--space-2); margin-block-start:var(--space-3); }
+.space-status .acts:empty { display:none; }
+.space-more>summary { margin-block-end:var(--space-3); }
 @media(max-width:800px){.modal.space-connection-modal{min-width:0; width:calc(100vw - 24px)}.space-connection-grid{grid-template-columns:minmax(0,1fr)}.space-connection-preview{min-height:340px}.space-connection-form{overflow:visible}}
 
 .space-runtime { display:flex; flex-direction:column; grid-column:1 / -1; min-width:0; min-height:0; height:100%; }

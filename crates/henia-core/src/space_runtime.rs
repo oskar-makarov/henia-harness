@@ -206,6 +206,11 @@ async fn automatic_connection(
     if let Some(error) = result["error"].as_str() {
         return Err(error.into());
     }
+    // The module runs, but not the version it was stopped for.
+    if let (Restart::Idle | Restart::Force, Some(code)) = (restart, result["update_error"].as_str())
+    {
+        return Err(format!("The prepared module was not installed ({code})."));
+    }
     Ok((
         result["url"]
             .as_str()
@@ -622,12 +627,33 @@ pub(crate) async fn apply_update(
     if version.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
         return (State::Updated, None, version);
     }
-    let code = if error.contains("(MODULE_BUSY)") {
-        Code::Busy
-    } else {
-        Code::Readiness
-    };
+    let reason = error
+        .rsplit_once('(')
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(code, _)| code.to_ascii_lowercase())
+        .unwrap_or_default();
+    shared
+        .diagnostics
+        .step(
+            "office_update",
+            "result",
+            shared.office_updates.get(&space.id).operation_id.as_deref(),
+        )
+        .finish(crate::diagnostics::known_code(&reason).unwrap_or("other"));
+    let code = refusal(&reason);
     (State::Deferred, Some(code), version)
+}
+
+/// What the server said when the prepared module did not take over.
+fn refusal(reason: &str) -> henia_protocol::SpaceRuntimeUpdateCode {
+    use henia_protocol::SpaceRuntimeUpdateCode as Code;
+    match reason {
+        "module_busy" => Code::Busy,
+        "stage_capacity" => Code::CleanupRequired,
+        "ambiguous" | "deferred_legacy" | "listener_ambiguous" | "stop_failed" => Code::Ambiguous,
+        "incompatible_old_core" | "incompatible_schema_policy" => Code::Compatibility,
+        _ => Code::Readiness,
+    }
 }
 
 /// A project Henia made on the platform for its own terminal.

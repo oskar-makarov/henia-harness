@@ -123,6 +123,33 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.base / "rules" / "rule.txt").read_bytes(), b"preserve")
         self.assertEqual(self.host.spawns, [])
 
+    @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
+    def test_activation_interrupted_anywhere_is_finished_by_the_next_attempt(self):
+        real = update.create
+        for stop_at in ("old-henia-core", "backup.json", update.JOURNAL, "replace-"):
+            with self.subTest(stop_at=stop_at):
+                self.setUp()
+                identity = self.staged()
+
+                def interrupted(path, raw, *args, **kwargs):
+                    real(path, raw, *args, **kwargs)
+                    if path.name.startswith(stop_at):
+                        os._exit(9)
+
+                child = os.fork()
+                if child == 0:
+                    update.create = interrupted
+                    self.activate(identity)
+                    os._exit(0)
+                self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 9)
+                self.assertIn(self.recover()["state"], ("clean", "recovered"))
+                self.assertEqual(self.tuple(), self.old)
+                self.assertEqual(self.activate(identity)["state"], "activated")
+                self.assertEqual({name: (self.base / name).read_bytes() for name in self.new}, self.new)
+                target = self.base / (update.PREFIX + identity)
+                self.assertFalse(list(target.glob("replace-*")))
+                self.assertEqual((target / "old-henia-core").read_bytes(), self.old["henia-core"])
+
     def test_stage_does_not_hold_lifecycle_locks_or_modify_install(self):
         original = service.private_file
         @contextlib.contextmanager

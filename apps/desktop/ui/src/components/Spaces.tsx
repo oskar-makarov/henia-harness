@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Space } from '@protocol/Space';
+import type { SpaceRuntimeUpdate } from '@protocol/SpaceRuntimeUpdate';
 import { transport, remoteClient } from '../transport';
 import { useSpaces } from '../state/spaces';
 import { useApp } from '../state/store';
@@ -86,7 +87,7 @@ function SpaceRules({ space }: { space: Space }) {
 }
 
 /** The server's codes say little; a busy port passes on its own within a minute. */
-const connectError = (e: unknown) => (String(e).includes('LISTENER_AMBIGUOUS') ? t('space.portBusy') : String(e));
+const connectError = (e: unknown) => (String(e).includes('LISTENER_AMBIGUOUS') ? t('space.portBusy') : e instanceof Error ? e.message : String(e));
 
 /** Stopping the running module interrupts the space, so it takes a second, explicit press. */
 function RestartModule({ space }: { space: Space }) {
@@ -109,43 +110,97 @@ function RestartModule({ space }: { space: Space }) {
   </>;
 }
 
-export function SpaceRuntimeUpdater({ space }: { space: Space }) {
-  const update = useSpaces(s => s.runtimeUpdates[space.id]);
-  const pending = useSpaces(s => s.runtimeUpdatePending[space.id]);
-  const error = useSpaces(s => s.runtimeUpdateErrors[space.id]);
-  useEffect(() => { void useSpaces.getState().loadRuntimeUpdate(space.id); }, [space.id]);
-  return <section className="stack nest">
-    <h4>{t('space.moduleTitle')}</h4>
-    <p className="xs t3">{t('space.moduleNote')}</p>
-    <p role="status" className="xs">{update ? t(`space.moduleState.${update.state}`) : t(pending ? 'space.moduleLoading' : 'space.moduleNoStatus')}</p>
-    {update && <>
-      <p className="xs">{t('space.moduleTarget', { version: update.target_version })}</p>
-      <p className="xs">{update.installed_version ? t('space.moduleInstalled', { version: update.installed_version }) : t('space.moduleUnknown')}</p>
-      {update.code && <p className="xs">{t(`space.moduleCode.${update.code}`)}</p>}
-    </>}
-    {error && <p role="alert" className="xs">{t('space.moduleUnavailable')}</p>}
-    <button type="button" className="btn btn-secondary" disabled={pending || update?.state === 'checking'} onClick={() => void useSpaces.getState().checkRuntimeUpdate(space.id)}>{t('space.moduleCheck')}</button>
-    {update?.state === 'deferred' && space.adapter === 'web_platform' && <RestartModule space={space} />}
-  </section>;
+type StatusKind = 'sign-in' | 'connect' | 'connecting' | 'updating' | 'waiting' | 'failed' | 'ready';
+
+/** The one thing the connection of a space is at, so the dialog can ask for one thing. */
+export function spaceStatus(space: Space, update: SpaceRuntimeUpdate | undefined, connecting: boolean): StatusKind {
+  if (connecting) return 'connecting';
+  if (!space.connected) return 'sign-in';
+  if (!space.runtime_url) return 'connect';
+  if (!update || update.installed_version === update.target_version) return 'ready';
+  if (update.state === 'checking' || update.state === 'staged' || update.code === 'legacy_running') return 'updating';
+  if (update.state === 'deferred' && update.code === 'busy') return 'waiting';
+  if (update.state === 'deferred' || update.state === 'error') return 'failed';
+  return 'ready';
 }
 
-function RuntimeConnection({ space, done }: { space: Space; done(): void }) {
+const TONE: Record<StatusKind, string> = { 'sign-in': '', connect: '', connecting: '', updating: '', waiting: 'warn', failed: 'bad', ready: 'ok' };
+
+/** Where the connection stands and the one button that moves it on. */
+export function SpaceStatus({ space, update, connecting, error, onContinue, onConnect, onRetry, onOpen }: {
+  space: Space; update?: SpaceRuntimeUpdate; connecting: boolean; error: string;
+  onContinue(): void; onConnect(): void; onRetry(): void; onOpen(): void;
+}) {
+  const kind = spaceStatus(space, update, connecting);
+  const target = update?.target_version ?? '', installed = update?.installed_version;
+  const works = kind === 'connecting' || kind === 'updating';
+  const text = {
+    'sign-in': t('space.stSignInText'),
+    connect: t('space.stConnectText'),
+    connecting: t('space.stConnectingText'),
+    updating: t('space.stUpdatingText'),
+    waiting: t('space.stWaitingText'),
+    failed: [update?.code && t(`space.moduleCode.${update.code}`), installed && t('space.stFailedText', { version: installed })].filter(Boolean).join(' '),
+    ready: installed ? t('space.stReadyText', { version: installed }) : t('space.stReadyPlain'),
+  }[kind];
+  return <div className={`alert space-status ${TONE[kind]}`} role="status" aria-busy={works || undefined}>
+    {works ? <span className="spin" aria-hidden="true" /> : <Icon name={kind === 'ready' ? 'check' : kind === 'failed' || kind === 'waiting' ? 'alert' : 'globe'} />}
+    <div className="grow">
+      <b>{t(`space.st.${kind}`, { version: target })}</b>
+      <p>{text}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="acts">
+        {kind === 'sign-in' && <button type="button" className="btn btn-primary" onClick={onContinue}>{t('space.stContinue')}</button>}
+        {kind === 'connect' && <button type="button" className="btn btn-primary" onClick={onConnect}>{t('space.autoConnect')}</button>}
+        {kind === 'waiting' && <RestartModule space={space} />}
+        {kind === 'failed' && <button type="button" className="btn btn-primary" onClick={onRetry}>{t('space.stRetry')}</button>}
+        {(kind === 'ready' || kind === 'failed' || kind === 'waiting') && <button type="button" className={`btn ${kind === 'ready' ? 'btn-primary' : 'btn-secondary'}`} onClick={onOpen}>{t('space.stOpen')}</button>}
+      </div>
+    </div>
+  </div>;
+}
+
+/** Signing in, connecting and updating a platform space: one step at a time. */
+function PlatformConnection({ space, done, extra }: { space: Space; done(): void; extra: React.ReactNode }) {
+  const update = useSpaces(s => s.runtimeUpdates[space.id]);
+  const pending = useSpaces(s => s.runtimeUpdatePending[space.id]);
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { if (!remoteClient && !spaceClient) void useSpaces.getState().loadRuntimeUpdate(space.id); }, [space.id]);
+  const run = (work: () => Promise<unknown>) => {
+    setConnecting(true); setError('');
+    void work().catch((e) => setError(connectError(e))).finally(() => setConnecting(false));
+  };
+  const connect = async () => {
+    const { space: saved } = await transport.request({ type: 'ConnectSpaceRuntime', space_id: space.id, url: '', token: '' });
+    useSpaces.getState().replace(saved); reconnectSpace(space.id);
+    void useSpaces.getState().checkRuntimeUpdate(space.id);
+  };
+  const check = () => void useSpaces.getState().checkRuntimeUpdate(space.id);
+  const open = () => { useSpaces.getState().select(space.id); done(); };
+  return <>
+    <SpaceStatus space={space} update={update} connecting={connecting} error={error} onConnect={() => run(connect)} onRetry={check} onOpen={open}
+      onContinue={() => run(async () => { await useSpaces.getState().refresh(space.id); if (space.runtime_url) reconnectSpace(space.id); else await connect(); })} />
+    <details className="space-more"><summary>{t('space.stMore')}</summary><div className="stack">
+      <p className="t3 mono">{space.url}</p>
+      {update && <p className="xs t3">{[update.installed_version ? t('space.moduleInstalled', { version: update.installed_version }) : t('space.moduleUnknown'), t('space.moduleTarget', { version: update.target_version })].join(' ')}</p>}
+      <button type="button" className="btn btn-secondary" disabled={connecting} onClick={() => run(() => transport.request({ type: 'OpenSpace', space_id: space.id }))}>{t('space.openSignIn')}</button>
+      <button type="button" className="btn btn-secondary" disabled={connecting || !space.connected} onClick={() => run(connect)}>{t('space.stReconnect')}</button>
+      <button type="button" className="btn btn-secondary" disabled={pending || update?.state === 'checking'} onClick={check}>{t('space.moduleCheck')}</button>
+      <ManualConnection key={`runtime:${space.id}`} space={space} done={done} />
+      {extra}
+    </div></details>
+  </>;
+}
+
+function ManualConnection({ space, done }: { space: Space; done(): void }) {
   const [url, setUrl] = useState(space.runtime_url ?? '');
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const stored = !!space.runtime_url && url.trim() === space.runtime_url;
-  const automatic = () => {
-    setBusy(true); setError('');
-    void transport.request({ type: 'ConnectSpaceRuntime', space_id: space.id, url: '', token: '' }).then(({ space: saved }) => {
-      useSpaces.getState().replace(saved); reconnectSpace(space.id); done();
-    }).catch((e) => setError(connectError(e))).finally(() => setBusy(false));
-  };
-  return <section className="stack space-runtime-step"><h4>{t('space.chatStep')}</h4><p className="t3 xs">{t('space.chatStepNote')}</p>
-    {space.adapter !== 'browser_runtime' && <button className="btn btn-primary" disabled={busy || !space.connected} onClick={automatic}>{busy ? t('space.autoConnecting') : t('space.autoConnect')}</button>}
-    {space.adapter !== 'browser_runtime' && !space.connected && <p className="xs t3">{t('space.connectNeedsSignIn')}</p>}
+  return <details open={space.adapter === 'browser_runtime'}><summary>{t('space.manualConnect')}</summary><div className="stack">
     {error && <p role="alert">{error}</p>}
-    <details open={space.adapter === 'browser_runtime'}><summary>{t('space.manualConnect')}</summary><div className="stack">
     <UrlField label={t('space.runtimeUrl')} value={url} onChange={setUrl} />
     <label>{t('space.runtimeKey')}<input className="input" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
     <button className="btn btn-primary" disabled={busy || !url.trim() || (!token.trim() && !stored) || (!space.connected && space.adapter !== 'browser_runtime')} onClick={() => {
@@ -154,7 +209,7 @@ function RuntimeConnection({ space, done }: { space: Space; done(): void }) {
         setToken(''); useSpaces.getState().replace(saved); useSpaces.setState({ legacy: false }); reconnectSpace(space.id); done();
       }).catch((e) => setError(String(e))).finally(() => setBusy(false));
     }}>{t('space.runtimeConnect')}</button>
-  </div></details></section>;
+  </div></details>;
 }
 
 export function SpaceDialogs() {
@@ -174,16 +229,7 @@ export function SpaceDialogs() {
   })}>{t("space.connect")}</button>}><div className="stack"><label>{t("space.adapter")}<select className="input" value={adapter} onChange={(e) => setAdapter(e.target.value)}><option value="web_platform">{t('space.platform')}</option><option value="browser_runtime">{t("space.generic")}</option><option value={SSH}>{t('ssh.adapter')}</option></select></label>{!ssh && <p className="xs t3">{t('space.platformNote')}</p>}<label>{t("space.name")}<input className="input" value={name} placeholder={host ?? undefined} onChange={(e) => setName(e.target.value)} /></label>{ssh ? <SshNew onReady={setHost} /> : <UrlField label={t('space.url')} value={url} onChange={setUrl} />}{error && <p role="alert">{error}</p>}</div></Modal>;
   if (!space) return null;
   if (space.adapter === SSH) return <SshDialog key={space.id} space={space} onClose={close} rules={<SpaceRules key={`rules:${space.id}`} space={space} />} />;
-  return <Modal className="space-connection-modal" title={space.name} onClose={close} footer={<button className="btn btn-ghost" disabled={busy} onClick={() => void run(async () => { await transport.request({ type: 'CloseSpace', space_id: space.id }); useSpaces.getState().replace({ ...space, connected: false }); if (useSpaces.getState().activeId === space.id) useSpaces.getState().select(null); close(); })}>{t("space.disconnect")}</button>}>
-    <div className="space-connection-grid"><div className="space-connection-preview"><p className="t3">{t("space.signInNote")}</p><ConnectionBrowser key={space.id} space={space} /></div><div className="stack space-connection-form">
-    {error && <p role="alert">{error}</p>}
-    <p className="t3 mono">{space.url}</p>
-    <h4>{t('space.signInStep')}</h4>
-    <button className="btn btn-secondary" disabled={busy} onClick={() => void run(async () => { await transport.request({ type: 'OpenSpace', space_id: space.id }); })}>{t('space.openSignIn')}</button>
-    <button className="btn btn-secondary" disabled={busy || space.adapter === 'browser_runtime'} onClick={() => void run(async () => { await useSpaces.getState().refresh(space.id); })}>{t('space.checkSignIn')}</button>
-    <p role="status" className="xs t3">{space.connected ? t('space.browserReady') : t('space.browserPending')}</p>
-    <RuntimeConnection key={`runtime:${space.id}`} space={space} done={close} />
-    {!remoteClient && !spaceClient && <SpaceRuntimeUpdater key={`update:${space.id}`} space={space} />}
+  const extra = <>
     <SpaceRules key={space.id} space={space} />
     <button className="btn btn-ghost" disabled={busy} onClick={() => {
       if (!window.confirm(t('space.removeConfirm'))) return;
@@ -192,6 +238,16 @@ export function SpaceDialogs() {
         if (useSpaces.getState().activeId === space.id) useSpaces.getState().select(null);
         useSpaces.setState((s) => ({ profiles: s.profiles.filter((p) => p.id !== space.id) })); close();
       });
-    }}>{t('space.remove')}</button></div></div>
+    }}>{t('space.remove')}</button>
+  </>;
+  return <Modal className="space-connection-modal" title={space.name} onClose={close} footer={<button className="btn btn-ghost" disabled={busy} onClick={() => void run(async () => { await transport.request({ type: 'CloseSpace', space_id: space.id }); useSpaces.getState().replace({ ...space, connected: false }); if (useSpaces.getState().activeId === space.id) useSpaces.getState().select(null); close(); })}>{t("space.disconnect")}</button>}>
+    <div className="space-connection-grid"><div className="space-connection-preview"><p className="t3">{t("space.signInNote")}</p><ConnectionBrowser key={space.id} space={space} /></div><div className="stack space-connection-form">
+    {error && <p role="alert">{error}</p>}
+    {space.adapter === 'web_platform' ? <PlatformConnection key={`platform:${space.id}`} space={space} done={close} extra={extra} /> : <>
+      <p className="t3 mono">{space.url}</p>
+      <button className="btn btn-secondary" disabled={busy} onClick={() => void run(async () => { await transport.request({ type: 'OpenSpace', space_id: space.id }); })}>{t('space.openSignIn')}</button>
+      <ManualConnection key={`runtime:${space.id}`} space={space} done={close} />
+      {extra}
+    </>}</div></div>
   </Modal>;
 }

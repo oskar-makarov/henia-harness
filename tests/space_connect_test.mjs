@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import crypto from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 
 const bootstrap = readFileSync(new URL('../crates/henia-core/src/space_service.py', import.meta.url), 'utf8');
 const origin = 'https://workspace.test';
@@ -42,7 +43,7 @@ async function connect(options = {}) {
         record.starts++;
         const state = options.startState ?? 'started';
         if (['started', 'running'].includes(state) && !options.gatewayStillDown) ready = true;
-        return { status: 0, stdout: JSON.stringify({ state, error: options.startError, update_version: options.updateVersion }) };
+        return { status: 0, stdout: JSON.stringify({ state, error: options.startError, update_version: options.updateVersion, update_error: options.updateError }) };
       },
     };
     throw Error(`Unexpected fixture module ${name}`);
@@ -112,7 +113,9 @@ const production = restart => {
     compatibility: { schema_policy: 'unchanged', allowed_old_core_sha256: Array(32).fill('d'.repeat(64)) } };
   const values = [...['space_service.py', 'office_update.py', 'space_update.py', 'space_restart.py'].map(name => JSON.stringify(readFileSync(new URL('../crates/henia-core/src/' + name, import.meta.url), 'utf8'))),
     JSON.stringify(JSON.stringify(trust)), '"0.1.100"', restart];
-  return JSON.parse(`"${literal}"`).replace(/\{\{|\}\}|\{\}/g, v => v === '{{' ? '{' : v === '}}' ? '}' : values.shift());
+  const program = JSON.parse(`"${literal}"`).replace(/\{\{|\}\}|\{\}/g, v => v === '{{' ? '{' : v === '}}' ? '}' : values.shift());
+  // The same one command as fn packed() makes.
+  return `import base64,zlib;exec(zlib.decompress(base64.b64decode('${deflateSync(program.replaceAll('\\r\\n', '\\n'), { level: 9 }).toString('base64')}')))`;
 };
 
 test('Полный production bootstrap с инспектором помещается в лимит терминала', async () => {
@@ -224,4 +227,12 @@ test('Неподтверждённое владение не удаляет ст
   assert.deepEqual(record.removed, []);
   assert.equal(record.deleted, 1);
   assert.equal(record.starts, 0);
+});
+
+test('reports why the prepared module was not installed and keeps the connection to the old one', async () => {
+  const { result, record } = await connect({ healthy: false, updateError: 'stage_capacity' });
+  assert.equal(result.error, undefined);
+  assert.equal(result.update_error, 'STAGE_CAPACITY');
+  assert.equal(result.update_version, undefined);
+  assert.equal(record.starts, 1);
 });

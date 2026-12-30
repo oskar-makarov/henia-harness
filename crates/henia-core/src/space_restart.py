@@ -1,6 +1,7 @@
 """Остановка модуля ради подготовленного обновления. Выполняется в namespace space_update.py:
 отдельный файл, чтобы программа подготовки не несла лишнего и помещалась в команду терминала."""
 import signal
+import threading
 
 
 def sessions_busy(cfg):
@@ -114,13 +115,25 @@ def stop_running(base, service, update, trust, target_version, origin, host, onl
 ENVIRONMENT = ("listener_ambiguous", "port_probe_failed", "lock_busy")
 
 
-def bootstrap_update(base, service, update, trust, target_version, origin, host=None, rpc=local_rpc, restart=None):
-    """Один connect: recovery, cold replace, bootstrap, readiness. Живой candidate не останавливается.
-    restart: None, "idle" (только когда никто не работает) или "force" (по слову владельца)."""
-    base = Path(base)
-    host = host or service.Host()
-    service.UPDATE_API = update
-    if restart and trust is not None:
+@contextlib.contextmanager
+def outlive_terminal():
+    """Начатая замена доходит до конца, даже если платформа закрыла терминал. Обработчик
+    возвращается до запуска модуля: его потомки должны завершаться по SIGHUP как обычно."""
+    if not hasattr(signal, "SIGHUP") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+
+def replace_prepared(base, service, update, trust, target_version, origin, host, restart):
+    """(почему модуль не остановлен, итог замены файлов)."""
+    if trust is None:
+        return None, {"state": "none"}
+    if restart:
         try:
             stopped = stop_running(base, service, update, trust, target_version, origin, host, restart == "idle")
         except service.ServiceError as error:
@@ -128,12 +141,26 @@ def bootstrap_update(base, service, update, trust, target_version, origin, host=
         except (OSError, ValueError, KeyError, TypeError, update.UpdateError):
             stopped = "stop_failed"
         if stopped:
-            return {"state": "error", "error": stopped}
-    preparation = activate_pending(base, service, update, trust, target_version, origin, host) if trust is not None else {"state": "none"}
+            return stopped, {"state": "none"}
+    return None, activate_pending(base, service, update, trust, target_version, origin, host)
+
+
+def bootstrap_update(base, service, update, trust, target_version, origin, host=None, rpc=local_rpc, restart=None):
+    """Один connect: recovery, cold replace, bootstrap, readiness. Живой candidate не останавливается.
+    restart: None, "idle" (только когда никто не работает) или "force" (по слову владельца)."""
+    base = Path(base)
+    host = host or service.Host()
+    service.UPDATE_API = update
+    with outlive_terminal():
+        stopped, preparation = replace_prepared(base, service, update, trust, target_version, origin, host, restart)
+    if stopped:
+        return {"state": "error", "error": stopped}
     # bootstrap сам восстанавливает journal перед чтением потенциально смешанного tuple.
     response = service.bootstrap(base, origin, timeout=8, host=host, update=update)
     if preparation.get("state") != "activated":
-        return response
+        if preparation.get("state") in ("none", "clean"):
+            return response
+        return {**response, "update_error": str(preparation.get("error") or preparation.get("state"))}
     if response.get("state") in ("running", "started"):
         if finish_pending(base, service, update, trust, target_version, origin, host, rpc, preparation["stage_id"]):
             return {**response, "update_version": target_version}
@@ -143,5 +170,6 @@ def bootstrap_update(base, service, update, trust, target_version, origin, host=
     if rollback.get("state") == "rolled_back":
         if response.get("error") not in ENVIRONMENT:
             reject_after_rollback(base, service, update, trust, target_version, preparation["stage_id"], host)
-        return service.bootstrap(base, origin, timeout=8, host=host, update=update)
+        refused = str(response.get("error") or "candidate_rejected")
+        return {**service.bootstrap(base, origin, timeout=8, host=host, update=update), "update_error": refused}
     return response

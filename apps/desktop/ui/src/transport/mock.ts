@@ -25,6 +25,7 @@ import type {
 import { expectAnswer, type Answer } from '../protocol/types';
 import type { ScopeBreach } from '@protocol/ScopeBreach';
 import type { Space } from '@protocol/Space';
+import type { SpaceRuntimeUpdate } from '@protocol/SpaceRuntimeUpdate';
 import { mockSsh } from './mockSsh';
 import type { HookEvent } from '@protocol/HookEvent';
 import type { TaskScope } from '@protocol/TaskScope';
@@ -163,6 +164,14 @@ const message = (id: string, role: Message['role'], text: string, reasoning = ''
 
 /** One running turn: emits events with a realistic tempo and can be stopped. */
 const sshDemo = mockSsh();
+
+/** One step of an Office connection for the pictures: `?office=sign-in|connect|updating|waiting|failed|ready`. */
+const office = () => new URLSearchParams(globalThis.location?.search ?? '').get('office');
+const officeSpace = (step: string): Space => ({ ...DEMO_SPACES[0], connected: step !== 'sign-in', runtime_url: step === 'sign-in' || step === 'connect' ? null : 'https://bridge.example.test' });
+const officeUpdate = (step: string): SpaceRuntimeUpdate => ({
+  epoch: '00000000000000000000000000000000', revision: 1, target_version: '0.1.73', installed_version: step === 'ready' ? '0.1.73' : '0.1.71',
+  state: step === 'updating' ? 'checking' : step === 'ready' ? 'current' : 'deferred', ...(step === 'waiting' ? { code: 'busy' as const } : step === 'failed' ? { code: 'cleanup_required' as const } : {}),
+});
 
 /** Two Office spaces for the pictures: the page opens with `?spaces`. */
 const DEMO_SPACES: Space[] = ['Atlas Office', 'Nord Office'].map((name, i) => ({
@@ -902,6 +911,7 @@ export class MockTransport implements Transport {
       case 'SetLook':
         return { type: 'Ok' };
       case 'ListSpaces':
+        if (office()) return { type: 'Spaces', spaces: [officeSpace(office()!)] };
         return { type: 'Spaces', spaces: new URLSearchParams(globalThis.location?.search ?? '').has('spaces') ? DEMO_SPACES : new URLSearchParams(globalThis.location?.search ?? '').has('ssh') ? [sshDemo.space] : [] };
       case 'ListSshHosts':
       case 'CheckSshHost':
@@ -1858,6 +1868,7 @@ export class MockTransport implements Transport {
         throw new Error('Diagnostic packages require the native runtime.');
       case 'GetSpaceRuntimeUpdate':
       case 'CheckSpaceRuntimeUpdate':
+        if (office()) return { type: 'SpaceRuntimeUpdate', update: officeUpdate(office()!) };
         return { type: 'SpaceRuntimeUpdate', update: { epoch: '00000000000000000000000000000000', revision: 0, state: 'unsupported', target_version: '0.1.28' } };
 
       case 'SendSupport':
